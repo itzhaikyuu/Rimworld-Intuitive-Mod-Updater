@@ -97,11 +97,28 @@ async function downloadAndInstallAppUpdate(downloadUrl) {
       "RIMU-Setup-Update.exe"
     );
     await import_promises.default.writeFile(installerPath, Buffer.from(arrayBuffer));
-    const child = (0, import_node_child_process.spawn)(installerPath, ["/S"], {
-      detached: true,
-      stdio: "ignore"
-    });
-    child.unref();
+    const currentExe = process.execPath;
+    if (process.platform === "win32") {
+      const child = (0, import_node_child_process.spawn)(
+        "cmd.exe",
+        [
+          "/c",
+          `timeout /t 1 /nobreak >nul && "${installerPath}" /S && start "" "${currentExe}"`
+        ],
+        {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true
+        }
+      );
+      child.unref();
+    } else {
+      const child = (0, import_node_child_process.spawn)(installerPath, ["/S"], {
+        detached: true,
+        stdio: "ignore"
+      });
+      child.unref();
+    }
     setTimeout(() => {
       import_electron.app.quit();
     }, 300);

@@ -102,11 +102,28 @@ export async function downloadAndInstallAppUpdate(
     );
     await fsp.writeFile(installerPath, Buffer.from(arrayBuffer));
 
-    const child = spawn(installerPath, ['/S'], {
-      detached: true,
-      stdio: 'ignore',
-    });
-    child.unref();
+    const currentExe = process.execPath;
+    if (process.platform === 'win32') {
+      const child = spawn(
+        'cmd.exe',
+        [
+          '/c',
+          `timeout /t 1 /nobreak >nul && "${installerPath}" /S && start "" "${currentExe}"`,
+        ],
+        {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        }
+      );
+      child.unref();
+    } else {
+      const child = spawn(installerPath, ['/S'], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+    }
 
     setTimeout(() => {
       app.quit();
