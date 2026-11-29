@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AppConfig, ConfigUpdatePatch, GameInstance, InstanceBackendMode, RimSortDetectionStatus, ThemeId } from '../types/mods';
 import { LanguageId, SUPPORTED_LANGUAGES, useTranslation } from '../i18n';
+import pkg from '../../package.json';
 import { desktopApi } from '../utils/desktopApi';
 import {
   tryNativeDirectoryPicker,
@@ -157,7 +158,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     percent: number;
     label: string;
   } | null>(null);
-  const [appVersion, setAppVersion] = useState('1.1.0');
+  const [appVersion, setAppVersion] = useState(pkg.version);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateResult, setUpdateResult] = useState<{
     checked: boolean;
@@ -974,7 +975,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className={`w-3 h-3 ${checkingUpdate ? 'animate-spin' : ''}`}
                   aria-hidden="true"
                 />
-                {checkingUpdate ? 'Checking...' : 'Check for Updates'}
+                {checkingUpdate ? 'Checking...' : t('settings.checkUpdates', 'Check for Updates')}
               </button>
             </div>
           </section>
