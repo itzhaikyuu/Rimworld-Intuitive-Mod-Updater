@@ -14,6 +14,7 @@ import {
   RimSortRegistrationStatus,
 } from '../types/mods';
 import { desktopApi } from '../utils/desktopApi';
+import { useTranslation } from '../i18n';
 import { pickDirectory, pickModsConfigFile } from '../utils/folderPicker';
 
 interface InstancesViewProps {
@@ -69,6 +70,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   onDeleteInstance,
   onSelectActiveInstance,
 }) => {
+  const { t } = useTranslation();
   const [folderDraft, setFolderDraft] = useState(instancesFolder);
   const [savingFolder, setSavingFolder] = useState(false);
 
@@ -192,7 +194,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12.5px] font-semibold text-[var(--accent-fg)] transition-colors"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
-          New Instance
+          {t('instances.newInstance', 'New Instance')}
         </button>
       </div>
 
@@ -232,7 +234,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                 }}
                 className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-[11.5px] font-medium text-amber-300"
               >
-                Close RimSort
+                {t('instances.closeRimSort', 'Close RimSort')}
               </button>
             )}
             {onRefreshRimSort && (
@@ -241,7 +243,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                 onClick={() => void onRefreshRimSort()}
                 className="px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] text-[var(--text-primary)]"
               >
-                Refresh RimSort Status
+                {t('instances.refreshRimSort', 'Refresh RimSort Status')}
               </button>
             )}
           </div>
@@ -537,8 +539,8 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
                         >
                           {rimSortStatus.isRunning
-                            ? 'Close, Sync & Reopen RimSort'
-                            : 'Sync to RimSort'}
+                            ? t('instances.closeSyncReopen', 'Close, Sync & Reopen RimSort')
+                            : t('instances.syncRimSort', 'Sync to RimSort')}
                         </button>
                       )}
                     </div>

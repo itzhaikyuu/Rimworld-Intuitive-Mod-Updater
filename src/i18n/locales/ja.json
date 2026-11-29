@@ -7,7 +7,58 @@
     "escp": "ESCP",
     "instances": "インスタンス",
     "queue": "キュー",
-    "settings": "設定"
+    "viewQueue": "キューを表示",
+    "settings": "設定",
+    "instance": "インスタンス"
+  },
+  "folderBar": {
+    "changeFolder": "フォルダを変更",
+    "openFolder": "フォルダを開く"
+  },
+  "updater": {
+    "filterPlaceholder": "MOD名、フォルダID、作成者で絞り込み...",
+    "all": "すべて",
+    "updates": "更新あり",
+    "current": "最新",
+    "backupUpdatedMods": "更新前にMODをバックアップ",
+    "openRimWorldFolder": "RimWorld フォルダを開く",
+    "manualUpdate": "手動更新",
+    "refresh": "更新",
+    "folder": "フォルダ",
+    "modName": "MOD名",
+    "localVersion": "ローカル版",
+    "steamVersion": "Steam版",
+    "downloadSize": "サイズ",
+    "updated": "更新日",
+    "upToDate": "最新",
+    "updateAvailable": "更新可能"
+  },
+  "downloaded": {
+    "filterPlaceholder": "ダウンロード済みMODを絞り込み...",
+    "openFolder": "フォルダを開く",
+    "delete": "削除",
+    "noMods": "ダウンロード済みMODが見つかりません。"
+  },
+  "downloader": {
+    "download": "ダウンロード",
+    "back": "戻る",
+    "forward": "進む",
+    "reload": "再読み込み",
+    "newTab": "新しいタブ"
+  },
+  "instances": {
+    "newInstance": "新規インスタンス",
+    "active": "使用中",
+    "switch": "切り替え",
+    "closeRimSort": "RimSort を閉じる",
+    "refreshRimSort": "RimSort 状態を再確認",
+    "syncRimSort": "RimSort と同期",
+    "closeSyncReopen": "RimSort を閉じて同期・再起動"
+  },
+  "queue": {
+    "title": "ダウンロードキュー",
+    "clearCompleted": "完了済みをクリア",
+    "empty": "キューは空です。"
   },
   "settings": {
     "title": "設定",

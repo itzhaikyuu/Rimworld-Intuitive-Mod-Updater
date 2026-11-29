@@ -7,7 +7,58 @@
     "escp": "ESCP",
     "instances": "Instanzen",
     "queue": "Warteschlange",
-    "settings": "Einstellungen"
+    "viewQueue": "Warteschlange",
+    "settings": "Einstellungen",
+    "instance": "Instanz"
+  },
+  "folderBar": {
+    "changeFolder": "Ordner ändern",
+    "openFolder": "Ordner öffnen"
+  },
+  "updater": {
+    "filterPlaceholder": "Nach Mod-Name, Ordner-ID oder Autor filtern...",
+    "all": "Alle",
+    "updates": "Updates",
+    "current": "Aktuell",
+    "backupUpdatedMods": "Mods vor Update sichern",
+    "openRimWorldFolder": "RimWorld-Ordner öffnen",
+    "manualUpdate": "Manuelles Update",
+    "refresh": "Aktualisieren",
+    "folder": "Ordner",
+    "modName": "Mod-Name",
+    "localVersion": "Lokale Version",
+    "steamVersion": "Steam-Version",
+    "downloadSize": "Größe",
+    "updated": "Aktualisiert",
+    "upToDate": "Aktuell",
+    "updateAvailable": "Update verfügbar"
+  },
+  "downloaded": {
+    "filterPlaceholder": "Heruntergeladene Mods filtern...",
+    "openFolder": "Ordner öffnen",
+    "delete": "Löschen",
+    "noMods": "Keine heruntergeladenen Mods gefunden."
+  },
+  "downloader": {
+    "download": "Herunterladen",
+    "back": "Zurück",
+    "forward": "Vorwärts",
+    "reload": "Neu laden",
+    "newTab": "Neuer Tab"
+  },
+  "instances": {
+    "newInstance": "Neue Instanz",
+    "active": "Aktiv",
+    "switch": "Wechseln",
+    "closeRimSort": "RimSort schließen",
+    "refreshRimSort": "RimSort-Status aktualisieren",
+    "syncRimSort": "Mit RimSort synchronisieren",
+    "closeSyncReopen": "RimSort schließen, syncen & neu öffnen"
+  },
+  "queue": {
+    "title": "Download-Warteschlange",
+    "clearCompleted": "Abgeschlossene löschen",
+    "empty": "Warteschlange ist leer."
   },
   "settings": {
     "title": "Einstellungen",

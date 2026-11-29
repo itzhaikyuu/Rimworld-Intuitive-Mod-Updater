@@ -8,6 +8,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { DownloadedMod } from '../types/mods';
+import { useTranslation } from '../i18n';
 
 interface DownloadedModsViewProps {
   mods: DownloadedMod[];
@@ -24,6 +25,7 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
   onRequeueMod,
   onRemoveMod,
 }) => {
+  const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const [selectedModId, setSelectedModId] = useState<string>(mods[0]?.id ?? '');
   const [filterMode, setFilterMode] = useState<'all' | 'enabled' | 'disabled'>(
@@ -64,7 +66,7 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter downloaded mods or PackageId..."
+              placeholder={t('downloaded.filterPlaceholder', 'Filter downloaded mods or PackageId...')}
               className="w-full pl-9 pr-3 py-1.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
           </div>

@@ -7,7 +7,58 @@
     "escp": "ESCP",
     "instances": "实例",
     "queue": "下载队列",
-    "settings": "设置"
+    "viewQueue": "查看队列",
+    "settings": "设置",
+    "instance": "实例"
+  },
+  "folderBar": {
+    "changeFolder": "更改文件夹",
+    "openFolder": "打开文件夹"
+  },
+  "updater": {
+    "filterPlaceholder": "按模组名称、文件夹 ID 或作者筛选...",
+    "all": "全部",
+    "updates": "可更新",
+    "current": "最新",
+    "backupUpdatedMods": "更新前备份模组",
+    "openRimWorldFolder": "打开 RimWorld 文件夹",
+    "manualUpdate": "手动更新",
+    "refresh": "刷新",
+    "folder": "文件夹",
+    "modName": "模组名称",
+    "localVersion": "本地版本",
+    "steamVersion": "Steam 版本",
+    "downloadSize": "下载大小",
+    "updated": "更新时间",
+    "upToDate": "已是最新",
+    "updateAvailable": "有可用更新"
+  },
+  "downloaded": {
+    "filterPlaceholder": "筛选已下载模组...",
+    "openFolder": "打开文件夹",
+    "delete": "删除",
+    "noMods": "未找到已下载模组。"
+  },
+  "downloader": {
+    "download": "下载",
+    "back": "后退",
+    "forward": "前进",
+    "reload": "刷新",
+    "newTab": "新标签页"
+  },
+  "instances": {
+    "newInstance": "新建实例",
+    "active": "当前使用",
+    "switch": "切换",
+    "closeRimSort": "关闭 RimSort",
+    "refreshRimSort": "刷新 RimSort 状态",
+    "syncRimSort": "同步到 RimSort",
+    "closeSyncReopen": "关闭、同步并重新打开 RimSort"
+  },
+  "queue": {
+    "title": "下载队列",
+    "clearCompleted": "清除已完成",
+    "empty": "队列为空。"
   },
   "settings": {
     "title": "设置",

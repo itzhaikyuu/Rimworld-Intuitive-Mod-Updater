@@ -1,6 +1,7 @@
 import React from 'react';
 import { ExternalLink, Folder, FolderSearch, Layers } from 'lucide-react';
 import { GameInstance } from '../types/mods';
+import { useTranslation } from '../i18n';
 
 interface ModsFolderBarProps {
   modsFolderPath: string;
@@ -25,6 +26,7 @@ export const ModsFolderBar: React.FC<ModsFolderBarProps> = ({
   onSelectInstance,
   onManageInstances,
 }) => {
+  const { t } = useTranslation();
   return (
     <div className="px-4 lg:px-6 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
       <div className="flex items-center gap-2.5 flex-1 min-w-[260px]">
@@ -32,7 +34,7 @@ export const ModsFolderBar: React.FC<ModsFolderBarProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--accent)] whitespace-nowrap">
               <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Instance</span>
+              <span>{t('nav.instance', 'Instance')}</span>
             </div>
             {instances.length > 0 && onSelectInstance ? (
               <select
@@ -87,7 +89,7 @@ export const ModsFolderBar: React.FC<ModsFolderBarProps> = ({
           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-primary)] whitespace-nowrap transition-colors"
         >
           <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-          Change Folder
+          {t('folderBar.changeFolder', 'Change Folder')}
         </button>
         <button
           type="button"
@@ -95,7 +97,7 @@ export const ModsFolderBar: React.FC<ModsFolderBarProps> = ({
           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-primary)] whitespace-nowrap transition-colors"
         >
           <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-secondary)]" aria-hidden="true" />
-          Open Folder
+          {t('folderBar.openFolder', 'Open Folder')}
         </button>
       </div>
     </div>

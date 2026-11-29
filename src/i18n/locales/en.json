@@ -7,7 +7,58 @@
     "escp": "ESCP",
     "instances": "Instances",
     "queue": "Queue",
-    "settings": "Settings"
+    "viewQueue": "View Queue",
+    "settings": "Settings",
+    "instance": "Instance"
+  },
+  "folderBar": {
+    "changeFolder": "Change Folder",
+    "openFolder": "Open Folder"
+  },
+  "updater": {
+    "filterPlaceholder": "Filter by mod name, folder ID, or author...",
+    "all": "All",
+    "updates": "Updates",
+    "current": "Current",
+    "backupUpdatedMods": "Backup updated mods",
+    "openRimWorldFolder": "Open RimWorld Folder",
+    "manualUpdate": "Manual Update",
+    "refresh": "Refresh",
+    "folder": "Folder",
+    "modName": "Mod Name",
+    "localVersion": "Local Version",
+    "steamVersion": "Steam Version",
+    "downloadSize": "Download Size",
+    "updated": "Updated",
+    "upToDate": "Up to Date",
+    "updateAvailable": "Update Available"
+  },
+  "downloaded": {
+    "filterPlaceholder": "Filter downloaded mods...",
+    "openFolder": "Open Folder",
+    "delete": "Delete",
+    "noMods": "No downloaded mods found."
+  },
+  "downloader": {
+    "download": "Download",
+    "back": "Back",
+    "forward": "Forward",
+    "reload": "Reload",
+    "newTab": "New Tab"
+  },
+  "instances": {
+    "newInstance": "New Instance",
+    "active": "Active",
+    "switch": "Switch",
+    "closeRimSort": "Close RimSort",
+    "refreshRimSort": "Refresh RimSort Status",
+    "syncRimSort": "Sync to RimSort",
+    "closeSyncReopen": "Close, Sync & Reopen RimSort"
+  },
+  "queue": {
+    "title": "Download Queue",
+    "clearCompleted": "Clear Completed",
+    "empty": "Queue is empty."
   },
   "settings": {
     "title": "Settings",

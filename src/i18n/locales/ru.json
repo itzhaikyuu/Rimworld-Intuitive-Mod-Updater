@@ -7,7 +7,58 @@
     "escp": "ESCP",
     "instances": "Профили",
     "queue": "Очередь",
-    "settings": "Настройки"
+    "viewQueue": "Очередь",
+    "settings": "Настройки",
+    "instance": "Профиль"
+  },
+  "folderBar": {
+    "changeFolder": "Сменить папку",
+    "openFolder": "Открыть папку"
+  },
+  "updater": {
+    "filterPlaceholder": "Фильтр по названию, ID папки или автору...",
+    "all": "Все",
+    "updates": "Обновления",
+    "current": "Актуальные",
+    "backupUpdatedMods": "Резервная копия модов",
+    "openRimWorldFolder": "Открыть папку RimWorld",
+    "manualUpdate": "Обновить вручную",
+    "refresh": "Обновить",
+    "folder": "Папка",
+    "modName": "Название мода",
+    "localVersion": "Локальная версия",
+    "steamVersion": "Версия Steam",
+    "downloadSize": "Размер",
+    "updated": "Обновлено",
+    "upToDate": "Актуален",
+    "updateAvailable": "Доступно обновление"
+  },
+  "downloaded": {
+    "filterPlaceholder": "Фильтр загруженных модов...",
+    "openFolder": "Открыть папку",
+    "delete": "Удалить",
+    "noMods": "Загруженные моды не найдены."
+  },
+  "downloader": {
+    "download": "Скачать",
+    "back": "Назад",
+    "forward": "Вперёд",
+    "reload": "Обновить",
+    "newTab": "Новая вкладка"
+  },
+  "instances": {
+    "newInstance": "Новый профиль",
+    "active": "Активен",
+    "switch": "Выбрать",
+    "closeRimSort": "Закрыть RimSort",
+    "refreshRimSort": "Обновить статус RimSort",
+    "syncRimSort": "Синхронизировать с RimSort",
+    "closeSyncReopen": "Закрыть, синхронизировать и открыть RimSort"
+  },
+  "queue": {
+    "title": "Очередь загрузок",
+    "clearCompleted": "Очистить завершённые",
+    "empty": "Очередь пуста."
   },
   "settings": {
     "title": "Настройки",

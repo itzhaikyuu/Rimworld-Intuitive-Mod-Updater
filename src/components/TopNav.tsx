@@ -120,7 +120,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             className="w-4 h-4 text-[var(--accent)]"
             aria-hidden="true"
           />
-          <span className="tabular-nums">View Queue ({queueCount})</span>
+          <span className="tabular-nums">{t('nav.viewQueue', 'View Queue')} ({queueCount})</span>
           {activeDownloadCount > 0 && (
             <span className="text-[11px] font-mono tabular-nums text-[var(--status-info)]">
               · {activeDownloadCount} active

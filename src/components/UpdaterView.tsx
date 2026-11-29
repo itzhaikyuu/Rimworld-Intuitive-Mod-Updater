@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { UpdaterMod } from '../types/mods';
+import { useTranslation } from '../i18n';
 
 interface UpdaterViewProps {
   mods: UpdaterMod[];
@@ -53,6 +54,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
   steamCmdPhase,
   steamCmdLabel,
 }) => {
+  const { t } = useTranslation();
   const [filterText, setFilterText] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'outdated' | 'current'>(
     'all'
@@ -119,7 +121,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
               type="text"
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
-              placeholder="Filter by mod name, folder ID, or author..."
+              placeholder={t('updater.filterPlaceholder', 'Filter by mod name, folder ID, or author...')}
               aria-label="Filter mods"
               className="w-full pl-9 pr-8 py-1.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
@@ -168,7 +170,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
               onChange={(e) => onToggleBackup(e.target.checked)}
               className="w-3.5 h-3.5 accent-[var(--accent)] rounded cursor-pointer"
             />
-            <span className="whitespace-nowrap">Backup updated mods</span>
+            <span className="whitespace-nowrap">{t('updater.backupUpdatedMods', 'Backup updated mods')}</span>
           </label>
 
           <button
@@ -177,7 +179,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12.5px] font-medium text-[var(--text-primary)] whitespace-nowrap transition-colors"
           >
             <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-            Open RimWorld Folder
+            {t('updater.openRimWorldFolder', 'Open RimWorld Folder')}
           </button>
 
           <button
@@ -196,7 +198,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
               className={`w-3.5 h-3.5 ${isUpdating ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
-            Manual Update
+            {t('updater.manualUpdate', 'Manual Update')}
             {selectedIds.length > 0 && (
               <span className="tabular-nums">({selectedIds.length})</span>
             )}
@@ -209,7 +211,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
             title="Refresh and rescan Mods folder"
           >
             <RefreshCw className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-            Refresh
+            {t('updater.refresh', 'Refresh')}
           </button>
         </div>
       </div>
@@ -232,9 +234,9 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                 [
                   { key: 'folder', label: 'Folder', align: 'left' },
                   { key: 'modName', label: 'Mod Name', align: 'left' },
-                  { key: 'localVersion', label: 'Local Version', align: 'left' },
-                  { key: 'steamVersion', label: 'Steam Version', align: 'left' },
-                  { key: 'sizeMb', label: 'Download Size', align: 'right' },
+                  { key: 'localVersion', label: t('updater.localVersion', 'Local Version'), align: 'left' },
+                  { key: 'steamVersion', label: t('updater.steamVersion', 'Steam Version'), align: 'left' },
+                  { key: 'sizeMb', label: t('updater.downloadSize', 'Download Size'), align: 'right' },
                   { key: 'updated', label: 'Updated', align: 'right' },
                 ] as const
               ).map((col) => (
@@ -307,12 +309,12 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                         {mod.needsUpdate ? (
                           <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--status-warn)] whitespace-nowrap shrink-0">
                             <TriangleAlert className="w-3.5 h-3.5" aria-hidden="true" />
-                            Update Available
+                            {t('updater.updateAvailable', 'Update Available')}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--status-ok)] whitespace-nowrap shrink-0">
                             <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            Up to Date
+                            {t('updater.upToDate', 'Up to Date')}
                           </span>
                         )}
                       </div>

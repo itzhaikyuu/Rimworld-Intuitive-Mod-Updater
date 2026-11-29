@@ -7,7 +7,58 @@
     "escp": "ESCP",
     "instances": "Instancias",
     "queue": "Cola",
-    "settings": "Ajustes"
+    "viewQueue": "Ver cola",
+    "settings": "Ajustes",
+    "instance": "Instancia"
+  },
+  "folderBar": {
+    "changeFolder": "Cambiar carpeta",
+    "openFolder": "Abrir carpeta"
+  },
+  "updater": {
+    "filterPlaceholder": "Filtrar por nombre, ID de carpeta o autor...",
+    "all": "Todos",
+    "updates": "Actualizaciones",
+    "current": "Actualizados",
+    "backupUpdatedMods": "Respaldar mods actualizados",
+    "openRimWorldFolder": "Abrir carpeta de RimWorld",
+    "manualUpdate": "Actualización manual",
+    "refresh": "Actualizar",
+    "folder": "Carpeta",
+    "modName": "Nombre del mod",
+    "localVersion": "Versión local",
+    "steamVersion": "Versión de Steam",
+    "downloadSize": "Tamaño",
+    "updated": "Actualizado",
+    "upToDate": "Al día",
+    "updateAvailable": "Actualización disponible"
+  },
+  "downloaded": {
+    "filterPlaceholder": "Filtrar mods descargados...",
+    "openFolder": "Abrir carpeta",
+    "delete": "Eliminar",
+    "noMods": "No se encontraron mods descargados."
+  },
+  "downloader": {
+    "download": "Descargar",
+    "back": "Atrás",
+    "forward": "Adelante",
+    "reload": "Recargar",
+    "newTab": "Nueva pestaña"
+  },
+  "instances": {
+    "newInstance": "Nueva instancia",
+    "active": "Activa",
+    "switch": "Cambiar",
+    "closeRimSort": "Cerrar RimSort",
+    "refreshRimSort": "Actualizar estado de RimSort",
+    "syncRimSort": "Sincronizar con RimSort",
+    "closeSyncReopen": "Cerrar, sincronizar y reabrir RimSort"
+  },
+  "queue": {
+    "title": "Cola de descargas",
+    "clearCompleted": "Limpiar completados",
+    "empty": "La cola está vacía."
   },
   "settings": {
     "title": "Ajustes",
