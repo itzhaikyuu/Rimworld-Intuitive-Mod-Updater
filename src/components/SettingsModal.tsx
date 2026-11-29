@@ -393,7 +393,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <input
                     id="instances-folder-input"
                     type="text"
-                    value={instancesFolderInput}
+                    value={
+                  rimSortStatus?.present &&
+                  (config.instanceBackend === 'rimsort' ||
+                    config.instanceBackend === 'auto')
+                    ? rimSortStatus.instancesDir
+                    : instancesFolderInput
+                }
                     onChange={(e) => setInstancesFolderInput(e.target.value)}
                     className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
                   />
