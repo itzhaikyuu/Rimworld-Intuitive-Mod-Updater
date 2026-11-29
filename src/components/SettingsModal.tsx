@@ -285,6 +285,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </p>
           </section>
 
+          {/* Language & Appearance */}
+          <section className="space-y-2.5 p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]">
+            <div className="text-[13px] font-semibold text-[var(--text-heading)]">Language &amp; Appearance</div>
+
+            <label className="flex items-center justify-between gap-3">
+              <span className="text-[12px] text-[var(--text-secondary)]">
+                {t('settings.language', 'Language')}
+              </span>
+              <select
+                value={config.language ?? 'en'}
+                onChange={async (e) => {
+                  await onSaveConfig({ language: e.target.value as LanguageId });
+                }}
+                className="px-2.5 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
+              >
+                {SUPPORTED_LANGUAGES.map((lang) => (
+                  <option key={lang.id} value={lang.id}>
+                    {lang.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <span className="text-[12px] text-[var(--text-secondary)]">
+                Show FCP &amp; ESCP collaboration mod tabs
+              </span>
+              <input
+                type="checkbox"
+                checked={Boolean(config.showCollabProjects)}
+                onChange={async (e) => {
+                  await onSaveConfig({ showCollabProjects: e.target.checked });
+                }}
+                className="accent-[var(--accent)] w-4 h-4"
+              />
+            </label>
+          </section>
+
           {/* 1a. Install Mode (Single Install vs Instance Mode) */}
           <section className="space-y-2.5 p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -459,43 +497,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={async (e) => {
                     await onSaveConfig({
                       autoProvisionInstances: e.target.checked,
-                    });
-                  }}
-                  className="accent-[var(--accent)] w-4 h-4"
-                />
-              </label>
-
-              <label className="flex items-center justify-between gap-3">
-                <span className="text-[12px] text-[var(--text-secondary)]">
-                  {t('settings.language', 'Language')}
-                </span>
-                <select
-                  value={config.language ?? 'en'}
-                  onChange={async (e) => {
-                    await onSaveConfig({
-                      language: e.target.value as LanguageId,
-                    });
-                  }}
-                  className="px-2.5 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
-                >
-                  {SUPPORTED_LANGUAGES.map((lang) => (
-                    <option key={lang.id} value={lang.id}>
-                      {lang.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex items-center justify-between gap-3 cursor-pointer">
-                <span className="text-[12px] text-[var(--text-secondary)]">
-                  {t('settings.showCollabProjects', 'Show FCP & ESCP collaboration mod tabs')}
-                </span>
-                <input
-                  type="checkbox"
-                  checked={Boolean(config.showCollabProjects)}
-                  onChange={async (e) => {
-                    await onSaveConfig({
-                      showCollabProjects: e.target.checked,
                     });
                   }}
                   className="accent-[var(--accent)] w-4 h-4"
