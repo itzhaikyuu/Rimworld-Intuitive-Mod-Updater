@@ -186,6 +186,15 @@ export async function readConfig(): Promise<StoredAppConfig> {
         typeof parsed.hasCompletedSetup === 'boolean'
           ? parsed.hasCompletedSetup
           : false,
+      showCollabProjects:
+        typeof parsed.showCollabProjects === 'boolean'
+          ? parsed.showCollabProjects
+          : false,
+      language:
+        typeof parsed.language === 'string' &&
+        ['en', 'zh', 'ru', 'es', 'de', 'ja'].includes(parsed.language)
+          ? parsed.language
+          : 'en',
     };
     await ensureDir(merged.modsFolderPath);
     return merged;

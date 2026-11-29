@@ -254,6 +254,15 @@ function registerIpcHandlers(): void {
         typeof patch.hasCompletedSetup === 'boolean'
           ? patch.hasCompletedSetup
           : current.hasCompletedSetup,
+      showCollabProjects:
+        typeof patch.showCollabProjects === 'boolean'
+          ? patch.showCollabProjects
+          : current.showCollabProjects,
+      language:
+        typeof patch.language === 'string' &&
+        ['en', 'zh', 'ru', 'es', 'de', 'ja'].includes(patch.language)
+          ? patch.language
+          : current.language,
     };
 
     await writeConfig(updated);

@@ -220,7 +220,9 @@ async function readConfig() {
       instancesFolder: typeof parsed.instancesFolder === "string" && parsed.instancesFolder.trim() ? parsed.instancesFolder.trim() : defaults.instancesFolder,
       instanceBackend: parsed.instanceBackend === "rimsort" || parsed.instanceBackend === "rimpy" || parsed.instanceBackend === "standalone" || parsed.instanceBackend === "auto" ? parsed.instanceBackend : "auto",
       autoProvisionInstances: typeof parsed.autoProvisionInstances === "boolean" ? parsed.autoProvisionInstances : true,
-      hasCompletedSetup: typeof parsed.hasCompletedSetup === "boolean" ? parsed.hasCompletedSetup : false
+      hasCompletedSetup: typeof parsed.hasCompletedSetup === "boolean" ? parsed.hasCompletedSetup : false,
+      showCollabProjects: typeof parsed.showCollabProjects === "boolean" ? parsed.showCollabProjects : false,
+      language: typeof parsed.language === "string" && ["en", "zh", "ru", "es", "de", "ja"].includes(parsed.language) ? parsed.language : "en"
     };
     await ensureDir(merged.modsFolderPath);
     return merged;
@@ -3066,7 +3068,9 @@ function registerIpcHandlers() {
       instancesFolder: nextInstancesFolder,
       instanceBackend: patch.instanceBackend === "rimsort" || patch.instanceBackend === "rimpy" || patch.instanceBackend === "standalone" || patch.instanceBackend === "auto" ? patch.instanceBackend : current.instanceBackend,
       autoProvisionInstances: typeof patch.autoProvisionInstances === "boolean" ? patch.autoProvisionInstances : current.autoProvisionInstances,
-      hasCompletedSetup: typeof patch.hasCompletedSetup === "boolean" ? patch.hasCompletedSetup : current.hasCompletedSetup
+      hasCompletedSetup: typeof patch.hasCompletedSetup === "boolean" ? patch.hasCompletedSetup : current.hasCompletedSetup,
+      showCollabProjects: typeof patch.showCollabProjects === "boolean" ? patch.showCollabProjects : current.showCollabProjects,
+      language: typeof patch.language === "string" && ["en", "zh", "ru", "es", "de", "ja"].includes(patch.language) ? patch.language : current.language
     };
     await writeConfig(updated);
     return {
