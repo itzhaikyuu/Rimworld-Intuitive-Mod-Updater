@@ -269,7 +269,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-primary)]"
               >
                 <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
-                Change Folder
+                {t('folderBar.changeFolder', 'Change Folder')}
               </button>
               <button
                 type="button"
@@ -277,7 +277,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-primary)]"
               >
                 <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-secondary)]" />
-                Open Folder
+                {t('folderBar.openFolder', 'Open Folder')}
               </button>
             </div>
             <p className="text-[11.5px] text-[var(--text-muted)]">
@@ -311,7 +311,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <label className="flex items-center justify-between gap-3 cursor-pointer">
               <span className="text-[12px] text-[var(--text-secondary)]">
-                Show FCP &amp; ESCP collaboration mod tabs
+                {t('settings.showCollabProjects', 'Show FCP & ESCP collaboration mod tabs')}
               </span>
               <input
                 type="checkbox"
@@ -436,7 +436,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="mt-3 pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[12px] font-medium text-[var(--text-primary)]">
-                  Instance Backend
+                  {t('settings.instanceBackend', 'Instance Backend')}
                 </span>
                 <div className="flex items-center gap-1.5">
                   {(
@@ -490,7 +490,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <label className="flex items-center justify-between gap-3 cursor-pointer">
                 <span className="text-[12px] text-[var(--text-secondary)]">
-                  Auto-provision instance &amp; ModsConfig.xml after Workshop downloads
+                  {t('settings.autoProvision', 'Auto-provision instance & ModsConfig.xml after Workshop downloads')}
                 </span>
                 <input
                   type="checkbox"
@@ -685,7 +685,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]"
               >
                 <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                SteamCMD.exe Path
+                {t('settings.steamCmd', 'SteamCMD.exe Path')}
               </label>
               <span
                 className={`text-[11.5px] font-mono ${
@@ -869,7 +869,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <section className="space-y-2.5">
             <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]">
               <Palette className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-              Theme Preset
+              {t('settings.theme', 'Theme Preset')}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {THEME_OPTIONS.map((theme) => {
