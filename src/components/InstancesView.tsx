@@ -222,15 +222,29 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
               </span>
             )}
           </div>
-          {onRefreshRimSort && (
-            <button
-              type="button"
-              onClick={() => void onRefreshRimSort()}
-              className="px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] text-[var(--text-primary)]"
-            >
-              Refresh RimSort Status
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {rimSortStatus.isRunning && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await desktopApi.closeRimSort();
+                  if (onRefreshRimSort) await onRefreshRimSort();
+                }}
+                className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-[11.5px] font-medium text-amber-300"
+              >
+                Close RimSort
+              </button>
+            )}
+            {onRefreshRimSort && (
+              <button
+                type="button"
+                onClick={() => void onRefreshRimSort()}
+                className="px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] text-[var(--text-primary)]"
+              >
+                Refresh RimSort Status
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -505,10 +519,26 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                       {rimSortStatus?.present && onSyncInstanceToRimSort && (
                         <button
                           type="button"
-                          onClick={() => void onSyncInstanceToRimSort(inst.id)}
+                          onClick={async () => {
+                            const wasRunning = Boolean(rimSortStatus.isRunning);
+                            if (wasRunning) {
+                              await desktopApi.closeRimSort();
+                            }
+                            await onSyncInstanceToRimSort(inst.id);
+                            if (wasRunning) {
+                              await desktopApi.launchRimSort(
+                                rimSortStatus.executablePath
+                              );
+                            }
+                            if (onRefreshRimSort) {
+                              await onRefreshRimSort();
+                            }
+                          }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
                         >
-                          Sync to RimSort
+                          {rimSortStatus.isRunning
+                            ? 'Close, Sync & Reopen RimSort'
+                            : 'Sync to RimSort'}
                         </button>
                       )}
                     </div>

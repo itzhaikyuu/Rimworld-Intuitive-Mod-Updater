@@ -30,6 +30,8 @@ export interface StoredAppConfig {
   instanceBackend: InstanceBackendMode;
   autoProvisionInstances: boolean;
   hasCompletedSetup: boolean;
+  showCollabProjects?: boolean;
+  language?: 'en' | 'zh' | 'ru' | 'es' | 'de' | 'ja';
 }
 
 export interface PublicAppConfig {
@@ -47,6 +49,8 @@ export interface PublicAppConfig {
   instanceBackend: InstanceBackendMode;
   autoProvisionInstances: boolean;
   hasCompletedSetup: boolean;
+  showCollabProjects?: boolean;
+  language?: 'en' | 'zh' | 'ru' | 'es' | 'de' | 'ja';
 }
 
 const VALID_THEMES = new Set<ThemeId>([
@@ -215,6 +219,8 @@ export function sanitizePublicConfig(cfg: StoredAppConfig): PublicAppConfig {
     instanceBackend: cfg.instanceBackend,
     autoProvisionInstances: cfg.autoProvisionInstances,
     hasCompletedSetup: cfg.hasCompletedSetup,
+    showCollabProjects: cfg.showCollabProjects,
+    language: cfg.language ?? 'en',
   };
 }
 

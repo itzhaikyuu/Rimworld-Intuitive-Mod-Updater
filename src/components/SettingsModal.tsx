@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppConfig, ConfigUpdatePatch, GameInstance, InstanceBackendMode, RimSortDetectionStatus, ThemeId } from '../types/mods';
+import { LanguageId, SUPPORTED_LANGUAGES, useTranslation } from '../i18n';
 import { desktopApi } from '../utils/desktopApi';
 import {
   tryNativeDirectoryPicker,
@@ -140,6 +141,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   steamCmdLogs,
   onAutoDetectSteamCmd,
 }) => {
+  const { t } = useTranslation();
   const [steamCmdInput, setSteamCmdInput] = useState(config.steamCmdPath);
   const [modsConfigInput, setModsConfigInput] = useState(config.modsConfigPath);
   const [instancesFolderInput, setInstancesFolderInput] = useState(
@@ -457,6 +459,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={async (e) => {
                     await onSaveConfig({
                       autoProvisionInstances: e.target.checked,
+                    });
+                  }}
+                  className="accent-[var(--accent)] w-4 h-4"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3">
+                <span className="text-[12px] text-[var(--text-secondary)]">
+                  {t('settings.language', 'Language')}
+                </span>
+                <select
+                  value={config.language ?? 'en'}
+                  onChange={async (e) => {
+                    await onSaveConfig({
+                      language: e.target.value as LanguageId,
+                    });
+                  }}
+                  className="px-2.5 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
+                >
+                  {SUPPORTED_LANGUAGES.map((lang) => (
+                    <option key={lang.id} value={lang.id}>
+                      {lang.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <span className="text-[12px] text-[var(--text-secondary)]">
+                  {t('settings.showCollabProjects', 'Show FCP & ESCP collaboration mod tabs')}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.showCollabProjects)}
+                  onChange={async (e) => {
+                    await onSaveConfig({
+                      showCollabProjects: e.target.checked,
                     });
                   }}
                   className="accent-[var(--accent)] w-4 h-4"

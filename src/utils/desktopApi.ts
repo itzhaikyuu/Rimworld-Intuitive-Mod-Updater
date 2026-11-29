@@ -264,6 +264,22 @@ export const desktopApi = {
     return window.electronAPI.detectRimSort();
   },
 
+  async closeRimSort(): Promise<{ closed: boolean; error?: string }> {
+    if (!window.electronAPI?.closeRimSort) {
+      return { closed: false, error: 'Desktop mode required.' };
+    }
+    return window.electronAPI.closeRimSort();
+  },
+
+  async launchRimSort(
+    executablePath?: string | null
+  ): Promise<{ launched: boolean; error?: string }> {
+    if (!window.electronAPI?.launchRimSort) {
+      return { launched: false, error: 'Desktop mode required.' };
+    }
+    return window.electronAPI.launchRimSort(executablePath);
+  },
+
   async provisionInstance(input: ProvisionInstanceInput) {
     if (!window.electronAPI) {
       throw new Error('Instance provisioning requires Electron desktop mode.');

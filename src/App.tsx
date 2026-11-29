@@ -14,6 +14,7 @@ import { InstancesView } from './components/InstancesView';
 import { ModsFolderBar } from './components/ModsFolderBar';
 import { SettingsModal, SteamCmdPhase } from './components/SettingsModal';
 import { TopNav } from './components/TopNav';
+import { I18nProvider } from './i18n';
 import { UpdaterView } from './components/UpdaterView';
 import {
   DEFAULT_RIMWORLD_PATH,
@@ -1544,11 +1545,13 @@ export default function App() {
   ).length;
 
   return (
+    <I18nProvider language={config.language}>
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <TopNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         instanceMode={config.instanceMode}
+        showCollabProjects={Boolean(config.showCollabProjects)}
         queueCount={queue.length}
         activeDownloadCount={activeDownloadCount}
         onToggleQueue={() => setQueueOpen((v) => !v)}
@@ -1952,5 +1955,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </I18nProvider>
   );
 }

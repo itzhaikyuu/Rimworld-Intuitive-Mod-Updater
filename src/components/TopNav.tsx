@@ -1,11 +1,13 @@
 import React from 'react';
 import { ListOrdered, Settings } from 'lucide-react';
 import { MainTab } from '../types/mods';
+import { useTranslation } from '../i18n';
 
 interface TopNavProps {
   activeTab: MainTab;
   onSelectTab: (tab: MainTab) => void;
   instanceMode: boolean;
+  showCollabProjects?: boolean;
   queueCount: number;
   activeDownloadCount: number;
   onToggleQueue: () => void;
@@ -24,14 +26,28 @@ export const TopNav: React.FC<TopNavProps> = ({
   activeTab,
   onSelectTab,
   instanceMode,
+  showCollabProjects = false,
   queueCount,
   activeDownloadCount,
   onToggleQueue,
   onOpenSettings,
 }) => {
+  const { t } = useTranslation();
+  const labelMap: Record<MainTab, string> = {
+    updater: t('nav.updater'),
+    downloader: t('nav.downloader'),
+    downloaded: t('nav.downloaded'),
+    fcp: t('nav.fcp'),
+    escp: t('nav.escp'),
+    instances: t('nav.instances'),
+  };
+  const visibleBase = (showCollabProjects
+    ? BASE_NAV_ITEMS
+    : BASE_NAV_ITEMS.filter((item) => item.id !== 'fcp' && item.id !== 'escp')
+  ).map((item) => ({ ...item, label: labelMap[item.id] }));
   const navItems = instanceMode
-    ? [...BASE_NAV_ITEMS, { id: 'instances' as MainTab, label: 'Instances' }]
-    : BASE_NAV_ITEMS;
+    ? [...visibleBase, { id: 'instances' as MainTab, label: labelMap.instances }]
+    : visibleBase;
   return (
     <header className="flex items-center justify-between gap-4 lg:gap-8 px-4 lg:px-6 h-14 bg-[var(--bg-topbar)] border-b border-[var(--border-subtle)] shrink-0">
       {/* Zone 1: Single-line Brand Title */}

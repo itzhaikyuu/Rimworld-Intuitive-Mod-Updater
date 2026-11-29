@@ -1,0 +1,35 @@
+{
+  "nav": {
+    "updater": "更新器",
+    "downloader": "下载器",
+    "downloaded": "已下载模组",
+    "fcp": "FCP",
+    "escp": "ESCP",
+    "instances": "实例",
+    "queue": "下载队列",
+    "settings": "设置"
+  },
+  "settings": {
+    "title": "设置",
+    "language": "语言",
+    "theme": "主题",
+    "modsFolder": "Mods 文件夹",
+    "modsConfig": "ModsConfig.xml 路径",
+    "steamCmd": "SteamCMD 路径",
+    "instanceBackend": "实例后端",
+    "autoProvision": "创意工坊下载后自动配置实例和 ModsConfig.xml",
+    "showCollabProjects": "显示 FCP 与 ESCP 协作模组标签页",
+    "backupUpdatedMods": "更新前备份模组",
+    "autoDownloadDependencies": "自动下载创意工坊前置模组",
+    "checkUpdates": "检查更新",
+    "close": "关闭",
+    "save": "保存"
+  },
+  "firstRun": {
+    "title": "欢迎使用 RIMU",
+    "subtitle": "快速首次设置",
+    "theme": "主题",
+    "language": "语言",
+    "finish": "完成设置"
+  }
+}

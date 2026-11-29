@@ -8,6 +8,7 @@ import type {
   RimSortDetectionStatus,
   ThemeId,
 } from '../types/mods';
+import { LanguageId, SUPPORTED_LANGUAGES } from '../i18n';
 import { tryNativeDirectoryPicker } from '../utils/folderPicker';
 
 interface FirstRunSetupModalProps {
@@ -47,6 +48,7 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
     config.autoProvisionInstances
   );
   const [theme, setTheme] = useState<ThemeId>(config.theme);
+  const [language, setLanguage] = useState<LanguageId>(config.language ?? 'en');
   const [saving, setSaving] = useState(false);
 
   if (!isOpen) return null;
@@ -68,6 +70,7 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
         autoDownloadDependencies,
         autoProvisionInstances,
         theme,
+        language,
         hasCompletedSetup: true,
       });
     } finally {
@@ -218,8 +221,28 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
             </label>
           </div>
 
-          {/* 5. Theme */}
+          {/* 5. Language & Theme */}
           <div className="space-y-2">
+            <div className="text-[12.5px] font-semibold text-[var(--text-heading)]">
+              Language
+            </div>
+            <div className="flex flex-wrap gap-1.5 pb-1">
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <button
+                  key={lang.id}
+                  type="button"
+                  onClick={() => setLanguage(lang.id)}
+                  className={`px-2.5 py-1 rounded-lg border text-[11.5px] font-medium transition-colors ${
+                    language === lang.id
+                      ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--text-heading)]'
+                      : 'bg-black/20 border-white/10 text-[var(--text-secondary)] hover:border-white/25'
+                  }`}
+                >
+                  {lang.label}
+                </button>
+              ))}
+            </div>
+
             <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-heading)]">
               <Palette className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
               Theme
@@ -229,7 +252,10 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setTheme(t.id)}
+                  onClick={() => {
+                    setTheme(t.id);
+                    document.documentElement.setAttribute('data-theme', t.id);
+                  }}
                   className={`px-2.5 py-1 rounded-lg border text-[11.5px] font-medium transition-colors ${
                     theme === t.id
                       ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--text-heading)]'

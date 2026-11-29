@@ -105,6 +105,8 @@ export interface AppConfig {
   instanceBackend: InstanceBackendMode;
   autoProvisionInstances: boolean;
   hasCompletedSetup?: boolean;
+  showCollabProjects?: boolean;
+  language?: 'en' | 'zh' | 'ru' | 'es' | 'de' | 'ja';
 }
 
 export interface ConfigUpdatePatch {
@@ -122,6 +124,8 @@ export interface ConfigUpdatePatch {
   instanceBackend?: InstanceBackendMode;
   autoProvisionInstances?: boolean;
   hasCompletedSetup?: boolean;
+  showCollabProjects?: boolean;
+  language?: 'en' | 'zh' | 'ru' | 'es' | 'de' | 'ja';
 }
 
 export interface QueueLogEntry {

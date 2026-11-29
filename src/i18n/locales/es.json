@@ -1,0 +1,35 @@
+{
+  "nav": {
+    "updater": "Actualizador",
+    "downloader": "Descargador",
+    "downloaded": "Mods descargados",
+    "fcp": "FCP",
+    "escp": "ESCP",
+    "instances": "Instancias",
+    "queue": "Cola",
+    "settings": "Ajustes"
+  },
+  "settings": {
+    "title": "Ajustes",
+    "language": "Idioma",
+    "theme": "Tema",
+    "modsFolder": "Carpeta Mods",
+    "modsConfig": "Ruta de ModsConfig.xml",
+    "steamCmd": "Ruta de SteamCMD",
+    "instanceBackend": "Gestor de instancias",
+    "autoProvision": "Configurar instancia y ModsConfig.xml automáticamente tras descargar de Workshop",
+    "showCollabProjects": "Mostrar pestañas de mods colaborativos FCP y ESCP",
+    "backupUpdatedMods": "Hacer copia de seguridad de los mods antes de actualizar",
+    "autoDownloadDependencies": "Descargar dependencias de Workshop automáticamente",
+    "checkUpdates": "Buscar actualizaciones",
+    "close": "Cerrar",
+    "save": "Guardar"
+  },
+  "firstRun": {
+    "title": "Bienvenido a RIMU",
+    "subtitle": "Configuración inicial rápida",
+    "theme": "Tema",
+    "language": "Idioma",
+    "finish": "Finalizar configuración"
+  }
+}

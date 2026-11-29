@@ -114,6 +114,9 @@ const electronAPI: ElectronAPI = {
   setActiveInstance: (id: string) =>
     ipcRenderer.invoke('instances:setActive', id),
   detectRimSort: () => ipcRenderer.invoke('rimsort:detect'),
+  closeRimSort: () => ipcRenderer.invoke('rimsort:close'),
+  launchRimSort: (executablePath?: string | null) =>
+    ipcRenderer.invoke('rimsort:launch', executablePath),
   provisionInstance: (input) =>
     ipcRenderer.invoke('instances:provision', input),
   syncInstanceToRimSort: (id: string) =>

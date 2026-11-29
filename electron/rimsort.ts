@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -166,6 +166,53 @@ export async function detectRimSort(): Promise<RimSortDetectionResult> {
     executablePath,
     isRunning,
   };
+}
+
+export async function closeRimSort(): Promise<{ closed: boolean; error?: string }> {
+  const platform = process.platform;
+  try {
+    if (platform === 'win32') {
+      await execFileAsync('taskkill', ['/IM', 'RimSort.exe', '/F'], {
+        windowsHide: true,
+        timeout: 5000,
+      });
+    } else {
+      await execFileAsync('pkill', ['-i', '-x', 'rimsort'], {
+        timeout: 5000,
+      });
+    }
+    await new Promise((r) => setTimeout(r, 500));
+    return { closed: !(await isRimSortRunning()) };
+  } catch (err) {
+    return {
+      closed: !(await isRimSortRunning()),
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export function launchRimSort(executablePath?: string | null): {
+  launched: boolean;
+  error?: string;
+} {
+  const exe = executablePath || findRimSortExecutable();
+  if (!exe || !fs.existsSync(exe)) {
+    return { launched: false, error: 'RimSort executable not found.' };
+  }
+  try {
+    const child = spawn(exe, [], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    });
+    child.unref();
+    return { launched: true };
+  } catch (err) {
+    return {
+      launched: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 function normalizeRunArgs(

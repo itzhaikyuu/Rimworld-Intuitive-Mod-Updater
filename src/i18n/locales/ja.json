@@ -1,0 +1,35 @@
+{
+  "nav": {
+    "updater": "アップデーター",
+    "downloader": "ダウンローダー",
+    "downloaded": "ダウンロード済みMOD",
+    "fcp": "FCP",
+    "escp": "ESCP",
+    "instances": "インスタンス",
+    "queue": "キュー",
+    "settings": "設定"
+  },
+  "settings": {
+    "title": "設定",
+    "language": "言語",
+    "theme": "テーマ",
+    "modsFolder": "Mods フォルダ",
+    "modsConfig": "ModsConfig.xml パス",
+    "steamCmd": "SteamCMD パス",
+    "instanceBackend": "インスタンスバックエンド",
+    "autoProvision": "Workshop ダウンロード後にインスタンスと ModsConfig.xml を自動設定",
+    "showCollabProjects": "FCP と ESCP コラボ MOD タブを表示",
+    "backupUpdatedMods": "更新前に MOD をバックアップ",
+    "autoDownloadDependencies": "Workshop の依存 MOD を自動ダウンロード",
+    "checkUpdates": "アップデートを確認",
+    "close": "閉じる",
+    "save": "保存"
+  },
+  "firstRun": {
+    "title": "RIMU へようこそ",
+    "subtitle": "クイック初期設定",
+    "theme": "テーマ",
+    "language": "言語",
+    "finish": "設定を完了"
+  }
+}

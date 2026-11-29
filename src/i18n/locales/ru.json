@@ -1,0 +1,35 @@
+{
+  "nav": {
+    "updater": "Обновление",
+    "downloader": "Загрузчик",
+    "downloaded": "Загруженные моды",
+    "fcp": "FCP",
+    "escp": "ESCP",
+    "instances": "Профили",
+    "queue": "Очередь",
+    "settings": "Настройки"
+  },
+  "settings": {
+    "title": "Настройки",
+    "language": "Язык",
+    "theme": "Тема",
+    "modsFolder": "Папка Mods",
+    "modsConfig": "Путь к ModsConfig.xml",
+    "steamCmd": "Путь к SteamCMD",
+    "instanceBackend": "Менеджер профилей",
+    "autoProvision": "Автоматически настраивать профиль и ModsConfig.xml после загрузки из Workshop",
+    "showCollabProjects": "Показывать вкладки модов FCP и ESCP",
+    "backupUpdatedMods": "Создавать резервную копию модов перед обновлением",
+    "autoDownloadDependencies": "Автоматически загружать зависимости из Workshop",
+    "checkUpdates": "Проверить обновления",
+    "close": "Закрыть",
+    "save": "Сохранить"
+  },
+  "firstRun": {
+    "title": "Добро пожаловать в RIMU",
+    "subtitle": "Быстрая первоначальная настройка",
+    "theme": "Тема",
+    "language": "Язык",
+    "finish": "Завершить настройку"
+  }
+}

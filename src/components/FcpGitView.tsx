@@ -442,9 +442,16 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
               >
                 <div className="space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <h3 className="font-display text-[14.5px] font-semibold text-[var(--text-heading)] break-all">
-                      {repo.name}
-                    </h3>
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <h3 className="font-display text-[14.5px] font-semibold text-[var(--text-heading)] break-all">
+                        {repo.name}
+                      </h3>
+                      {repo.notRecommended && (
+                        <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30 whitespace-nowrap">
+                          Not recommended
+                        </span>
+                      )}
+                    </div>
                     <a
                       href={repo.htmlUrl}
                       target="_blank"

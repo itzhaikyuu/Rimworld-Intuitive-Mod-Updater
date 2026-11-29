@@ -49,7 +49,7 @@ import {
   type ProvisionInstanceInput,
 } from './instanceProvisioner';
 import { detectRimPy } from './rimpy';
-import { detectRimSort, watchRimSortSettings } from './rimsort';
+import { closeRimSort, detectRimSort, launchRimSort, watchRimSortSettings } from './rimsort';
 import {
   browseDirectory,
   deleteModFolder,
@@ -540,6 +540,17 @@ function registerIpcHandlers(): void {
   ipcMain.handle('rimsort:detect', async () => {
     return detectRimSort();
   });
+
+  ipcMain.handle('rimsort:close', async () => {
+    return closeRimSort();
+  });
+
+  ipcMain.handle(
+    'rimsort:launch',
+    async (_event, executablePath?: string | null) => {
+      return launchRimSort(executablePath);
+    }
+  );
 
   ipcMain.handle(
     'instances:provision',

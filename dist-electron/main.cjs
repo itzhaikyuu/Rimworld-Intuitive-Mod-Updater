@@ -231,7 +231,9 @@ function sanitizePublicConfig(cfg) {
     instancesFolder: cfg.instancesFolder,
     instanceBackend: cfg.instanceBackend,
     autoProvisionInstances: cfg.autoProvisionInstances,
-    hasCompletedSetup: cfg.hasCompletedSetup
+    hasCompletedSetup: cfg.hasCompletedSetup,
+    showCollabProjects: cfg.showCollabProjects,
+    language: cfg.language ?? "en"
   };
 }
 async function resolveRimWorldModsFolder(rawInput) {
@@ -406,6 +408,48 @@ async function detectRimSort() {
     executablePath,
     isRunning
   };
+}
+async function closeRimSort() {
+  const platform = process.platform;
+  try {
+    if (platform === "win32") {
+      await execFileAsync("taskkill", ["/IM", "RimSort.exe", "/F"], {
+        windowsHide: true,
+        timeout: 5e3
+      });
+    } else {
+      await execFileAsync("pkill", ["-i", "-x", "rimsort"], {
+        timeout: 5e3
+      });
+    }
+    await new Promise((r) => setTimeout(r, 500));
+    return { closed: !await isRimSortRunning() };
+  } catch (err) {
+    return {
+      closed: !await isRimSortRunning(),
+      error: err instanceof Error ? err.message : String(err)
+    };
+  }
+}
+function launchRimSort(executablePath) {
+  const exe = executablePath || findRimSortExecutable();
+  if (!exe || !import_node_fs2.default.existsSync(exe)) {
+    return { launched: false, error: "RimSort executable not found." };
+  }
+  try {
+    const child = (0, import_node_child_process2.spawn)(exe, [], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: false
+    });
+    child.unref();
+    return { launched: true };
+  } catch (err) {
+    return {
+      launched: false,
+      error: err instanceof Error ? err.message : String(err)
+    };
+  }
 }
 function normalizeRunArgs(existingArgs, saveDataDir) {
   const list = Array.isArray(existingArgs) ? existingArgs.filter((v) => typeof v === "string") : typeof existingArgs === "string" && existingArgs.trim() ? existingArgs.trim().split(/\s+/) : [];
@@ -1195,6 +1239,10 @@ async function getCollabRepos(spec) {
   const availableMods = [];
   const matchedNames = /* @__PURE__ */ new Set();
   for (const repo of githubRepos) {
+    const descLower = (repo.description || "").toLowerCase();
+    const repoMeta = repo;
+    const topics = Array.isArray(repoMeta.topics) ? repoMeta.topics : [];
+    const notRecommended = Boolean(repoMeta.archived) || descLower.includes("not recommended") || descLower.includes("deprecated") || descLower.includes("archived") || topics.includes("not-recommended") || topics.includes("deprecated") || repo.name === "FCP-Peoples-Republic-of-China" || repo.name === "FCP-United-States";
     const local = localDetailsMap.get(repo.name);
     if (local) {
       matchedNames.add(repo.name);
@@ -1210,7 +1258,8 @@ async function getCollabRepos(spec) {
         branch: local.branch || repo.default_branch || "main",
         shortHash: local.shortHash || null,
         localPath: local.localPath,
-        inGithubOrg: true
+        inGithubOrg: true,
+        notRecommended
       });
     } else {
       availableMods.push({
@@ -1220,7 +1269,8 @@ async function getCollabRepos(spec) {
         defaultBranch: repo.default_branch || "main",
         updatedAt: repo.updated_at,
         stars: repo.stargazers_count,
-        sizeKb: repo.size
+        sizeKb: repo.size,
+        notRecommended
       });
     }
   }
@@ -3210,6 +3260,15 @@ function registerIpcHandlers() {
   import_electron4.ipcMain.handle("rimsort:detect", async () => {
     return detectRimSort();
   });
+  import_electron4.ipcMain.handle("rimsort:close", async () => {
+    return closeRimSort();
+  });
+  import_electron4.ipcMain.handle(
+    "rimsort:launch",
+    async (_event, executablePath) => {
+      return launchRimSort(executablePath);
+    }
+  );
   import_electron4.ipcMain.handle(
     "instances:provision",
     async (_event, input) => {

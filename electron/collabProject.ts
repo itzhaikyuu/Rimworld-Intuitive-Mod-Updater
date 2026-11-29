@@ -214,6 +214,19 @@ export async function getCollabRepos(
   const matchedNames = new Set<string>();
 
   for (const repo of githubRepos) {
+    const descLower = (repo.description || '').toLowerCase();
+    const repoMeta = repo as { topics?: string[]; archived?: boolean };
+    const topics: string[] = Array.isArray(repoMeta.topics) ? repoMeta.topics : [];
+    const notRecommended =
+      Boolean(repoMeta.archived) ||
+      descLower.includes('not recommended') ||
+      descLower.includes('deprecated') ||
+      descLower.includes('archived') ||
+      topics.includes('not-recommended') ||
+      topics.includes('deprecated') ||
+      repo.name === 'FCP-Peoples-Republic-of-China' ||
+      repo.name === 'FCP-United-States';
+
     const local = localDetailsMap.get(repo.name);
     if (local) {
       matchedNames.add(repo.name);
@@ -230,6 +243,7 @@ export async function getCollabRepos(
         shortHash: local.shortHash || null,
         localPath: local.localPath,
         inGithubOrg: true,
+        notRecommended,
       });
     } else {
       availableMods.push({
@@ -240,6 +254,7 @@ export async function getCollabRepos(
         updatedAt: repo.updated_at,
         stars: repo.stargazers_count,
         sizeKb: repo.size,
+        notRecommended,
       });
     }
   }

@@ -160,6 +160,10 @@ export interface ElectronAPI {
     id: string
   ) => Promise<{ activeInstance: GameInstance | null; activeInstanceId: string }>;
   detectRimSort: () => Promise<RimSortDetectionStatus>;
+  closeRimSort: () => Promise<{ closed: boolean; error?: string }>;
+  launchRimSort: (
+    executablePath?: string | null
+  ) => Promise<{ launched: boolean; error?: string }>;
   provisionInstance: (
     input: ProvisionInstanceInput
   ) => Promise<ProvisionInstanceResult>;
