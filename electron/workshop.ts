@@ -231,3 +231,67 @@ export async function resolveWorkshopDependencyTree(
     detailsById,
   };
 }
+
+export interface WorkshopUpdateInfo {
+  timeUpdated: number;
+  fileSizeBytes: number;
+  title: string;
+}
+
+export async function checkWorkshopModUpdates(
+  workshopIds: string[]
+): Promise<Record<string, WorkshopUpdateInfo>> {
+  const cleanIds = Array.from(
+    new Set(workshopIds.map((id) => id.trim()).filter((id) => /^\d{5,12}$/.test(id)))
+  );
+  const results: Record<string, WorkshopUpdateInfo> = {};
+  if (cleanIds.length === 0) return results;
+
+  const BATCH_SIZE = 100;
+  for (let i = 0; i < cleanIds.length; i += BATCH_SIZE) {
+    const batch = cleanIds.slice(i, i + BATCH_SIZE);
+    try {
+      const form = new URLSearchParams();
+      form.set('itemcount', String(batch.length));
+      batch.forEach((id, idx) => {
+        form.set(`publishedfileids[${idx}]`, id);
+      });
+
+      const res = await fetch(
+        'https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: form.toString(),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      if (!res.ok) continue;
+
+      const json = (await res.json()) as {
+        response?: {
+          publishedfiledetails?: Array<{
+            publishedfileid?: string;
+            result?: number;
+            title?: string;
+            file_size?: string | number;
+            time_updated?: number;
+          }>;
+        };
+      };
+
+      for (const item of json.response?.publishedfiledetails ?? []) {
+        if (item.result !== 1 || !item.publishedfileid) continue;
+        results[item.publishedfileid] = {
+          timeUpdated: Number(item.time_updated || 0),
+          fileSizeBytes: Number(item.file_size || 0),
+          title: item.title || '',
+        };
+      }
+    } catch {
+      // ignore transient Steam API errors for this batch
+    }
+  }
+
+  return results;
+}

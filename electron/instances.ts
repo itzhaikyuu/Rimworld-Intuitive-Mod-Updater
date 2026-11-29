@@ -9,6 +9,7 @@ import {
   type StoredAppConfig,
   writeConfig,
 } from './config';
+import { removeInstanceFromRimSortSettings } from './rimsort';
 
 interface InstancesFileShape {
   instances: GameInstance[];
@@ -198,8 +199,28 @@ export async function deleteInstance(
 ): Promise<{ instances: GameInstance[]; activeInstanceId: string }> {
   const cfg = await readConfig();
   const instances = await loadInstancesFromFolder(cfg.instancesFolder);
+  const target = instances.find((i) => i.id === id);
   const nextInstances = instances.filter((i) => i.id !== id);
   await saveInstancesToFolder(cfg.instancesFolder, nextInstances);
+
+  if (target) {
+    await removeInstanceFromRimSortSettings(target.name).catch(() => {});
+
+    // Delete the instance folder on disk if it's an isolated instance directory (not global Mods)
+    try {
+      const modsDir = path.resolve(target.modsFolderPath);
+      const instanceRoot = path.dirname(modsDir);
+      const isIsolatedInstance =
+        path.basename(modsDir).toLowerCase() === 'mods' &&
+        path.basename(path.dirname(instanceRoot)).toLowerCase() === 'instances' &&
+        modsDir.toLowerCase() !== path.resolve(cfg.modsFolderPath).toLowerCase();
+      if (isIsolatedInstance && fs.existsSync(instanceRoot)) {
+        await fsp.rm(instanceRoot, { recursive: true, force: true });
+      }
+    } catch {
+      // ignore if locked by another running app
+    }
+  }
 
   let nextActiveId = cfg.activeInstanceId;
   if (cfg.activeInstanceId === id) {

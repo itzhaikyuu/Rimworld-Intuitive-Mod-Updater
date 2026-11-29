@@ -8,9 +8,13 @@ export type ThemeId =
   | 'light'
   | 'fallout-pipboy'
   | 'fallout-vaulttec'
-  | 'fallout-mojave';
+  | 'fallout-mojave'
+  | 'skyrim-nord'
+  | 'skyrim-daedric'
+  | 'rimworld-rim'
+  | 'rimworld-archotech';
 
-export type InstanceBackendMode = 'auto' | 'rimsort' | 'standalone';
+export type InstanceBackendMode = 'auto' | 'rimsort' | 'rimpy' | 'standalone';
 
 export interface StoredAppConfig {
   modsFolderPath: string;
@@ -25,6 +29,7 @@ export interface StoredAppConfig {
   instancesFolder: string;
   instanceBackend: InstanceBackendMode;
   autoProvisionInstances: boolean;
+  hasCompletedSetup: boolean;
 }
 
 export interface PublicAppConfig {
@@ -41,6 +46,7 @@ export interface PublicAppConfig {
   instancesFolder: string;
   instanceBackend: InstanceBackendMode;
   autoProvisionInstances: boolean;
+  hasCompletedSetup: boolean;
 }
 
 const VALID_THEMES = new Set<ThemeId>([
@@ -49,6 +55,10 @@ const VALID_THEMES = new Set<ThemeId>([
   'fallout-pipboy',
   'fallout-vaulttec',
   'fallout-mojave',
+  'skyrim-nord',
+  'skyrim-daedric',
+  'rimworld-rim',
+  'rimworld-archotech',
 ]);
 
 export function getUserDataDir(): string {
@@ -103,6 +113,7 @@ export function getDefaultConfig(): StoredAppConfig {
     instancesFolder: getDefaultInstancesFolder(),
     instanceBackend: 'auto',
     autoProvisionInstances: true,
+    hasCompletedSetup: false,
   };
 }
 
@@ -158,6 +169,7 @@ export async function readConfig(): Promise<StoredAppConfig> {
           : defaults.instancesFolder,
       instanceBackend:
         parsed.instanceBackend === 'rimsort' ||
+        parsed.instanceBackend === 'rimpy' ||
         parsed.instanceBackend === 'standalone' ||
         parsed.instanceBackend === 'auto'
           ? parsed.instanceBackend
@@ -166,6 +178,10 @@ export async function readConfig(): Promise<StoredAppConfig> {
         typeof parsed.autoProvisionInstances === 'boolean'
           ? parsed.autoProvisionInstances
           : true,
+      hasCompletedSetup:
+        typeof parsed.hasCompletedSetup === 'boolean'
+          ? parsed.hasCompletedSetup
+          : false,
     };
     await ensureDir(merged.modsFolderPath);
     return merged;
@@ -198,6 +214,7 @@ export function sanitizePublicConfig(cfg: StoredAppConfig): PublicAppConfig {
     instancesFolder: cfg.instancesFolder,
     instanceBackend: cfg.instanceBackend,
     autoProvisionInstances: cfg.autoProvisionInstances,
+    hasCompletedSetup: cfg.hasCompletedSetup,
   };
 }
 

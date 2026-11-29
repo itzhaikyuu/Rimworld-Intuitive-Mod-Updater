@@ -57,6 +57,126 @@
   --status-err: #b91c1c;
 }
 
+html,
+body,
+main,
+.overflow-auto,
+.overflow-y-auto {
+  scroll-behavior: smooth;
+}
+
+@keyframes rimuFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.rimu-page-enter {
+  animation: rimuFadeSlideIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+[data-theme="skyrim-nord"] {
+  --bg-canvas: #0d1117;
+  --bg-topbar: #111720;
+  --bg-surface: #141b26;
+  --bg-surface-elevated: #1b2432;
+  --bg-surface-hover: #212c3d;
+  --bg-inset: #080b10;
+  --bg-selected: rgba(212, 168, 83, 0.16);
+  --border-subtle: #253244;
+  --border-strong: #374a63;
+  --text-primary: #e6dfd3;
+  --text-heading: #f5f0e6;
+  --text-secondary: #b0b8c4;
+  --text-muted: #768396;
+  --accent: #d4a853;
+  --accent-hover: #e8c476;
+  --accent-fg: #0d1117;
+  --accent-secondary: #7aa2c4;
+  --status-ok: #4ade80;
+  --status-warn: #facc15;
+  --status-info: #7aa2c4;
+  --status-err: #f87171;
+}
+
+[data-theme="skyrim-daedric"] {
+  --bg-canvas: #0b090c;
+  --bg-topbar: #110d13;
+  --bg-surface: #161118;
+  --bg-surface-elevated: #1f1722;
+  --bg-surface-hover: #281d2c;
+  --bg-inset: #070508;
+  --bg-selected: rgba(220, 53, 69, 0.16);
+  --border-subtle: #332238;
+  --border-strong: #4d3054;
+  --text-primary: #e8dfe6;
+  --text-heading: #f7f0f5;
+  --text-secondary: #b8a3b2;
+  --text-muted: #7d6677;
+  --accent: #dc3545;
+  --accent-hover: #ff5a67;
+  --accent-fg: #ffffff;
+  --accent-secondary: #f59e0b;
+  --status-ok: #34d399;
+  --status-warn: #fbbf24;
+  --status-info: #a78bfa;
+  --status-err: #ff5a67;
+}
+
+[data-theme="rimworld-rim"] {
+  --bg-canvas: #111519;
+  --bg-topbar: #161b20;
+  --bg-surface: #1a2026;
+  --bg-surface-elevated: #222a32;
+  --bg-surface-hover: #29333d;
+  --bg-inset: #0b0e11;
+  --bg-selected: rgba(217, 130, 43, 0.16);
+  --border-subtle: #2b3540;
+  --border-strong: #3e4c5c;
+  --text-primary: #e2e6ea;
+  --text-heading: #f4f6f8;
+  --text-secondary: #a4b0bc;
+  --text-muted: #6e7b88;
+  --accent: #d9822b;
+  --accent-hover: #f0a34a;
+  --accent-fg: #111519;
+  --accent-secondary: #5c9ead;
+  --status-ok: #48bb78;
+  --status-warn: #ecc94b;
+  --status-info: #5c9ead;
+  --status-err: #f56565;
+}
+
+[data-theme="rimworld-archotech"] {
+  --bg-canvas: #081210;
+  --bg-topbar: #0b1815;
+  --bg-surface: #0f1f1c;
+  --bg-surface-elevated: #152b27;
+  --bg-surface-hover: #1b3631;
+  --bg-inset: #050b0a;
+  --bg-selected: rgba(45, 212, 191, 0.15);
+  --border-subtle: #1b3b35;
+  --border-strong: #28574e;
+  --text-primary: #d5f5ef;
+  --text-heading: #ecfffb;
+  --text-secondary: #8bc7bc;
+  --text-muted: #558c82;
+  --accent: #2dd4bf;
+  --accent-hover: #5eead4;
+  --accent-fg: #051210;
+  --accent-secondary: #38bdf8;
+  --status-ok: #2dd4bf;
+  --status-warn: #fde047;
+  --status-info: #38bdf8;
+  --status-err: #fb7185;
+}
+
 [data-theme="fallout-pipboy"] {
   --bg-canvas: #0b120d;
   --bg-topbar: #0e1811;

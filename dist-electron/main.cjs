@@ -22,27 +22,116 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 
 // electron/main.ts
-var import_electron3 = require("electron");
-var import_node_fs8 = __toESM(require("node:fs"), 1);
-var import_node_path8 = __toESM(require("node:path"), 1);
+var import_electron4 = require("electron");
+var import_node_fs9 = __toESM(require("node:fs"), 1);
+var import_node_path10 = __toESM(require("node:path"), 1);
 
-// electron/config.ts
+// electron/appUpdater.ts
 var import_electron = require("electron");
-var import_node_fs = __toESM(require("node:fs"), 1);
+var import_node_child_process = require("node:child_process");
 var import_promises = __toESM(require("node:fs/promises"), 1);
 var import_node_path = __toESM(require("node:path"), 1);
+var GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/itzhaikyuu/Rimworld-Intuative-Mod-Updater/releases/latest";
+function normalizeSemver(raw) {
+  const match = raw.match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return [0, 0, 0];
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+function isNewerVersion(latest, current) {
+  const [lMaj, lMin, lPat] = normalizeSemver(latest);
+  const [cMaj, cMin, cPat] = normalizeSemver(current);
+  if (lMaj !== cMaj) return lMaj > cMaj;
+  if (lMin !== cMin) return lMin > cMin;
+  return lPat > cPat;
+}
+async function checkAppUpdate() {
+  const currentVersion = import_electron.app.getVersion();
+  const fallback = {
+    updateAvailable: false,
+    currentVersion,
+    latestVersion: currentVersion,
+    releaseName: "",
+    downloadUrl: null,
+    releaseUrl: "https://github.com/itzhaikyuu/Rimworld-Intuative-Mod-Updater/releases"
+  };
+  try {
+    const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "User-Agent": "RIMU-App-Updater"
+      },
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (!res.ok) return fallback;
+    const json = await res.json();
+    const latestVersion = (json.tag_name || json.name || "").trim();
+    if (!latestVersion) return fallback;
+    const assets = json.assets ?? [];
+    const setupAsset = assets.find(
+      (a) => a.name?.toLowerCase().includes("setup") && a.name?.toLowerCase().endsWith(".exe")
+    ) ?? assets.find((a) => a.name?.toLowerCase().endsWith(".exe"));
+    return {
+      updateAvailable: isNewerVersion(latestVersion, currentVersion),
+      currentVersion,
+      latestVersion,
+      releaseName: json.name || latestVersion,
+      downloadUrl: setupAsset?.browser_download_url ?? null,
+      releaseUrl: json.html_url || fallback.releaseUrl
+    };
+  } catch {
+    return fallback;
+  }
+}
+async function downloadAndInstallAppUpdate(downloadUrl) {
+  try {
+    const res = await fetch(downloadUrl, {
+      headers: { "User-Agent": "RIMU-App-Updater" },
+      signal: AbortSignal.timeout(12e4)
+    });
+    if (!res.ok) {
+      return { ok: false, error: `Download failed (${res.status})` };
+    }
+    const arrayBuffer = await res.arrayBuffer();
+    const installerPath = import_node_path.default.join(
+      import_electron.app.getPath("temp"),
+      "RIMU-Setup-Update.exe"
+    );
+    await import_promises.default.writeFile(installerPath, Buffer.from(arrayBuffer));
+    const child = (0, import_node_child_process.spawn)(installerPath, ["/S"], {
+      detached: true,
+      stdio: "ignore"
+    });
+    child.unref();
+    setTimeout(() => {
+      import_electron.app.quit();
+    }, 300);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+// electron/config.ts
+var import_electron2 = require("electron");
+var import_node_fs = __toESM(require("node:fs"), 1);
+var import_promises2 = __toESM(require("node:fs/promises"), 1);
+var import_node_path2 = __toESM(require("node:path"), 1);
 var VALID_THEMES = /* @__PURE__ */ new Set([
   "dark",
   "light",
   "fallout-pipboy",
   "fallout-vaulttec",
-  "fallout-mojave"
+  "fallout-mojave",
+  "skyrim-nord",
+  "skyrim-daedric",
+  "rimworld-rim",
+  "rimworld-archotech"
 ]);
 function getUserDataDir() {
-  return import_electron.app.getPath("userData");
+  return import_electron2.app.getPath("userData");
 }
 function getConfigFilePath() {
-  return import_node_path.default.join(getUserDataDir(), "config.json");
+  return import_node_path2.default.join(getUserDataDir(), "config.json");
 }
 function detectDefaultModsFolder() {
   const steamCandidates = [
@@ -56,18 +145,18 @@ function detectDefaultModsFolder() {
     if (import_node_fs.default.existsSync(candidate)) {
       return candidate;
     }
-    const parentRimWorld = import_node_path.default.dirname(candidate);
-    if (import_node_fs.default.existsSync(import_node_path.default.join(parentRimWorld, "RimWorldWin64.exe"))) {
+    const parentRimWorld = import_node_path2.default.dirname(candidate);
+    if (import_node_fs.default.existsSync(import_node_path2.default.join(parentRimWorld, "RimWorldWin64.exe"))) {
       return candidate;
     }
   }
-  return import_node_path.default.join(getUserDataDir(), "RimWorld", "Mods");
+  return import_node_path2.default.join(getUserDataDir(), "RimWorld", "Mods");
 }
 function getDefaultInstancesFolder() {
   try {
-    return import_node_path.default.join(import_electron.app.getPath("documents"), "RimWorld Mod Updater", "Instances");
+    return import_node_path2.default.join(import_electron2.app.getPath("documents"), "RimWorld Mod Updater", "Instances");
   } catch {
-    return import_node_path.default.join(getUserDataDir(), "instances");
+    return import_node_path2.default.join(getUserDataDir(), "instances");
   }
 }
 function getDefaultConfig() {
@@ -83,22 +172,23 @@ function getDefaultConfig() {
     activeInstanceId: "",
     instancesFolder: getDefaultInstancesFolder(),
     instanceBackend: "auto",
-    autoProvisionInstances: true
+    autoProvisionInstances: true,
+    hasCompletedSetup: false
   };
 }
 async function ensureDir(dirPath) {
-  await import_promises.default.mkdir(dirPath, { recursive: true });
+  await import_promises2.default.mkdir(dirPath, { recursive: true });
 }
 async function writeConfig(cfg) {
   const userDataDir = getUserDataDir();
   await ensureDir(userDataDir);
-  await import_promises.default.writeFile(getConfigFilePath(), JSON.stringify(cfg, null, 2), "utf-8");
+  await import_promises2.default.writeFile(getConfigFilePath(), JSON.stringify(cfg, null, 2), "utf-8");
 }
 async function readConfig() {
   const defaults = getDefaultConfig();
   const configFile = getConfigFilePath();
   try {
-    const raw = await import_promises.default.readFile(configFile, "utf-8");
+    const raw = await import_promises2.default.readFile(configFile, "utf-8");
     const parsed = JSON.parse(raw);
     const merged = {
       modsFolderPath: typeof parsed.modsFolderPath === "string" && parsed.modsFolderPath.trim() ? parsed.modsFolderPath.trim() : defaults.modsFolderPath,
@@ -111,8 +201,9 @@ async function readConfig() {
       instanceMode: typeof parsed.instanceMode === "boolean" ? parsed.instanceMode : false,
       activeInstanceId: typeof parsed.activeInstanceId === "string" ? parsed.activeInstanceId.trim() : "",
       instancesFolder: typeof parsed.instancesFolder === "string" && parsed.instancesFolder.trim() ? parsed.instancesFolder.trim() : defaults.instancesFolder,
-      instanceBackend: parsed.instanceBackend === "rimsort" || parsed.instanceBackend === "standalone" || parsed.instanceBackend === "auto" ? parsed.instanceBackend : "auto",
-      autoProvisionInstances: typeof parsed.autoProvisionInstances === "boolean" ? parsed.autoProvisionInstances : true
+      instanceBackend: parsed.instanceBackend === "rimsort" || parsed.instanceBackend === "rimpy" || parsed.instanceBackend === "standalone" || parsed.instanceBackend === "auto" ? parsed.instanceBackend : "auto",
+      autoProvisionInstances: typeof parsed.autoProvisionInstances === "boolean" ? parsed.autoProvisionInstances : true,
+      hasCompletedSetup: typeof parsed.hasCompletedSetup === "boolean" ? parsed.hasCompletedSetup : false
     };
     await ensureDir(merged.modsFolderPath);
     return merged;
@@ -139,7 +230,8 @@ function sanitizePublicConfig(cfg) {
     activeInstanceId: cfg.activeInstanceId,
     instancesFolder: cfg.instancesFolder,
     instanceBackend: cfg.instanceBackend,
-    autoProvisionInstances: cfg.autoProvisionInstances
+    autoProvisionInstances: cfg.autoProvisionInstances,
+    hasCompletedSetup: cfg.hasCompletedSetup
   };
 }
 async function resolveRimWorldModsFolder(rawInput) {
@@ -147,10 +239,10 @@ async function resolveRimWorldModsFolder(rawInput) {
   if (!trimmed) {
     throw new Error("Folder path cannot be empty.");
   }
-  const normalized = import_node_path.default.resolve(trimmed);
+  const normalized = import_node_path2.default.resolve(trimmed);
   let exists = false;
   try {
-    const stat = await import_promises.default.stat(normalized);
+    const stat = await import_promises2.default.stat(normalized);
     if (!stat.isDirectory()) {
       throw new Error("Selected path is not a directory.");
     }
@@ -164,10 +256,10 @@ async function resolveRimWorldModsFolder(rawInput) {
   let autoResolvedFromExe = false;
   let targetPath = normalized;
   if (exists) {
-    const exePath = import_node_path.default.join(normalized, "RimWorldWin64.exe");
+    const exePath = import_node_path2.default.join(normalized, "RimWorldWin64.exe");
     if (import_node_fs.default.existsSync(exePath)) {
       autoResolvedFromExe = true;
-      targetPath = import_node_path.default.join(normalized, "Mods");
+      targetPath = import_node_path2.default.join(normalized, "Mods");
     }
   }
   let createdModsDir = false;
@@ -183,18 +275,364 @@ async function resolveRimWorldModsFolder(rawInput) {
 }
 
 // electron/collabProject.ts
-var import_node_child_process = require("node:child_process");
-var import_node_fs4 = __toESM(require("node:fs"), 1);
-var import_promises4 = __toESM(require("node:fs/promises"), 1);
-var import_node_path4 = __toESM(require("node:path"), 1);
-var import_node_util = require("node:util");
+var import_node_child_process3 = require("node:child_process");
+var import_node_fs5 = __toESM(require("node:fs"), 1);
+var import_promises6 = __toESM(require("node:fs/promises"), 1);
+var import_node_path6 = __toESM(require("node:path"), 1);
+var import_node_util2 = require("node:util");
 
 // electron/instances.ts
+var import_node_fs3 = __toESM(require("node:fs"), 1);
+var import_promises4 = __toESM(require("node:fs/promises"), 1);
+var import_node_path4 = __toESM(require("node:path"), 1);
+
+// electron/rimsort.ts
+var import_node_child_process2 = require("node:child_process");
 var import_node_fs2 = __toESM(require("node:fs"), 1);
-var import_promises2 = __toESM(require("node:fs/promises"), 1);
-var import_node_path2 = __toESM(require("node:path"), 1);
+var import_promises3 = __toESM(require("node:fs/promises"), 1);
+var import_node_os = __toESM(require("node:os"), 1);
+var import_node_path3 = __toESM(require("node:path"), 1);
+var import_node_util = require("node:util");
+var execFileAsync = (0, import_node_util.promisify)(import_node_child_process2.execFile);
+function getRimSortDataDir(platform = process.platform) {
+  if (platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA || import_node_path3.default.join(import_node_os.default.homedir(), "AppData", "Local");
+    return import_node_path3.default.join(localAppData, "RimSort");
+  }
+  if (platform === "darwin") {
+    return import_node_path3.default.join(import_node_os.default.homedir(), "Library", "Application Support", "RimSort");
+  }
+  const xdgDataHome = process.env.XDG_DATA_HOME || import_node_path3.default.join(import_node_os.default.homedir(), ".local", "share");
+  return import_node_path3.default.join(xdgDataHome, "RimSort");
+}
+function getStandardRimSortExecutableCandidates(platform = process.platform) {
+  const candidates = [];
+  const exeNames = platform === "win32" ? ["RimSort.exe"] : ["RimSort", "rimsort"];
+  const pathEnv = process.env.PATH || "";
+  if (pathEnv) {
+    for (const dir of pathEnv.split(import_node_path3.default.delimiter)) {
+      const trimmed = dir.trim();
+      if (!trimmed) continue;
+      for (const exeName of exeNames) {
+        candidates.push(import_node_path3.default.join(trimmed, exeName));
+      }
+    }
+  }
+  if (platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA || import_node_path3.default.join(import_node_os.default.homedir(), "AppData", "Local");
+    const programFiles = process.env.ProgramFiles || "C:\\Program Files";
+    const programFilesX86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+    candidates.push(
+      import_node_path3.default.join(localAppData, "Programs", "RimSort", "RimSort.exe"),
+      import_node_path3.default.join(localAppData, "RimSort", "RimSort.exe"),
+      import_node_path3.default.join(programFiles, "RimSort", "RimSort.exe"),
+      import_node_path3.default.join(programFilesX86, "RimSort", "RimSort.exe"),
+      "C:\\RimSort\\RimSort.exe",
+      "D:\\RimSort\\RimSort.exe"
+    );
+  } else if (platform === "darwin") {
+    candidates.push(
+      "/Applications/RimSort.app/Contents/MacOS/RimSort",
+      "/Applications/RimSort.app",
+      import_node_path3.default.join(import_node_os.default.homedir(), "Applications", "RimSort.app", "Contents", "MacOS", "RimSort"),
+      import_node_path3.default.join(import_node_os.default.homedir(), "Applications", "RimSort.app")
+    );
+  } else {
+    candidates.push(
+      "/usr/bin/rimsort",
+      "/usr/local/bin/rimsort",
+      import_node_path3.default.join(import_node_os.default.homedir(), ".local", "bin", "rimsort"),
+      "/opt/RimSort/RimSort",
+      import_node_path3.default.join(import_node_os.default.homedir(), "Applications", "RimSort.AppImage")
+    );
+  }
+  return Array.from(new Set(candidates));
+}
+function findRimSortExecutable(platform = process.platform) {
+  for (const candidate of getStandardRimSortExecutableCandidates(platform)) {
+    try {
+      if (import_node_fs2.default.existsSync(candidate)) {
+        return candidate;
+      }
+    } catch {
+    }
+  }
+  return null;
+}
+async function isRimSortRunning(platform = process.platform) {
+  try {
+    if (platform === "win32") {
+      const { stdout: stdout2 } = await execFileAsync(
+        "tasklist",
+        ["/FI", "IMAGENAME eq RimSort.exe", "/FO", "CSV", "/NH"],
+        { windowsHide: true, timeout: 4e3 }
+      );
+      return stdout2.toLowerCase().includes("rimsort.exe");
+    }
+    const { stdout } = await execFileAsync("pgrep", ["-i", "-x", "rimsort"], {
+      timeout: 4e3
+    });
+    return stdout.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+async function detectRimSort() {
+  const dataDir = getRimSortDataDir();
+  const settingsJsonPath = import_node_path3.default.join(dataDir, "settings.json");
+  const instancesDir = import_node_path3.default.join(dataDir, "instances");
+  let hasSettings = false;
+  let hasInstancesDir = false;
+  try {
+    hasSettings = import_node_fs2.default.existsSync(settingsJsonPath) && import_node_fs2.default.statSync(settingsJsonPath).isFile();
+  } catch {
+    hasSettings = false;
+  }
+  try {
+    hasInstancesDir = import_node_fs2.default.existsSync(instancesDir) && import_node_fs2.default.statSync(instancesDir).isDirectory();
+  } catch {
+    hasInstancesDir = false;
+  }
+  const initialized = hasSettings || hasInstancesDir;
+  const executablePath = findRimSortExecutable();
+  const present = initialized || Boolean(executablePath);
+  const isRunning = present ? await isRimSortRunning() : false;
+  return {
+    present,
+    initialized,
+    dataDir,
+    settingsJsonPath,
+    instancesDir,
+    executablePath,
+    isRunning
+  };
+}
+function normalizeRunArgs(existingArgs, saveDataDir) {
+  const list = Array.isArray(existingArgs) ? existingArgs.filter((v) => typeof v === "string") : typeof existingArgs === "string" && existingArgs.trim() ? existingArgs.trim().split(/\s+/) : [];
+  const filtered = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const arg = list[i].trim();
+    if (!arg) continue;
+    const lower = arg.toLowerCase();
+    if (lower.startsWith("-savedatafolder=")) {
+      continue;
+    }
+    if (lower === "-savedatafolder") {
+      if (i + 1 < list.length && !list[i + 1].startsWith("-")) {
+        i += 1;
+      }
+      continue;
+    }
+    filtered.push(arg);
+  }
+  filtered.push(`-savedatafolder=${saveDataDir}`);
+  return filtered;
+}
+async function registerInstanceInRimSortSettings(params) {
+  const dataDir = params.dataDir || getRimSortDataDir();
+  const settingsJsonPath = import_node_path3.default.join(dataDir, "settings.json");
+  const running = await isRimSortRunning();
+  if (running) {
+    return {
+      updated: false,
+      settingsJsonPath,
+      skippedReason: "rimsort_running",
+      warning: "RimSort is currently running. Skipped updating RimSort settings.json to prevent RimSort from overwriting changes on exit. Close RimSort and click Sync to RimSort."
+    };
+  }
+  let settingsObj = {};
+  if (import_node_fs2.default.existsSync(settingsJsonPath)) {
+    try {
+      const raw = await import_promises3.default.readFile(settingsJsonPath, "utf-8");
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return {
+          updated: false,
+          settingsJsonPath,
+          skippedReason: "malformed_settings",
+          warning: "RimSort settings.json has an unexpected root structure. Skipped modifying it to avoid data loss."
+        };
+      }
+      settingsObj = parsed;
+    } catch (err) {
+      return {
+        updated: false,
+        settingsJsonPath,
+        skippedReason: "malformed_settings",
+        warning: `RimSort settings.json could not be parsed (${err.message}). Skipped modifying it.`
+      };
+    }
+  }
+  const existingInstances = settingsObj.instances && typeof settingsObj.instances === "object" && !Array.isArray(settingsObj.instances) ? settingsObj.instances : {};
+  const templateSource = existingInstances.Default ?? Object.values(existingInstances).find(
+    (entry2) => entry2 && typeof entry2 === "object"
+  ) ?? {};
+  const clonedTemplate = JSON.parse(
+    JSON.stringify(templateSource)
+  );
+  const templateGameFolder = typeof clonedTemplate.game_folder === "string" ? clonedTemplate.game_folder : "";
+  const templateWorkshopFolder = typeof clonedTemplate.workshop_folder === "string" ? clonedTemplate.workshop_folder : "";
+  const entry = {
+    ...clonedTemplate,
+    name: params.instanceName,
+    local_folder: params.modsDir,
+    config_folder: params.configDir,
+    game_folder: params.gameFolder || templateGameFolder,
+    workshop_folder: params.workshopFolder || templateWorkshopFolder,
+    run_args: normalizeRunArgs(clonedTemplate.run_args, params.saveDataDir)
+  };
+  const nextInstances = {
+    ...existingInstances,
+    [params.instanceName]: entry
+  };
+  const nextSettings = {
+    ...settingsObj,
+    instances: nextInstances
+  };
+  if (params.setActive !== false) {
+    nextSettings.current_instance = params.instanceName;
+    nextSettings.current_instance_path = params.instanceRoot;
+  }
+  try {
+    await import_promises3.default.mkdir(dataDir, { recursive: true });
+    await import_promises3.default.writeFile(
+      settingsJsonPath,
+      JSON.stringify(nextSettings, null, 2),
+      "utf-8"
+    );
+    return {
+      updated: true,
+      settingsJsonPath
+    };
+  } catch (err) {
+    return {
+      updated: false,
+      settingsJsonPath,
+      skippedReason: "write_error",
+      warning: `Failed to write RimSort settings.json: ${err.message}`
+    };
+  }
+}
+async function readRimSortInstancesSnapshot(dataDir = getRimSortDataDir()) {
+  const settingsJsonPath = import_node_path3.default.join(dataDir, "settings.json");
+  if (!import_node_fs2.default.existsSync(settingsJsonPath)) return null;
+  try {
+    const raw = await import_promises3.default.readFile(settingsJsonPath, "utf-8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const currentInstance = typeof parsed.current_instance === "string" ? parsed.current_instance.trim() : "";
+    const instances = [];
+    if (parsed.instances && typeof parsed.instances === "object") {
+      for (const [key, val] of Object.entries(parsed.instances)) {
+        if (!val || typeof val !== "object") continue;
+        const name = typeof val.name === "string" && val.name.trim() ? val.name.trim() : key;
+        const localFolder = typeof val.local_folder === "string" ? val.local_folder.trim() : "";
+        const configFolder = typeof val.config_folder === "string" ? val.config_folder.trim() : "";
+        if (name && localFolder) {
+          instances.push({ name, localFolder, configFolder });
+        }
+      }
+    }
+    return { currentInstance, instances };
+  } catch {
+    return null;
+  }
+}
+function watchRimSortSettings(onChanged, dataDir = getRimSortDataDir()) {
+  if (!import_node_fs2.default.existsSync(dataDir)) {
+    return () => {
+    };
+  }
+  const settingsJsonPath = import_node_path3.default.join(dataDir, "settings.json");
+  let lastMtimeMs = 0;
+  try {
+    if (import_node_fs2.default.existsSync(settingsJsonPath)) {
+      lastMtimeMs = import_node_fs2.default.statSync(settingsJsonPath).mtimeMs;
+    }
+  } catch {
+    lastMtimeMs = 0;
+  }
+  let debounceTimer = null;
+  const triggerIfChanged = () => {
+    try {
+      if (!import_node_fs2.default.existsSync(settingsJsonPath)) return;
+      const mtimeMs = import_node_fs2.default.statSync(settingsJsonPath).mtimeMs;
+      if (mtimeMs === lastMtimeMs) return;
+      lastMtimeMs = mtimeMs;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        onChanged();
+      }, 300);
+    } catch {
+    }
+  };
+  let watcher = null;
+  try {
+    watcher = import_node_fs2.default.watch(dataDir, (_eventType, filename) => {
+      if (filename && filename.toString().toLowerCase() !== "settings.json") {
+        return;
+      }
+      triggerIfChanged();
+    });
+  } catch {
+    watcher = null;
+  }
+  const pollTimer = setInterval(triggerIfChanged, 2e3);
+  return () => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    clearInterval(pollTimer);
+    watcher?.close();
+  };
+}
+async function removeInstanceFromRimSortSettings(instanceName, dataDir = getRimSortDataDir()) {
+  const settingsJsonPath = import_node_path3.default.join(dataDir, "settings.json");
+  if (!import_node_fs2.default.existsSync(settingsJsonPath)) {
+    return { updated: false, settingsJsonPath };
+  }
+  if (await isRimSortRunning()) {
+    return {
+      updated: false,
+      settingsJsonPath,
+      skippedReason: "rimsort_running",
+      warning: "RimSort is currently running. Skipped removing instance from RimSort settings.json."
+    };
+  }
+  try {
+    const raw = await import_promises3.default.readFile(settingsJsonPath, "utf-8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || !parsed.instances || typeof parsed.instances !== "object") {
+      return { updated: false, settingsJsonPath };
+    }
+    const instances = { ...parsed.instances };
+    if (!(instanceName in instances)) {
+      return { updated: false, settingsJsonPath };
+    }
+    delete instances[instanceName];
+    const nextSettings = { ...parsed, instances };
+    if (parsed.current_instance === instanceName) {
+      const fallbackName = Object.keys(instances)[0] ?? "Default";
+      nextSettings.current_instance = fallbackName;
+      nextSettings.current_instance_path = "";
+    }
+    await import_promises3.default.writeFile(
+      settingsJsonPath,
+      JSON.stringify(nextSettings, null, 2),
+      "utf-8"
+    );
+    return { updated: true, settingsJsonPath };
+  } catch (err) {
+    return {
+      updated: false,
+      settingsJsonPath,
+      skippedReason: "write_error",
+      warning: err.message
+    };
+  }
+}
+
+// electron/instances.ts
 function getInstancesFilePath(instancesFolder) {
-  return import_node_path2.default.join(instancesFolder, "instances.json");
+  return import_node_path4.default.join(instancesFolder, "instances.json");
 }
 function sanitizeFolderSegment(name) {
   const cleaned = name.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").replace(/\s+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
@@ -203,11 +641,11 @@ function sanitizeFolderSegment(name) {
 async function loadInstancesFromFolder(instancesFolder) {
   await ensureDir(instancesFolder);
   const filePath = getInstancesFilePath(instancesFolder);
-  if (!import_node_fs2.default.existsSync(filePath)) {
+  if (!import_node_fs3.default.existsSync(filePath)) {
     return [];
   }
   try {
-    const raw = await import_promises2.default.readFile(filePath, "utf-8");
+    const raw = await import_promises4.default.readFile(filePath, "utf-8");
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed.instances)) return [];
     return parsed.instances.filter(
@@ -221,7 +659,7 @@ async function saveInstancesToFolder(instancesFolder, instances) {
   await ensureDir(instancesFolder);
   const filePath = getInstancesFilePath(instancesFolder);
   const payload = { instances };
-  await import_promises2.default.writeFile(filePath, JSON.stringify(payload, null, 2), "utf-8");
+  await import_promises4.default.writeFile(filePath, JSON.stringify(payload, null, 2), "utf-8");
 }
 async function listInstances() {
   const cfg = await readConfig();
@@ -249,7 +687,7 @@ async function createInstance(input) {
   const id = `${safeSlug.toLowerCase()}-${Date.now().toString(36)}`;
   let modsFolderPath = input.modsFolderPath?.trim() || "";
   if (!modsFolderPath) {
-    modsFolderPath = import_node_path2.default.join(cfg.instancesFolder, safeSlug, "Mods");
+    modsFolderPath = import_node_path4.default.join(cfg.instancesFolder, safeSlug, "Mods");
   } else {
     const resolved = await resolveRimWorldModsFolder(modsFolderPath);
     modsFolderPath = resolved.resolvedPath;
@@ -309,8 +747,22 @@ async function updateInstance(input) {
 async function deleteInstance(id) {
   const cfg = await readConfig();
   const instances = await loadInstancesFromFolder(cfg.instancesFolder);
+  const target = instances.find((i) => i.id === id);
   const nextInstances = instances.filter((i) => i.id !== id);
   await saveInstancesToFolder(cfg.instancesFolder, nextInstances);
+  if (target) {
+    await removeInstanceFromRimSortSettings(target.name).catch(() => {
+    });
+    try {
+      const modsDir = import_node_path4.default.resolve(target.modsFolderPath);
+      const instanceRoot = import_node_path4.default.dirname(modsDir);
+      const isIsolatedInstance = import_node_path4.default.basename(modsDir).toLowerCase() === "mods" && import_node_path4.default.basename(import_node_path4.default.dirname(instanceRoot)).toLowerCase() === "instances" && modsDir.toLowerCase() !== import_node_path4.default.resolve(cfg.modsFolderPath).toLowerCase();
+      if (isIsolatedInstance && import_node_fs3.default.existsSync(instanceRoot)) {
+        await import_promises4.default.rm(instanceRoot, { recursive: true, force: true });
+      }
+    } catch {
+    }
+  }
   let nextActiveId = cfg.activeInstanceId;
   if (cfg.activeInstanceId === id) {
     nextActiveId = nextInstances[0]?.id ?? "";
@@ -357,13 +809,13 @@ async function resolveEffectivePaths(cfgOverride) {
 }
 
 // electron/mods.ts
-var import_node_fs3 = __toESM(require("node:fs"), 1);
-var import_promises3 = __toESM(require("node:fs/promises"), 1);
-var import_node_os = __toESM(require("node:os"), 1);
-var import_node_path3 = __toESM(require("node:path"), 1);
+var import_node_fs4 = __toESM(require("node:fs"), 1);
+var import_promises5 = __toESM(require("node:fs/promises"), 1);
+var import_node_os2 = __toESM(require("node:os"), 1);
+var import_node_path5 = __toESM(require("node:path"), 1);
 function getDefaultRimWorldModsConfigPath() {
-  const userProfile = process.env.USERPROFILE || import_node_os.default.homedir();
-  return import_node_path3.default.join(
+  const userProfile = process.env.USERPROFILE || import_node_os2.default.homedir();
+  return import_node_path5.default.join(
     userProfile,
     "AppData",
     "LocalLow",
@@ -377,7 +829,7 @@ function resolveModsConfigPath(configuredPath) {
   const trimmed = configuredPath?.trim();
   if (trimmed) {
     try {
-      if (import_node_fs3.default.existsSync(trimmed) && import_node_fs3.default.statSync(trimmed).isFile()) {
+      if (import_node_fs4.default.existsSync(trimmed) && import_node_fs4.default.statSync(trimmed).isFile()) {
         return trimmed;
       }
     } catch {
@@ -387,11 +839,11 @@ function resolveModsConfigPath(configuredPath) {
 }
 async function readActiveModPackageIds(configuredPath) {
   const modsConfigPath = resolveModsConfigPath(configuredPath);
-  if (!import_node_fs3.default.existsSync(modsConfigPath)) {
+  if (!import_node_fs4.default.existsSync(modsConfigPath)) {
     return { found: false, path: modsConfigPath, activePackageIds: /* @__PURE__ */ new Set() };
   }
   try {
-    const xml = await import_promises3.default.readFile(modsConfigPath, "utf-8");
+    const xml = await import_promises5.default.readFile(modsConfigPath, "utf-8");
     const activeBlockMatch = xml.match(
       /<activeMods>([\s\S]*?)<\/activeMods>/i
     );
@@ -414,9 +866,9 @@ function isConfinedChild(baseDir, childName) {
   if (!childName || childName.includes("/") || childName.includes("\\")) {
     return null;
   }
-  const normalizedBase = import_node_path3.default.resolve(baseDir);
-  const resolved = import_node_path3.default.resolve(normalizedBase, childName);
-  if (!resolved.startsWith(normalizedBase + import_node_path3.default.sep)) {
+  const normalizedBase = import_node_path5.default.resolve(baseDir);
+  const resolved = import_node_path5.default.resolve(normalizedBase, childName);
+  if (!resolved.startsWith(normalizedBase + import_node_path5.default.sep)) {
     return null;
   }
   return resolved;
@@ -491,89 +943,66 @@ function parseAboutXml(xml, fallbackName) {
   };
 }
 async function readModAboutXml(modDir, fallbackName) {
-  const aboutPath = import_node_path3.default.join(modDir, "About", "About.xml");
-  if (!import_node_fs3.default.existsSync(aboutPath)) {
+  const aboutPath = import_node_path5.default.join(modDir, "About", "About.xml");
+  if (!import_node_fs4.default.existsSync(aboutPath)) {
     return null;
   }
-  const xml = await import_promises3.default.readFile(aboutPath, "utf-8");
+  const xml = await import_promises5.default.readFile(aboutPath, "utf-8");
   return parseAboutXml(xml, fallbackName);
-}
-async function getFolderSizeBytes(dirPath) {
-  let total = 0;
-  try {
-    const entries = await import_promises3.default.readdir(dirPath, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.name === ".git") continue;
-      const full = import_node_path3.default.join(dirPath, entry.name);
-      if (entry.isDirectory()) {
-        total += await getFolderSizeBytes(full);
-      } else if (entry.isFile()) {
-        const st = await import_promises3.default.stat(full);
-        total += st.size;
-      }
-    }
-  } catch {
-    return 0;
-  }
-  return total;
-}
-function formatBytes(bytes) {
-  const mb = Math.max(0.01, bytes / (1024 * 1024));
-  return {
-    label: `${mb.toFixed(2)} MB`,
-    mb: Number(mb.toFixed(2))
-  };
 }
 async function scanModsFolder(modsFolderPath, configuredModsConfigPath) {
   await ensureDir(modsFolderPath);
   const [{ activePackageIds }, entries] = await Promise.all([
     readActiveModPackageIds(configuredModsConfigPath),
-    import_promises3.default.readdir(modsFolderPath, { withFileTypes: true })
+    import_promises5.default.readdir(modsFolderPath, { withFileTypes: true })
   ]);
-  const scanned = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-    const modDir = import_node_path3.default.join(modsFolderPath, entry.name);
-    let name = entry.name;
-    let author = "Unknown Author";
-    let packageId = `local.${entry.name.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
-    let version = "1.0.0";
-    let supportedVersions = ["1.5"];
-    let description = `Local mod folder inside ${modsFolderPath}`;
-    let dependencies = [];
-    const parsed = await readModAboutXml(modDir, entry.name);
-    if (parsed) {
-      name = parsed.name;
-      author = parsed.author;
-      packageId = parsed.packageId;
-      version = parsed.version;
-      supportedVersions = parsed.supportedVersions;
-      description = parsed.description || description;
-      dependencies = parsed.dependencies.map(
-        (d) => d.workshopId ? `${d.displayName} (${d.packageId} \xB7 ${d.workshopId})` : `${d.displayName} (${d.packageId})`
-      );
-    }
-    const st = await import_promises3.default.stat(modDir);
-    const bytes = await getFolderSizeBytes(modDir);
-    const sizeInfo = formatBytes(bytes);
-    const enabled = activePackageIds.has(packageId.trim().toLowerCase());
-    scanned.push({
-      folder: entry.name,
-      name,
-      author,
-      packageId,
-      version,
-      supportedVersions,
-      description,
-      sizeLabel: sizeInfo.label,
-      sizeMb: sizeInfo.mb,
-      updated: st.mtime.toISOString().slice(0, 16).replace("T", " "),
-      isFcp: entry.name.startsWith("FCP-"),
-      hasGit: import_node_fs3.default.existsSync(import_node_path3.default.join(modDir, ".git")),
-      enabled,
-      dependencies
-    });
-  }
+  const modEntries = entries.filter(
+    (entry) => entry.isDirectory() && !entry.name.startsWith(".")
+  );
+  const scanned = await Promise.all(
+    modEntries.map(async (entry) => {
+      const modDir = import_node_path5.default.join(modsFolderPath, entry.name);
+      let name = entry.name;
+      let author = "Unknown Author";
+      let packageId = `local.${entry.name.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
+      let version = "1.0.0";
+      let supportedVersions = ["1.5"];
+      let description = `Local mod folder inside ${modsFolderPath}`;
+      let dependencies = [];
+      const [parsed, st] = await Promise.all([
+        readModAboutXml(modDir, entry.name),
+        import_promises5.default.stat(modDir)
+      ]);
+      if (parsed) {
+        name = parsed.name;
+        author = parsed.author;
+        packageId = parsed.packageId;
+        version = parsed.version;
+        supportedVersions = parsed.supportedVersions;
+        description = parsed.description || description;
+        dependencies = parsed.dependencies.map(
+          (d) => d.workshopId ? `${d.displayName} (${d.packageId} \xB7 ${d.workshopId})` : `${d.displayName} (${d.packageId})`
+        );
+      }
+      const enabled = activePackageIds.has(packageId.trim().toLowerCase());
+      return {
+        folder: entry.name,
+        name,
+        author,
+        packageId,
+        version,
+        supportedVersions,
+        description,
+        sizeLabel: "\u2014",
+        sizeMb: 0,
+        updated: st.mtime.toISOString().slice(0, 16).replace("T", " "),
+        isFcp: entry.name.startsWith("FCP-"),
+        hasGit: import_node_fs4.default.existsSync(import_node_path5.default.join(modDir, ".git")),
+        enabled,
+        dependencies
+      };
+    })
+  );
   return scanned;
 }
 async function deleteModFolder(modsFolderPath, folder) {
@@ -585,20 +1014,20 @@ async function deleteModFolder(modsFolderPath, folder) {
   if (!target) {
     throw new Error("Invalid mod folder path.");
   }
-  await import_promises3.default.rm(target, { recursive: true, force: true });
+  await import_promises5.default.rm(target, { recursive: true, force: true });
   return trimmed;
 }
 async function browseDirectory(modsFolderPath, requestedDir) {
-  const requested = requestedDir && requestedDir.trim() ? import_node_path3.default.resolve(requestedDir) : modsFolderPath;
-  const entries = await import_promises3.default.readdir(requested, { withFileTypes: true });
+  const requested = requestedDir && requestedDir.trim() ? import_node_path5.default.resolve(requestedDir) : modsFolderPath;
+  const entries = await import_promises5.default.readdir(requested, { withFileTypes: true });
   const directories = entries.filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => ({
     name: e.name,
-    path: import_node_path3.default.join(requested, e.name)
+    path: import_node_path5.default.join(requested, e.name)
   })).sort((a, b) => a.name.localeCompare(b.name));
   const hasRimWorldExe = entries.some(
     (e) => e.isFile() && e.name.toLowerCase() === "rimworldwin64.exe"
   );
-  const parent = import_node_path3.default.dirname(requested);
+  const parent = import_node_path5.default.dirname(requested);
   return {
     currentDir: requested,
     parentDir: parent !== requested ? parent : null,
@@ -607,7 +1036,7 @@ async function browseDirectory(modsFolderPath, requestedDir) {
     quickPaths: [
       { label: "Detected RimWorld Mods", path: detectDefaultModsFolder() },
       { label: "Active Mods Folder", path: modsFolderPath },
-      { label: "Home Directory", path: import_node_os.default.homedir() }
+      { label: "Home Directory", path: import_node_os2.default.homedir() }
     ]
   };
 }
@@ -619,22 +1048,22 @@ async function installStagingModToModsFolder(params) {
   }
   await ensureDir(modsFolderPath);
   let backedUpPath;
-  if (import_node_fs3.default.existsSync(destDir)) {
+  if (import_node_fs4.default.existsSync(destDir)) {
     if (backupUpdatedMods) {
-      const backupRoot = import_node_path3.default.join(modsFolderPath, ".backups");
+      const backupRoot = import_node_path5.default.join(getUserDataDir(), "backups");
       await ensureDir(backupRoot);
       const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-      backedUpPath = import_node_path3.default.join(backupRoot, `${modId}-${stamp}`);
-      await import_promises3.default.cp(destDir, backedUpPath, { recursive: true, force: true });
+      backedUpPath = import_node_path5.default.join(backupRoot, `${modId}-${stamp}`);
+      await import_promises5.default.cp(destDir, backedUpPath, { recursive: true, force: true });
     }
-    await import_promises3.default.rm(destDir, { recursive: true, force: true });
+    await import_promises5.default.rm(destDir, { recursive: true, force: true });
   }
-  await import_promises3.default.cp(stagingModDir, destDir, { recursive: true, force: true });
+  await import_promises5.default.cp(stagingModDir, destDir, { recursive: true, force: true });
   return { destDir, backedUpPath };
 }
 
 // electron/collabProject.ts
-var execFileAsync = (0, import_node_util.promisify)(import_node_child_process.execFile);
+var execFileAsync2 = (0, import_node_util2.promisify)(import_node_child_process3.execFile);
 var FCP_PROJECT_SPEC = {
   id: "fcp",
   githubOrg: "FalloutCollaborationProject",
@@ -662,7 +1091,7 @@ function resolveGitExecutable() {
     "C:\\Program Files (x86)\\Git\\cmd\\git.exe"
   ];
   for (const candidate of winCandidates) {
-    if (import_node_fs4.default.existsSync(candidate)) {
+    if (import_node_fs5.default.existsSync(candidate)) {
       return candidate;
     }
   }
@@ -672,7 +1101,7 @@ function isValidCollabRepoName(spec, repo) {
   return repo.startsWith(spec.repoPrefix) && /^[A-Za-z0-9._-]+$/.test(repo) && !spec.excludedRepos.has(repo) && !repo.includes("..");
 }
 async function runGit(cwd, args) {
-  return execFileAsync(resolveGitExecutable(), args, {
+  return execFileAsync2(resolveGitExecutable(), args, {
     cwd,
     timeout: 3e4,
     maxBuffer: 1024 * 1024 * 8,
@@ -685,8 +1114,8 @@ async function runGit(cwd, args) {
   });
 }
 async function getGitRepoInfo(repoDir) {
-  const gitDir = import_node_path4.default.join(repoDir, ".git");
-  if (!import_node_fs4.default.existsSync(gitDir)) {
+  const gitDir = import_node_path6.default.join(repoDir, ".git");
+  if (!import_node_fs5.default.existsSync(gitDir)) {
     return { isGit: false };
   }
   try {
@@ -741,13 +1170,13 @@ async function getCollabRepos(spec) {
     } else {
       const allRepos = await ghRes.json();
       githubRepos = allRepos.filter(
-        (r) => r.name.startsWith(spec.repoPrefix) && !spec.excludedRepos.has(r.name)
+        (r) => (r.name.startsWith(spec.repoPrefix) || spec.id === "fcp" && r.name.toLowerCase().includes("unity")) && !spec.excludedRepos.has(r.name)
       ).sort((a, b) => a.name.localeCompare(b.name));
     }
   } catch (err) {
     githubError = err.message;
   }
-  const diskEntries = await import_promises4.default.readdir(modsFolderPath, {
+  const diskEntries = await import_promises6.default.readdir(modsFolderPath, {
     withFileTypes: true
   });
   const localDirs = diskEntries.filter(
@@ -755,7 +1184,7 @@ async function getCollabRepos(spec) {
   ).map((e) => e.name);
   const localDetailsMap = /* @__PURE__ */ new Map();
   for (const dirName of localDirs) {
-    const fullDir = import_node_path4.default.join(modsFolderPath, dirName);
+    const fullDir = import_node_path6.default.join(modsFolderPath, dirName);
     const gitInfo = await getGitRepoInfo(fullDir);
     localDetailsMap.set(dirName, {
       ...gitInfo,
@@ -825,7 +1254,7 @@ async function checkCollabUpdates(spec, repos) {
   const cfg = await readConfig();
   const { modsFolderPath } = await resolveEffectivePaths(cfg);
   await ensureDir(modsFolderPath);
-  const entries = await import_promises4.default.readdir(modsFolderPath, {
+  const entries = await import_promises6.default.readdir(modsFolderPath, {
     withFileTypes: true
   });
   const targetNames = Array.isArray(repos) && repos.length > 0 ? repos.filter((r) => isValidCollabRepoName(spec, r)) : entries.filter(
@@ -834,7 +1263,7 @@ async function checkCollabUpdates(spec, repos) {
   const results = {};
   for (const repoName of targetNames) {
     const repoDir = isConfinedChild(modsFolderPath, repoName);
-    if (!repoDir || !import_node_fs4.default.existsSync(repoDir)) continue;
+    if (!repoDir || !import_node_fs5.default.existsSync(repoDir)) continue;
     const info = await getGitRepoInfo(repoDir);
     if (!info.isGit) {
       results[repoName] = { isGit: false, behind: 0, ahead: 0 };
@@ -890,7 +1319,7 @@ async function runCollabGitAction(spec, action, repo, emit) {
   const spawnAndStream = (commandArgs, cwd) => {
     return new Promise((resolve) => {
       sendLog(`$ git ${commandArgs.join(" ")}`);
-      const child = (0, import_node_child_process.spawn)(gitBin, commandArgs, {
+      const child = (0, import_node_child_process3.spawn)(gitBin, commandArgs, {
         cwd,
         windowsHide: true,
         shell: false,
@@ -934,7 +1363,7 @@ async function runCollabGitAction(spec, action, repo, emit) {
         sendDone(false, "Invalid target path");
         return;
       }
-      if (import_node_fs4.default.existsSync(target)) {
+      if (import_node_fs5.default.existsSync(target)) {
         sendLog(`Folder ${repoName} already exists inside ${modsFolderPath}.`);
         sendDone(false, "Folder already exists");
         return;
@@ -960,12 +1389,12 @@ async function runCollabGitAction(spec, action, repo, emit) {
         sendDone(false, "Invalid target path");
         return;
       }
-      if (import_node_fs4.default.existsSync(target)) {
-        const backupRoot = import_node_path4.default.join(modsFolderPath, spec.backupDirName);
+      if (import_node_fs5.default.existsSync(target)) {
+        const backupRoot = import_node_path6.default.join(modsFolderPath, spec.backupDirName);
         await ensureDir(backupRoot);
-        const backupDest = import_node_path4.default.join(backupRoot, `${repoName}-${Date.now()}`);
+        const backupDest = import_node_path6.default.join(backupRoot, `${repoName}-${Date.now()}`);
         sendLog(`Backing up existing Non-Git folder to ${backupDest}...`);
-        await import_promises4.default.rename(target, backupDest);
+        await import_promises6.default.rename(target, backupDest);
       }
       const repoUrl = `https://github.com/${spec.githubOrg}/${repoName}.git`;
       const code = await spawnAndStream(
@@ -984,7 +1413,7 @@ async function runCollabGitAction(spec, action, repo, emit) {
         return;
       }
       const target = isConfinedChild(modsFolderPath, repoName);
-      if (!target || !import_node_fs4.default.existsSync(import_node_path4.default.join(target, ".git"))) {
+      if (!target || !import_node_fs5.default.existsSync(import_node_path6.default.join(target, ".git"))) {
         sendLog(`No .git folder found for ${repoName}.`);
         sendDone(false, "Not a Git repository");
         return;
@@ -997,11 +1426,11 @@ async function runCollabGitAction(spec, action, repo, emit) {
       return;
     }
     if (action === "update-all") {
-      const entries = await import_promises4.default.readdir(modsFolderPath, {
+      const entries = await import_promises6.default.readdir(modsFolderPath, {
         withFileTypes: true
       });
       const gitRepos = entries.filter(
-        (e) => e.isDirectory() && isValidCollabRepoName(spec, e.name) && import_node_fs4.default.existsSync(import_node_path4.default.join(modsFolderPath, e.name, ".git"))
+        (e) => e.isDirectory() && isValidCollabRepoName(spec, e.name) && import_node_fs5.default.existsSync(import_node_path6.default.join(modsFolderPath, e.name, ".git"))
       ).map((e) => e.name);
       if (gitRepos.length === 0) {
         sendLog(`No Git-backed ${spec.repoPrefix}* repositories found to update.`);
@@ -1011,7 +1440,7 @@ async function runCollabGitAction(spec, action, repo, emit) {
       let failures = 0;
       for (const name of gitRepos) {
         sendLog(`--- Updating ${name} ---`);
-        const target = import_node_path4.default.join(modsFolderPath, name);
+        const target = import_node_path6.default.join(modsFolderPath, name);
         const code = await spawnAndStream(["pull", "--progress"], target);
         if (code !== 0) failures += 1;
       }
@@ -1050,77 +1479,79 @@ function runEscpGitAction(action, repo, emit) {
 }
 
 // electron/instanceProvisioner.ts
-var import_node_fs6 = __toESM(require("node:fs"), 1);
-var import_promises6 = __toESM(require("node:fs/promises"), 1);
-var import_node_os3 = __toESM(require("node:os"), 1);
-var import_node_path6 = __toESM(require("node:path"), 1);
+var import_node_fs7 = __toESM(require("node:fs"), 1);
+var import_promises8 = __toESM(require("node:fs/promises"), 1);
+var import_node_os4 = __toESM(require("node:os"), 1);
+var import_node_path8 = __toESM(require("node:path"), 1);
 
-// electron/rimsort.ts
-var import_node_child_process2 = require("node:child_process");
-var import_node_fs5 = __toESM(require("node:fs"), 1);
-var import_promises5 = __toESM(require("node:fs/promises"), 1);
-var import_node_os2 = __toESM(require("node:os"), 1);
-var import_node_path5 = __toESM(require("node:path"), 1);
-var import_node_util2 = require("node:util");
-var execFileAsync2 = (0, import_node_util2.promisify)(import_node_child_process2.execFile);
-function getRimSortDataDir(platform = process.platform) {
+// electron/rimpy.ts
+var import_node_child_process4 = require("node:child_process");
+var import_node_fs6 = __toESM(require("node:fs"), 1);
+var import_promises7 = __toESM(require("node:fs/promises"), 1);
+var import_node_os3 = __toESM(require("node:os"), 1);
+var import_node_path7 = __toESM(require("node:path"), 1);
+var import_node_util3 = require("node:util");
+var execFileAsync3 = (0, import_node_util3.promisify)(import_node_child_process4.execFile);
+function getRimPyDataDir(platform = process.platform) {
   if (platform === "win32") {
-    const localAppData = process.env.LOCALAPPDATA || import_node_path5.default.join(import_node_os2.default.homedir(), "AppData", "Local");
-    return import_node_path5.default.join(localAppData, "RimSort");
+    const userProfile = process.env.USERPROFILE || import_node_os3.default.homedir();
+    return import_node_path7.default.join(userProfile, "AppData", "LocalLow", "RimPy Mod Manager");
   }
   if (platform === "darwin") {
-    return import_node_path5.default.join(import_node_os2.default.homedir(), "Library", "Application Support", "RimSort");
+    return import_node_path7.default.join(
+      import_node_os3.default.homedir(),
+      "Library",
+      "Application Support",
+      "RimPy Mod Manager"
+    );
   }
-  const xdgDataHome = process.env.XDG_DATA_HOME || import_node_path5.default.join(import_node_os2.default.homedir(), ".local", "share");
-  return import_node_path5.default.join(xdgDataHome, "RimSort");
+  return import_node_path7.default.join(import_node_os3.default.homedir(), ".config", "RimPy Mod Manager");
 }
-function getStandardRimSortExecutableCandidates(platform = process.platform) {
+function getStandardRimPyExecutableCandidates(platform = process.platform) {
   const candidates = [];
-  const exeNames = platform === "win32" ? ["RimSort.exe"] : ["RimSort", "rimsort"];
+  const exeNames = platform === "win32" ? ["RimPy.exe"] : ["RimPy", "rimpy"];
   const pathEnv = process.env.PATH || "";
   if (pathEnv) {
-    for (const dir of pathEnv.split(import_node_path5.default.delimiter)) {
+    for (const dir of pathEnv.split(import_node_path7.default.delimiter)) {
       const trimmed = dir.trim();
       if (!trimmed) continue;
       for (const exeName of exeNames) {
-        candidates.push(import_node_path5.default.join(trimmed, exeName));
+        candidates.push(import_node_path7.default.join(trimmed, exeName));
       }
     }
   }
   if (platform === "win32") {
-    const localAppData = process.env.LOCALAPPDATA || import_node_path5.default.join(import_node_os2.default.homedir(), "AppData", "Local");
+    const localAppData = process.env.LOCALAPPDATA || import_node_path7.default.join(import_node_os3.default.homedir(), "AppData", "Local");
     const programFiles = process.env.ProgramFiles || "C:\\Program Files";
     const programFilesX86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
     candidates.push(
-      import_node_path5.default.join(localAppData, "Programs", "RimSort", "RimSort.exe"),
-      import_node_path5.default.join(localAppData, "RimSort", "RimSort.exe"),
-      import_node_path5.default.join(programFiles, "RimSort", "RimSort.exe"),
-      import_node_path5.default.join(programFilesX86, "RimSort", "RimSort.exe"),
-      "C:\\RimSort\\RimSort.exe",
-      "D:\\RimSort\\RimSort.exe"
+      import_node_path7.default.join(localAppData, "RimPy", "RimPy.exe"),
+      import_node_path7.default.join(localAppData, "Programs", "RimPy", "RimPy.exe"),
+      import_node_path7.default.join(programFiles, "RimPy", "RimPy.exe"),
+      import_node_path7.default.join(programFilesX86, "RimPy", "RimPy.exe"),
+      "C:\\RimPy\\RimPy.exe",
+      "D:\\RimPy\\RimPy.exe"
     );
   } else if (platform === "darwin") {
     candidates.push(
-      "/Applications/RimSort.app/Contents/MacOS/RimSort",
-      "/Applications/RimSort.app",
-      import_node_path5.default.join(import_node_os2.default.homedir(), "Applications", "RimSort.app", "Contents", "MacOS", "RimSort"),
-      import_node_path5.default.join(import_node_os2.default.homedir(), "Applications", "RimSort.app")
+      "/Applications/RimPy.app/Contents/MacOS/RimPy",
+      "/Applications/RimPy.app",
+      import_node_path7.default.join(import_node_os3.default.homedir(), "Applications", "RimPy.app")
     );
   } else {
     candidates.push(
-      "/usr/bin/rimsort",
-      "/usr/local/bin/rimsort",
-      import_node_path5.default.join(import_node_os2.default.homedir(), ".local", "bin", "rimsort"),
-      "/opt/RimSort/RimSort",
-      import_node_path5.default.join(import_node_os2.default.homedir(), "Applications", "RimSort.AppImage")
+      "/usr/bin/rimpy",
+      "/usr/local/bin/rimpy",
+      import_node_path7.default.join(import_node_os3.default.homedir(), ".local", "bin", "rimpy"),
+      "/opt/RimPy/RimPy"
     );
   }
   return Array.from(new Set(candidates));
 }
-function findRimSortExecutable(platform = process.platform) {
-  for (const candidate of getStandardRimSortExecutableCandidates(platform)) {
+function findRimPyExecutable(platform = process.platform) {
+  for (const candidate of getStandardRimPyExecutableCandidates(platform)) {
     try {
-      if (import_node_fs5.default.existsSync(candidate)) {
+      if (import_node_fs6.default.existsSync(candidate)) {
         return candidate;
       }
     } catch {
@@ -1128,17 +1559,17 @@ function findRimSortExecutable(platform = process.platform) {
   }
   return null;
 }
-async function isRimSortRunning(platform = process.platform) {
+async function isRimPyRunning(platform = process.platform) {
   try {
     if (platform === "win32") {
-      const { stdout: stdout2 } = await execFileAsync2(
+      const { stdout: stdout2 } = await execFileAsync3(
         "tasklist",
-        ["/FI", "IMAGENAME eq RimSort.exe", "/FO", "CSV", "/NH"],
+        ["/FI", "IMAGENAME eq RimPy.exe", "/FO", "CSV", "/NH"],
         { windowsHide: true, timeout: 4e3 }
       );
-      return stdout2.toLowerCase().includes("rimsort.exe");
+      return stdout2.toLowerCase().includes("rimpy.exe");
     }
-    const { stdout } = await execFileAsync2("pgrep", ["-i", "-x", "rimsort"], {
+    const { stdout } = await execFileAsync3("pgrep", ["-i", "-x", "rimpy"], {
       timeout: 4e3
     });
     return stdout.trim().length > 0;
@@ -1146,139 +1577,109 @@ async function isRimSortRunning(platform = process.platform) {
     return false;
   }
 }
-async function detectRimSort() {
-  const dataDir = getRimSortDataDir();
-  const settingsJsonPath = import_node_path5.default.join(dataDir, "settings.json");
-  const instancesDir = import_node_path5.default.join(dataDir, "instances");
-  let hasSettings = false;
-  let hasInstancesDir = false;
+async function detectRimPy() {
+  const dataDir = getRimPyDataDir();
+  const configIniPath = import_node_path7.default.join(dataDir, "config.ini");
+  let initialized = false;
   try {
-    hasSettings = import_node_fs5.default.existsSync(settingsJsonPath) && import_node_fs5.default.statSync(settingsJsonPath).isFile();
+    initialized = import_node_fs6.default.existsSync(configIniPath) && import_node_fs6.default.statSync(configIniPath).isFile();
   } catch {
-    hasSettings = false;
+    initialized = false;
   }
-  try {
-    hasInstancesDir = import_node_fs5.default.existsSync(instancesDir) && import_node_fs5.default.statSync(instancesDir).isDirectory();
-  } catch {
-    hasInstancesDir = false;
-  }
-  const initialized = hasSettings || hasInstancesDir;
-  const executablePath = findRimSortExecutable();
+  const executablePath = findRimPyExecutable();
   const present = initialized || Boolean(executablePath);
-  const isRunning = present ? await isRimSortRunning() : false;
+  const isRunning = present ? await isRimPyRunning() : false;
   return {
     present,
     initialized,
     dataDir,
-    settingsJsonPath,
-    instancesDir,
+    configIniPath,
     executablePath,
     isRunning
   };
 }
-function normalizeRunArgs(existingArgs, saveDataDir) {
-  const list = Array.isArray(existingArgs) ? existingArgs.filter((v) => typeof v === "string") : typeof existingArgs === "string" && existingArgs.trim() ? existingArgs.trim().split(/\s+/) : [];
-  const filtered = [];
-  for (let i = 0; i < list.length; i += 1) {
-    const arg = list[i].trim();
-    if (!arg) continue;
-    const lower = arg.toLowerCase();
-    if (lower.startsWith("-savedatafolder=")) {
-      continue;
-    }
-    if (lower === "-savedatafolder") {
-      if (i + 1 < list.length && !list[i + 1].startsWith("-")) {
-        i += 1;
-      }
-      continue;
-    }
-    filtered.push(arg);
-  }
-  filtered.push(`-savedatafolder=${saveDataDir}`);
-  return filtered;
-}
-async function registerInstanceInRimSortSettings(params) {
-  const dataDir = params.dataDir || getRimSortDataDir();
-  const settingsJsonPath = import_node_path5.default.join(dataDir, "settings.json");
-  const running = await isRimSortRunning();
+async function updateRimPyConfigIni(params) {
+  const dataDir = params.dataDir || getRimPyDataDir();
+  const configIniPath = import_node_path7.default.join(dataDir, "config.ini");
+  const running = await isRimPyRunning();
   if (running) {
     return {
       updated: false,
-      settingsJsonPath,
-      skippedReason: "rimsort_running",
-      warning: "RimSort is currently running. Skipped updating RimSort settings.json to prevent RimSort from overwriting changes on exit. Close RimSort and click Sync to RimSort."
+      configIniPath,
+      skippedReason: "rimpy_running",
+      warning: "RimPy is currently running. Skipped updating RimPy config.ini so RimPy does not overwrite changes on exit."
     };
   }
-  let settingsObj = {};
-  if (import_node_fs5.default.existsSync(settingsJsonPath)) {
-    try {
-      const raw = await import_promises5.default.readFile(settingsJsonPath, "utf-8");
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return {
-          updated: false,
-          settingsJsonPath,
-          skippedReason: "malformed_settings",
-          warning: "RimSort settings.json has an unexpected root structure. Skipped modifying it to avoid data loss."
-        };
-      }
-      settingsObj = parsed;
-    } catch (err) {
-      return {
-        updated: false,
-        settingsJsonPath,
-        skippedReason: "malformed_settings",
-        warning: `RimSort settings.json could not be parsed (${err.message}). Skipped modifying it.`
-      };
-    }
+  let lines = [];
+  if (import_node_fs6.default.existsSync(configIniPath)) {
+    const raw = await import_promises7.default.readFile(configIniPath, "utf-8");
+    lines = raw.split(/\r?\n/);
   }
-  const existingInstances = settingsObj.instances && typeof settingsObj.instances === "object" && !Array.isArray(settingsObj.instances) ? settingsObj.instances : {};
-  const templateSource = existingInstances.Default ?? Object.values(existingInstances).find(
-    (entry2) => entry2 && typeof entry2 === "object"
-  ) ?? {};
-  const clonedTemplate = JSON.parse(
-    JSON.stringify(templateSource)
-  );
-  const templateGameFolder = typeof clonedTemplate.game_folder === "string" ? clonedTemplate.game_folder : "";
-  const templateWorkshopFolder = typeof clonedTemplate.workshop_folder === "string" ? clonedTemplate.workshop_folder : "";
-  const entry = {
-    ...clonedTemplate,
-    name: params.instanceName,
-    local_folder: params.modsDir,
-    config_folder: params.configDir,
-    game_folder: params.gameFolder || templateGameFolder,
-    workshop_folder: params.workshopFolder || templateWorkshopFolder,
-    run_args: normalizeRunArgs(clonedTemplate.run_args, params.saveDataDir)
-  };
-  const nextInstances = {
-    ...existingInstances,
-    [params.instanceName]: entry
-  };
-  const nextSettings = {
-    ...settingsObj,
-    instances: nextInstances
-  };
-  if (params.setActive !== false) {
-    nextSettings.current_instance = params.instanceName;
-    nextSettings.current_instance_path = params.instanceRoot;
+  let inFolders = false;
+  let foundFoldersSection = false;
+  let updatedLocal = false;
+  let updatedConfig = false;
+  let hasGame = false;
+  const outLines = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      if (inFolders) {
+        if (!updatedLocal) outLines.push(`local = ${params.modsDir}`);
+        if (!updatedConfig) outLines.push(`config = ${params.configDir}`);
+        if (!hasGame && params.gameFolder) {
+          outLines.push(`game = ${params.gameFolder}`);
+        }
+        updatedLocal = true;
+        updatedConfig = true;
+      }
+      inFolders = trimmed.toLowerCase() === "[folders]";
+      if (inFolders) foundFoldersSection = true;
+      outLines.push(line);
+      continue;
+    }
+    if (inFolders) {
+      if (/^local\s*=/i.test(trimmed)) {
+        outLines.push(`local = ${params.modsDir}`);
+        updatedLocal = true;
+        continue;
+      }
+      if (/^config\s*=/i.test(trimmed)) {
+        outLines.push(`config = ${params.configDir}`);
+        updatedConfig = true;
+        continue;
+      }
+      if (/^game\s*=/i.test(trimmed)) {
+        hasGame = true;
+      }
+    }
+    outLines.push(line);
+  }
+  if (inFolders) {
+    if (!updatedLocal) outLines.push(`local = ${params.modsDir}`);
+    if (!updatedConfig) outLines.push(`config = ${params.configDir}`);
+    if (!hasGame && params.gameFolder) {
+      outLines.push(`game = ${params.gameFolder}`);
+    }
+  } else if (!foundFoldersSection) {
+    if (outLines.length > 0 && outLines[outLines.length - 1] !== "") {
+      outLines.push("");
+    }
+    outLines.push("[Folders]");
+    if (params.gameFolder) outLines.push(`game = ${params.gameFolder}`);
+    outLines.push(`config = ${params.configDir}`);
+    outLines.push(`local = ${params.modsDir}`);
   }
   try {
-    await import_promises5.default.mkdir(dataDir, { recursive: true });
-    await import_promises5.default.writeFile(
-      settingsJsonPath,
-      JSON.stringify(nextSettings, null, 2),
-      "utf-8"
-    );
-    return {
-      updated: true,
-      settingsJsonPath
-    };
+    await import_promises7.default.mkdir(dataDir, { recursive: true });
+    await import_promises7.default.writeFile(configIniPath, outLines.join("\n"), "utf-8");
+    return { updated: true, configIniPath };
   } catch (err) {
     return {
       updated: false,
-      settingsJsonPath,
+      configIniPath,
       skippedReason: "write_error",
-      warning: `Failed to write RimSort settings.json: ${err.message}`
+      warning: `Failed to write RimPy config.ini: ${err.message}`
     };
   }
 }
@@ -1306,8 +1707,8 @@ function getStandardRimWorldGameCandidates() {
   }
   if (process.platform === "darwin") {
     return [
-      import_node_path6.default.join(
-        import_node_os3.default.homedir(),
+      import_node_path8.default.join(
+        import_node_os4.default.homedir(),
         "Library",
         "Application Support",
         "Steam",
@@ -1320,8 +1721,8 @@ function getStandardRimWorldGameCandidates() {
     ];
   }
   return [
-    import_node_path6.default.join(
-      import_node_os3.default.homedir(),
+    import_node_path8.default.join(
+      import_node_os4.default.homedir(),
       ".local",
       "share",
       "Steam",
@@ -1329,15 +1730,15 @@ function getStandardRimWorldGameCandidates() {
       "common",
       "RimWorld"
     ),
-    import_node_path6.default.join(import_node_os3.default.homedir(), ".steam", "steam", "steamapps", "common", "RimWorld")
+    import_node_path8.default.join(import_node_os4.default.homedir(), ".steam", "steam", "steamapps", "common", "RimWorld")
   ];
 }
 function readRimSortTemplatePaths(settingsJsonPath) {
   try {
-    if (!import_node_fs6.default.existsSync(settingsJsonPath)) {
+    if (!import_node_fs7.default.existsSync(settingsJsonPath)) {
       return { gameFolder: "", workshopFolder: "" };
     }
-    const raw = import_node_fs6.default.readFileSync(settingsJsonPath, "utf-8");
+    const raw = import_node_fs7.default.readFileSync(settingsJsonPath, "utf-8");
     const parsed = JSON.parse(raw);
     const instances = parsed?.instances;
     if (!instances || typeof instances !== "object") {
@@ -1359,7 +1760,7 @@ async function detectRimWorldPaths(hints) {
     gameCandidates.push(rimSortPaths.gameFolder);
   }
   if (hints?.modsFolderPath) {
-    const parent = import_node_path6.default.dirname(import_node_path6.default.resolve(hints.modsFolderPath));
+    const parent = import_node_path8.default.dirname(import_node_path8.default.resolve(hints.modsFolderPath));
     gameCandidates.push(parent);
   }
   gameCandidates.push(...getStandardRimWorldGameCandidates());
@@ -1368,17 +1769,17 @@ async function detectRimWorldPaths(hints) {
   for (const candidate of gameCandidates) {
     if (!candidate) continue;
     try {
-      const versionFile = import_node_path6.default.join(candidate, "Version.txt");
-      if (import_node_fs6.default.existsSync(versionFile) && import_node_fs6.default.statSync(versionFile).isFile()) {
+      const versionFile = import_node_path8.default.join(candidate, "Version.txt");
+      if (import_node_fs7.default.existsSync(versionFile) && import_node_fs7.default.statSync(versionFile).isFile()) {
         gameFolder = candidate;
-        const rawVer = (await import_promises6.default.readFile(versionFile, "utf-8")).trim();
+        const rawVer = (await import_promises8.default.readFile(versionFile, "utf-8")).trim();
         if (rawVer) {
           version = rawVer.split(/\r?\n/)[0].trim() || DEFAULT_RIMWORLD_VERSION;
         }
         break;
       }
-      const winExe = import_node_path6.default.join(candidate, "RimWorldWin64.exe");
-      if (import_node_fs6.default.existsSync(winExe)) {
+      const winExe = import_node_path8.default.join(candidate, "RimWorldWin64.exe");
+      if (import_node_fs7.default.existsSync(winExe)) {
         gameFolder = candidate;
         break;
       }
@@ -1387,9 +1788,9 @@ async function detectRimWorldPaths(hints) {
   }
   let workshopFolder = rimSortPaths.workshopFolder;
   if (!workshopFolder && gameFolder) {
-    const steamappsDir = import_node_path6.default.resolve(gameFolder, "..", "..");
-    const candidateWorkshop = import_node_path6.default.join(steamappsDir, "workshop", "content", "294100");
-    if (import_node_fs6.default.existsSync(candidateWorkshop)) {
+    const steamappsDir = import_node_path8.default.resolve(gameFolder, "..", "..");
+    const candidateWorkshop = import_node_path8.default.join(steamappsDir, "workshop", "content", "294100");
+    if (import_node_fs7.default.existsSync(candidateWorkshop)) {
       workshopFolder = candidateWorkshop;
     }
   }
@@ -1439,13 +1840,13 @@ ${expansionLines}
   ].join("\n");
 }
 async function collectPackageIdsFromModsFolder(modsDir) {
-  if (!import_node_fs6.default.existsSync(modsDir)) return [];
-  const entries = await import_promises6.default.readdir(modsDir, { withFileTypes: true });
+  if (!import_node_fs7.default.existsSync(modsDir)) return [];
+  const entries = await import_promises8.default.readdir(modsDir, { withFileTypes: true });
   const packageIds = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     if (entry.name.startsWith(".")) continue;
-    const modDir = import_node_path6.default.join(modsDir, entry.name);
+    const modDir = import_node_path8.default.join(modsDir, entry.name);
     const about = await readModAboutXml(modDir, entry.name);
     if (about?.packageId) {
       packageIds.push(about.packageId.trim().toLowerCase());
@@ -1454,18 +1855,22 @@ async function collectPackageIdsFromModsFolder(modsDir) {
   return packageIds;
 }
 async function copyModsBetweenFolders(sourceDir, targetModsDir) {
-  if (!import_node_fs6.default.existsSync(sourceDir)) return;
-  const resolvedSrc = import_node_path6.default.resolve(sourceDir);
-  const resolvedDest = import_node_path6.default.resolve(targetModsDir);
+  if (!import_node_fs7.default.existsSync(sourceDir)) return;
+  const resolvedSrc = import_node_path8.default.resolve(sourceDir);
+  const resolvedDest = import_node_path8.default.resolve(targetModsDir);
   if (resolvedSrc.toLowerCase() === resolvedDest.toLowerCase()) return;
-  const entries = await import_promises6.default.readdir(resolvedSrc, { withFileTypes: true });
+  const entries = await import_promises8.default.readdir(resolvedSrc, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     if (entry.name.startsWith(".")) continue;
-    const srcMod = import_node_path6.default.join(resolvedSrc, entry.name);
-    const destMod = import_node_path6.default.join(resolvedDest, entry.name);
-    if (!import_node_fs6.default.existsSync(import_node_path6.default.join(srcMod, "About", "About.xml"))) continue;
-    await import_promises6.default.cp(srcMod, destMod, { recursive: true, force: true });
+    const srcMod = import_node_path8.default.join(resolvedSrc, entry.name);
+    const destMod = import_node_path8.default.join(resolvedDest, entry.name);
+    if (!import_node_fs7.default.existsSync(import_node_path8.default.join(srcMod, "About", "About.xml"))) continue;
+    await import_promises8.default.cp(srcMod, destMod, {
+      recursive: true,
+      force: true,
+      dereference: true
+    });
   }
 }
 async function provisionInstance(input) {
@@ -1476,16 +1881,16 @@ async function provisionInstance(input) {
   const cfg = await readConfig();
   const rimsortDetection = await detectRimSort();
   const requestedBackend = input.backend ?? cfg.instanceBackend ?? "auto";
-  const backend = requestedBackend === "standalone" ? "standalone" : requestedBackend === "rimsort" || rimsortDetection.present ? "rimsort" : "standalone";
-  const standaloneRoot = cfg.instancesFolder?.trim() || import_node_path6.default.join(getUserDataDir(), "instances");
+  const backend = requestedBackend === "standalone" ? "standalone" : requestedBackend === "rimpy" ? "rimpy" : requestedBackend === "rimsort" || rimsortDetection.present ? "rimsort" : "standalone";
+  const standaloneRoot = cfg.instancesFolder?.trim() || import_node_path8.default.join(getUserDataDir(), "instances");
   const instancesBaseDir = backend === "rimsort" ? rimsortDetection.instancesDir : standaloneRoot;
   const safeFolder = sanitizeFolderSegment(name);
-  const instanceRoot = import_node_path6.default.join(instancesBaseDir, safeFolder);
-  const modsDir = import_node_path6.default.join(instanceRoot, "Mods");
-  const saveDataDir = import_node_path6.default.join(instanceRoot, "SaveData");
-  const configDir = import_node_path6.default.join(saveDataDir, "Config");
-  const savesDir = import_node_path6.default.join(saveDataDir, "Saves");
-  const modsConfigPath = import_node_path6.default.join(configDir, "ModsConfig.xml");
+  const instanceRoot = import_node_path8.default.join(instancesBaseDir, safeFolder);
+  const modsDir = import_node_path8.default.join(instanceRoot, "Mods");
+  const saveDataDir = import_node_path8.default.join(instanceRoot, "SaveData");
+  const configDir = import_node_path8.default.join(saveDataDir, "Config");
+  const savesDir = import_node_path8.default.join(saveDataDir, "Saves");
+  const modsConfigPath = import_node_path8.default.join(configDir, "ModsConfig.xml");
   await ensureDir(modsDir);
   await ensureDir(configDir);
   await ensureDir(savesDir);
@@ -1505,7 +1910,7 @@ async function provisionInstance(input) {
     version: rimWorldPaths.version,
     packageIds: combinedPackageIds
   });
-  await import_promises6.default.writeFile(modsConfigPath, modsConfigXml, "utf-8");
+  await import_promises8.default.writeFile(modsConfigPath, modsConfigXml, "utf-8");
   let rimsortRegistration;
   let warning;
   if (backend === "rimsort") {
@@ -1523,11 +1928,20 @@ async function provisionInstance(input) {
     if (rimsortRegistration.warning) {
       warning = rimsortRegistration.warning;
     }
+  } else if (backend === "rimpy") {
+    const rimpySync = await updateRimPyConfigIni({
+      modsDir,
+      configDir,
+      gameFolder: rimWorldPaths.gameFolder
+    });
+    if (rimpySync.warning) {
+      warning = rimpySync.warning;
+    }
   }
   const existingInstances = await loadInstancesFromFolder(cfg.instancesFolder);
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const existingMatch = existingInstances.find(
-    (inst) => inst.name.toLowerCase() === name.toLowerCase() || import_node_path6.default.resolve(inst.modsFolderPath).toLowerCase() === import_node_path6.default.resolve(modsDir).toLowerCase()
+    (inst) => inst.name.toLowerCase() === name.toLowerCase() || import_node_path8.default.resolve(inst.modsFolderPath).toLowerCase() === import_node_path8.default.resolve(modsDir).toLowerCase()
   );
   let targetInstance;
   let nextInstances;
@@ -1595,10 +2009,10 @@ async function syncInstanceToRimSort(instanceId) {
     throw new Error("Instance not found.");
   }
   const rimsortDetection = await detectRimSort();
-  const modsDir = import_node_path6.default.resolve(inst.modsFolderPath);
-  const instanceRoot = import_node_path6.default.dirname(modsDir);
-  const saveDataDir = import_node_path6.default.join(instanceRoot, "SaveData");
-  const configDir = inst.modsConfigPath ? import_node_path6.default.dirname(import_node_path6.default.resolve(inst.modsConfigPath)) : import_node_path6.default.join(saveDataDir, "Config");
+  const modsDir = import_node_path8.default.resolve(inst.modsFolderPath);
+  const instanceRoot = import_node_path8.default.dirname(modsDir);
+  const saveDataDir = import_node_path8.default.join(instanceRoot, "SaveData");
+  const configDir = inst.modsConfigPath ? import_node_path8.default.dirname(import_node_path8.default.resolve(inst.modsConfigPath)) : import_node_path8.default.join(saveDataDir, "Config");
   const rimWorldPaths = await detectRimWorldPaths({
     modsFolderPath: cfg.modsFolderPath,
     rimSortSettingsPath: rimsortDetection.settingsJsonPath
@@ -1615,15 +2029,192 @@ async function syncInstanceToRimSort(instanceId) {
     dataDir: rimsortDetection.dataDir
   });
 }
+async function syncInstanceToRimPy(instanceId) {
+  const cfg = await readConfig();
+  const instances = await loadInstancesFromFolder(cfg.instancesFolder);
+  const inst = instances.find((i) => i.id === instanceId);
+  if (!inst) {
+    throw new Error("Instance not found.");
+  }
+  const modsDir = import_node_path8.default.resolve(inst.modsFolderPath);
+  const instanceRoot = import_node_path8.default.dirname(modsDir);
+  const configDir = inst.modsConfigPath ? import_node_path8.default.dirname(import_node_path8.default.resolve(inst.modsConfigPath)) : import_node_path8.default.join(instanceRoot, "SaveData", "Config");
+  const rimWorldPaths = await detectRimWorldPaths({
+    modsFolderPath: cfg.modsFolderPath
+  });
+  return updateRimPyConfigIni({
+    modsDir,
+    configDir,
+    gameFolder: rimWorldPaths.gameFolder
+  });
+}
+function getDefaultRimWorldSaveDataDir(platform = process.platform) {
+  if (platform === "win32") {
+    const userProfile = process.env.USERPROFILE || import_node_os4.default.homedir();
+    return import_node_path8.default.join(
+      userProfile,
+      "AppData",
+      "LocalLow",
+      "Ludeon Studios",
+      "RimWorld by Ludeon Studios"
+    );
+  }
+  if (platform === "darwin") {
+    return import_node_path8.default.join(import_node_os4.default.homedir(), "Library", "Application Support", "RimWorld");
+  }
+  return import_node_path8.default.join(
+    import_node_os4.default.homedir(),
+    ".config",
+    "unity3d",
+    "Ludeon Studios",
+    "RimWorld by Ludeon Studios"
+  );
+}
+async function copyDirectoryContents(srcDir, destDir) {
+  if (!import_node_fs7.default.existsSync(srcDir)) return 0;
+  const resolvedSrc = import_node_path8.default.resolve(srcDir);
+  const resolvedDest = import_node_path8.default.resolve(destDir);
+  if (resolvedSrc.toLowerCase() === resolvedDest.toLowerCase()) return 0;
+  await ensureDir(resolvedDest);
+  const entries = await import_promises8.default.readdir(resolvedSrc, { withFileTypes: true });
+  let count = 0;
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue;
+    const srcPath = import_node_path8.default.join(resolvedSrc, entry.name);
+    const destPath = import_node_path8.default.join(resolvedDest, entry.name);
+    await import_promises8.default.cp(srcPath, destPath, { recursive: true, force: true });
+    count += 1;
+  }
+  return count;
+}
+async function migrateSingleInstallToInstance(input = {}, onProgress) {
+  const cfg = await readConfig();
+  let instanceName = input.name?.trim() || "Migrated RimWorld";
+  if (input.existingInstanceId) {
+    const existingList = await loadInstancesFromFolder(cfg.instancesFolder);
+    const match = existingList.find((i) => i.id === input.existingInstanceId);
+    if (match) {
+      instanceName = match.name;
+    }
+  }
+  const defaultSaveDataDir = getDefaultRimWorldSaveDataDir();
+  const sourceConfigDir = cfg.modsConfigPath ? import_node_path8.default.dirname(import_node_path8.default.resolve(cfg.modsConfigPath)) : import_node_path8.default.join(defaultSaveDataDir, "Config");
+  const sourceSavesDir = import_node_path8.default.join(defaultSaveDataDir, "Saves");
+  onProgress?.({ percent: 15, label: `Preparing instance "${instanceName}"...` });
+  const provisioned = await provisionInstance({
+    name: instanceName,
+    description: "Migrated from single-install RimWorld setup",
+    sourceModsFolder: cfg.modsFolderPath,
+    copySourceMods: false,
+    backend: input.backend ?? cfg.instanceBackend,
+    setActive: true,
+    activateInstanceMode: true
+  });
+  onProgress?.({ percent: 35, label: "Copying Mods folder..." });
+  await copyModsBetweenFolders(cfg.modsFolderPath, provisioned.modsDir);
+  const migratedModsCount = (await collectPackageIdsFromModsFolder(provisioned.modsDir)).length;
+  onProgress?.({ percent: 68, label: "Copying Config & mod settings..." });
+  const migratedConfigCount = await copyDirectoryContents(
+    sourceConfigDir,
+    provisioned.configDir
+  );
+  onProgress?.({ percent: 85, label: "Copying Saves..." });
+  const migratedSavesCount = await copyDirectoryContents(
+    sourceSavesDir,
+    provisioned.savesDir
+  );
+  onProgress?.({ percent: 95, label: "Finalizing ModsConfig.xml..." });
+  if (!import_node_fs7.default.existsSync(provisioned.modsConfigPath)) {
+    const packageIds = await collectPackageIdsFromModsFolder(provisioned.modsDir);
+    const xml = buildModsConfigXml({
+      version: provisioned.rimWorldVersion,
+      packageIds
+    });
+    await import_promises8.default.writeFile(provisioned.modsConfigPath, xml, "utf-8");
+  }
+  onProgress?.({ percent: 100, label: "Migration complete!" });
+  return {
+    ...provisioned,
+    migratedModsCount,
+    migratedConfigCount,
+    migratedSavesCount
+  };
+}
+async function importAndSyncFromRimSort() {
+  const cfg = await readConfig();
+  if (cfg.instanceBackend === "standalone" || cfg.instanceBackend === "rimpy") {
+    const existing2 = await loadInstancesFromFolder(cfg.instancesFolder);
+    return {
+      changed: false,
+      instances: existing2,
+      activeInstanceId: cfg.activeInstanceId
+    };
+  }
+  const snapshot = await readRimSortInstancesSnapshot();
+  const existing = await loadInstancesFromFolder(cfg.instancesFolder);
+  if (!snapshot) {
+    return {
+      changed: false,
+      instances: existing,
+      activeInstanceId: cfg.activeInstanceId
+    };
+  }
+  let changed = false;
+  const nextInstances = [...existing];
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  for (const rsInst of snapshot.instances) {
+    const modsFolderPath = import_node_path8.default.resolve(rsInst.localFolder);
+    const modsConfigPath = rsInst.configFolder ? import_node_path8.default.join(import_node_path8.default.resolve(rsInst.configFolder), "ModsConfig.xml") : "";
+    const matchIdx = nextInstances.findIndex(
+      (i) => i.name.toLowerCase() === rsInst.name.toLowerCase() || import_node_path8.default.resolve(i.modsFolderPath).toLowerCase() === modsFolderPath.toLowerCase()
+    );
+    if (matchIdx === -1) {
+      const safeSlug = sanitizeFolderSegment(rsInst.name);
+      nextInstances.push({
+        id: `${safeSlug.toLowerCase()}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        name: rsInst.name,
+        modsFolderPath,
+        modsConfigPath,
+        description: "Imported from RimSort",
+        createdAt: now,
+        updatedAt: now
+      });
+      changed = true;
+    }
+  }
+  if (changed) {
+    await saveInstancesToFolder(cfg.instancesFolder, nextInstances);
+  }
+  let nextActiveId = cfg.activeInstanceId;
+  if (snapshot.currentInstance) {
+    const activeMatch = nextInstances.find(
+      (i) => i.name.toLowerCase() === snapshot.currentInstance.toLowerCase()
+    );
+    if (activeMatch && activeMatch.id !== cfg.activeInstanceId) {
+      nextActiveId = activeMatch.id;
+      changed = true;
+      await writeConfig({
+        ...cfg,
+        activeInstanceId: nextActiveId,
+        instanceMode: true
+      });
+    }
+  }
+  return {
+    changed,
+    instances: nextInstances,
+    activeInstanceId: nextActiveId
+  };
+}
 
 // electron/steamcmd.ts
-var import_electron2 = require("electron");
-var import_node_child_process3 = require("node:child_process");
-var import_node_fs7 = __toESM(require("node:fs"), 1);
-var import_promises7 = __toESM(require("node:fs/promises"), 1);
-var import_node_path7 = __toESM(require("node:path"), 1);
-var import_node_util3 = require("node:util");
-var execFileAsync3 = (0, import_node_util3.promisify)(import_node_child_process3.execFile);
+var import_electron3 = require("electron");
+var import_node_child_process5 = require("node:child_process");
+var import_node_fs8 = __toESM(require("node:fs"), 1);
+var import_promises9 = __toESM(require("node:fs/promises"), 1);
+var import_node_path9 = __toESM(require("node:path"), 1);
+var import_node_util4 = require("node:util");
+var execFileAsync4 = (0, import_node_util4.promisify)(import_node_child_process5.execFile);
 var STEAMCMD_ZIP_URL = "https://client-update.steamstatic.com/installer/steamcmd.zip";
 function getSteamCmdCandidatePaths(savedPath) {
   const candidates = [];
@@ -1637,20 +2228,20 @@ function getSteamCmdCandidatePaths(savedPath) {
   pushUnique("C:\\steamcmd\\steamcmd.exe");
   pushUnique("C:\\Program Files (x86)\\SteamCMD\\steamcmd.exe");
   pushUnique("C:\\Program Files\\SteamCMD\\steamcmd.exe");
-  if (import_node_fs7.default.existsSync("D:\\")) {
+  if (import_node_fs8.default.existsSync("D:\\")) {
     pushUnique("D:\\steamcmd\\steamcmd.exe");
   }
   if (process.env.LOCALAPPDATA) {
-    pushUnique(import_node_path7.default.join(process.env.LOCALAPPDATA, "SteamCMD", "steamcmd.exe"));
+    pushUnique(import_node_path9.default.join(process.env.LOCALAPPDATA, "SteamCMD", "steamcmd.exe"));
   }
-  pushUnique(import_node_path7.default.join(import_electron2.app.getPath("userData"), "steamcmd", "steamcmd.exe"));
+  pushUnique(import_node_path9.default.join(import_electron3.app.getPath("userData"), "steamcmd", "steamcmd.exe"));
   return candidates;
 }
 async function detectExistingSteamCmd(savedPath) {
   const candidates = getSteamCmdCandidatePaths(savedPath);
   for (const candidate of candidates) {
     try {
-      const st = await import_promises7.default.stat(candidate);
+      const st = await import_promises9.default.stat(candidate);
       if (st.isFile()) {
         return { foundPath: candidate, checkedPaths: candidates };
       }
@@ -1662,9 +2253,9 @@ async function detectExistingSteamCmd(savedPath) {
 async function isDirWritable(dirPath) {
   try {
     await ensureDir(dirPath);
-    const probe = import_node_path7.default.join(dirPath, `.write-test-${Date.now()}`);
-    await import_promises7.default.writeFile(probe, "ok", "utf-8");
-    await import_promises7.default.rm(probe, { force: true });
+    const probe = import_node_path9.default.join(dirPath, `.write-test-${Date.now()}`);
+    await import_promises9.default.writeFile(probe, "ok", "utf-8");
+    await import_promises9.default.rm(probe, { force: true });
     return true;
   } catch {
     return false;
@@ -1675,22 +2266,22 @@ async function resolveSteamCmdInstallTarget() {
   if (await isDirWritable(defaultDir)) {
     return {
       dir: defaultDir,
-      exe: import_node_path7.default.join(defaultDir, "steamcmd.exe"),
+      exe: import_node_path9.default.join(defaultDir, "steamcmd.exe"),
       usedFallback: false
     };
   }
-  const fallbackDir = import_node_path7.default.join(import_electron2.app.getPath("userData"), "steamcmd");
+  const fallbackDir = import_node_path9.default.join(import_electron3.app.getPath("userData"), "steamcmd");
   await ensureDir(fallbackDir);
   return {
     dir: fallbackDir,
-    exe: import_node_path7.default.join(fallbackDir, "steamcmd.exe"),
+    exe: import_node_path9.default.join(fallbackDir, "steamcmd.exe"),
     usedFallback: true
   };
 }
 async function runSilentSteamCmdVerification(exePath) {
   try {
-    await execFileAsync3(exePath, ["+quit"], {
-      cwd: import_node_path7.default.dirname(exePath),
+    await execFileAsync4(exePath, ["+quit"], {
+      cwd: import_node_path9.default.dirname(exePath),
       timeout: 25e3,
       windowsHide: true,
       shell: false
@@ -1700,7 +2291,7 @@ async function runSilentSteamCmdVerification(exePath) {
 }
 async function extractSteamCmdZip(zipPath, destDir) {
   await ensureDir(destDir);
-  await execFileAsync3(
+  await execFileAsync4(
     "powershell.exe",
     [
       "-NoProfile",
@@ -1774,7 +2365,7 @@ async function runSteamCmdAutoSetup(emit) {
         line: `C:\\steamcmd not writable; using user-writable fallback ${target.dir}`
       });
     }
-    const zipPath = import_node_path7.default.join(target.dir, "steamcmd.zip");
+    const zipPath = import_node_path9.default.join(target.dir, "steamcmd.zip");
     emit({
       type: "status",
       phase: "downloading",
@@ -1812,7 +2403,7 @@ async function runSteamCmdAutoSetup(emit) {
       }
     }
     const zipBuffer = Buffer.concat(chunks);
-    await import_promises7.default.writeFile(zipPath, zipBuffer);
+    await import_promises9.default.writeFile(zipPath, zipBuffer);
     emit({
       type: "log",
       line: `Downloaded steamcmd.zip (${(zipBuffer.byteLength / (1024 * 1024)).toFixed(2)} MB)`
@@ -1823,8 +2414,8 @@ async function runSteamCmdAutoSetup(emit) {
       line: `Extracting steamcmd.zip into ${target.dir}...`
     });
     await extractSteamCmdZip(zipPath, target.dir);
-    await import_promises7.default.rm(zipPath, { force: true });
-    if (!import_node_fs7.default.existsSync(target.exe)) {
+    await import_promises9.default.rm(zipPath, { force: true });
+    if (!import_node_fs8.default.existsSync(target.exe)) {
       throw new Error(`Extraction completed, but ${target.exe} was not found.`);
     }
     await writeConfig({ ...cfg, steamCmdPath: target.exe });
@@ -1883,7 +2474,7 @@ async function downloadWorkshopModWithSteamCmd(params) {
   const modsFolderPath = params.targetFolder?.trim() || effectivePaths.modsFolderPath;
   const backupUpdatedMods = typeof params.backupUpdatedMods === "boolean" ? params.backupUpdatedMods : cfg.backupUpdatedMods;
   let steamCmdExe = cfg.steamCmdPath;
-  if (!steamCmdExe || !import_node_fs7.default.existsSync(steamCmdExe)) {
+  if (!steamCmdExe || !import_node_fs8.default.existsSync(steamCmdExe)) {
     const detected = await detectExistingSteamCmd(steamCmdExe);
     if (detected.foundPath) {
       steamCmdExe = detected.foundPath;
@@ -1896,9 +2487,9 @@ async function downloadWorkshopModWithSteamCmd(params) {
       };
     }
   }
-  const stagingDir = import_node_path7.default.join(import_electron2.app.getPath("userData"), "steamcmd-staging");
+  const stagingDir = import_node_path9.default.join(import_electron3.app.getPath("userData"), "steamcmd-staging");
   await ensureDir(stagingDir);
-  const expectedContentDir = import_node_path7.default.join(
+  const expectedContentDir = import_node_path9.default.join(
     stagingDir,
     "steamapps",
     "workshop",
@@ -1906,7 +2497,7 @@ async function downloadWorkshopModWithSteamCmd(params) {
     "294100",
     cleanId
   );
-  await import_promises7.default.rm(expectedContentDir, { recursive: true, force: true });
+  await import_promises9.default.rm(expectedContentDir, { recursive: true, force: true });
   const args = [
     "+force_install_dir",
     stagingDir,
@@ -1929,8 +2520,8 @@ async function downloadWorkshopModWithSteamCmd(params) {
   const execResult = await new Promise((resolve) => {
     const outputLines = [];
     let currentProgress = 15;
-    const child = (0, import_node_child_process3.spawn)(steamCmdExe, args, {
-      cwd: import_node_path7.default.dirname(steamCmdExe),
+    const child = (0, import_node_child_process5.spawn)(steamCmdExe, args, {
+      cwd: import_node_path9.default.dirname(steamCmdExe),
       windowsHide: true,
       shell: false
     });
@@ -1988,7 +2579,7 @@ async function downloadWorkshopModWithSteamCmd(params) {
       error: `Failed to spawn SteamCMD: ${execResult.errorMessage}`
     };
   }
-  if (!import_node_fs7.default.existsSync(expectedContentDir)) {
+  if (!import_node_fs8.default.existsSync(expectedContentDir)) {
     const errorLine = [...execResult.outputLines].reverse().find((l) => /error|failed|timeout|no connection/i.test(l)) || `SteamCMD exited with code ${execResult.code ?? "unknown"} and did not produce ${expectedContentDir}`;
     return {
       ok: false,
@@ -2001,7 +2592,7 @@ async function downloadWorkshopModWithSteamCmd(params) {
     workshopId: cleanId,
     progress: 90,
     statusText: "Copying mod to RimWorld Mods folder...",
-    logLine: `Copying ${expectedContentDir} -> ${import_node_path7.default.join(modsFolderPath, cleanId)}`,
+    logLine: `Copying ${expectedContentDir} -> ${import_node_path9.default.join(modsFolderPath, cleanId)}`,
     level: "info"
   });
   try {
@@ -2246,18 +2837,57 @@ async function resolveWorkshopDependencyTree(rootWorkshopId) {
     detailsById
   };
 }
+async function checkWorkshopModUpdates(workshopIds) {
+  const cleanIds = Array.from(
+    new Set(workshopIds.map((id) => id.trim()).filter((id) => /^\d{5,12}$/.test(id)))
+  );
+  const results = {};
+  if (cleanIds.length === 0) return results;
+  const BATCH_SIZE = 100;
+  for (let i = 0; i < cleanIds.length; i += BATCH_SIZE) {
+    const batch = cleanIds.slice(i, i + BATCH_SIZE);
+    try {
+      const form = new URLSearchParams();
+      form.set("itemcount", String(batch.length));
+      batch.forEach((id, idx) => {
+        form.set(`publishedfileids[${idx}]`, id);
+      });
+      const res = await fetch(
+        "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: form.toString(),
+          signal: AbortSignal.timeout(1e4)
+        }
+      );
+      if (!res.ok) continue;
+      const json = await res.json();
+      for (const item of json.response?.publishedfiledetails ?? []) {
+        if (item.result !== 1 || !item.publishedfileid) continue;
+        results[item.publishedfileid] = {
+          timeUpdated: Number(item.time_updated || 0),
+          fileSizeBytes: Number(item.file_size || 0),
+          title: item.title || ""
+        };
+      }
+    } catch {
+    }
+  }
+  return results;
+}
 
 // electron/main.ts
 var mainWindow = null;
 function resolveAppIconPath() {
   const candidates = [
-    import_node_path8.default.join(__dirname, "../build/icon.ico"),
-    import_node_path8.default.join(__dirname, "../build/icon.png")
+    import_node_path10.default.join(__dirname, "../build/icon.ico"),
+    import_node_path10.default.join(__dirname, "../build/icon.png")
   ];
-  return candidates.find((p) => import_node_fs8.default.existsSync(p));
+  return candidates.find((p) => import_node_fs9.default.existsSync(p));
 }
 function createMainWindow() {
-  const win = new import_electron3.BrowserWindow({
+  const win = new import_electron4.BrowserWindow({
     width: 1380,
     height: 880,
     minWidth: 1024,
@@ -2267,7 +2897,7 @@ function createMainWindow() {
     icon: resolveAppIconPath(),
     autoHideMenuBar: true,
     webPreferences: {
-      preload: import_node_path8.default.join(__dirname, "preload.cjs"),
+      preload: import_node_path10.default.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       webviewTag: true,
@@ -2279,11 +2909,11 @@ function createMainWindow() {
   if (devServerUrl) {
     win.loadURL(devServerUrl);
   } else {
-    win.loadFile(import_node_path8.default.join(__dirname, "../dist/index.html"));
+    win.loadFile(import_node_path10.default.join(__dirname, "../dist/index.html"));
   }
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith("http://") || url.startsWith("https://")) {
-      import_electron3.shell.openExternal(url).catch(() => {
+      import_electron4.shell.openExternal(url).catch(() => {
       });
     }
     return { action: "deny" };
@@ -2296,7 +2926,7 @@ function createMainWindow() {
   return win;
 }
 function registerWebviewHooks() {
-  import_electron3.app.on("web-contents-created", (_event, contents) => {
+  import_electron4.app.on("web-contents-created", (_event, contents) => {
     if (contents.getType() !== "webview") {
       return;
     }
@@ -2314,90 +2944,25 @@ function registerWebviewHooks() {
     contents.on("context-menu", (_ctxEvent, params) => {
       const linkWorkshopId = params.linkURL ? extractWorkshopIdFromUrl(params.linkURL) : null;
       const pageWorkshopId = params.pageURL ? extractWorkshopIdFromUrl(params.pageURL) : null;
-      const template = [];
-      if (linkWorkshopId) {
-        template.push({
-          label: `Download Workshop Mod (${linkWorkshopId})`,
-          click: () => {
-            mainWindow?.webContents.send("workshop:context-action", {
-              workshopId: linkWorkshopId,
-              url: params.linkURL,
-              action: "download"
-            });
-          }
-        });
-        template.push({
-          label: "Open Workshop Link in New Tab",
-          click: () => {
-            mainWindow?.webContents.send("workshop:context-action", {
-              workshopId: linkWorkshopId,
-              url: params.linkURL,
-              action: "open-tab"
-            });
-          }
-        });
-        template.push({
-          label: `Copy Workshop ID (${linkWorkshopId})`,
-          click: () => import_electron3.clipboard.writeText(linkWorkshopId)
-        });
-        template.push({ type: "separator" });
-      } else if (params.linkURL) {
-        template.push({
-          label: "Open Link in New Tab",
-          click: () => {
-            mainWindow?.webContents.send("workshop:context-action", {
-              workshopId: "",
-              url: params.linkURL,
-              action: "open-tab"
-            });
-          }
-        });
-        template.push({ type: "separator" });
-      }
-      if (pageWorkshopId && pageWorkshopId !== linkWorkshopId) {
-        template.push({
-          label: `Download Current Page Mod (${pageWorkshopId})`,
-          click: () => {
-            mainWindow?.webContents.send("workshop:context-action", {
-              workshopId: pageWorkshopId,
-              url: params.pageURL,
-              action: "download"
-            });
-          }
-        });
-        template.push({ type: "separator" });
-      }
-      if (params.selectionText) {
-        template.push({ role: "copy" });
-      }
-      if (params.isEditable) {
-        template.push({ role: "paste" });
-      }
-      if (params.linkURL) {
-        template.push({
-          label: "Copy Link Address",
-          click: () => import_electron3.clipboard.writeText(params.linkURL)
-        });
-      }
-      template.push(
-        { label: "Back", enabled: contents.canGoBack(), click: () => contents.goBack() },
-        { label: "Forward", enabled: contents.canGoForward(), click: () => contents.goForward() },
-        { label: "Reload", click: () => contents.reload() }
-      );
-      const menu = import_electron3.Menu.buildFromTemplate(template);
-      const ownerWin = import_electron3.BrowserWindow.fromWebContents(contents) ?? mainWindow;
-      if (ownerWin) {
-        menu.popup({ window: ownerWin });
-      }
+      mainWindow?.webContents.send("workshop:context-menu", {
+        x: params.x,
+        y: params.y,
+        linkUrl: params.linkURL || "",
+        pageUrl: params.pageURL || "",
+        linkWorkshopId,
+        pageWorkshopId,
+        canGoBack: contents.canGoBack(),
+        canGoForward: contents.canGoForward()
+      });
     });
   });
 }
 function registerIpcHandlers() {
-  import_electron3.ipcMain.handle("config:get", async () => {
+  import_electron4.ipcMain.handle("config:get", async () => {
     const cfg = await readConfig();
     return sanitizePublicConfig(cfg);
   });
-  import_electron3.ipcMain.handle("config:save", async (_event, patch) => {
+  import_electron4.ipcMain.handle("config:save", async (_event, patch) => {
     const current = await readConfig();
     let nextModsPath = current.modsFolderPath;
     let autoResolvedFromExe = false;
@@ -2410,9 +2975,9 @@ function registerIpcHandlers() {
     }
     let nextInstancesFolder = current.instancesFolder;
     if (typeof patch.instancesFolder === "string" && patch.instancesFolder.trim()) {
-      nextInstancesFolder = import_node_path8.default.resolve(patch.instancesFolder.trim());
+      nextInstancesFolder = import_node_path10.default.resolve(patch.instancesFolder.trim());
       await ensureDir(nextInstancesFolder);
-      if (nextInstancesFolder !== current.instancesFolder && !import_node_fs8.default.existsSync(import_node_path8.default.join(nextInstancesFolder, "instances.json"))) {
+      if (nextInstancesFolder !== current.instancesFolder && !import_node_fs9.default.existsSync(import_node_path10.default.join(nextInstancesFolder, "instances.json"))) {
         const prevInstances = await loadInstancesFromFolder(
           current.instancesFolder
         );
@@ -2432,8 +2997,9 @@ function registerIpcHandlers() {
       instanceMode: typeof patch.instanceMode === "boolean" ? patch.instanceMode : current.instanceMode,
       activeInstanceId: typeof patch.activeInstanceId === "string" ? patch.activeInstanceId.trim() : current.activeInstanceId,
       instancesFolder: nextInstancesFolder,
-      instanceBackend: patch.instanceBackend === "rimsort" || patch.instanceBackend === "standalone" || patch.instanceBackend === "auto" ? patch.instanceBackend : current.instanceBackend,
-      autoProvisionInstances: typeof patch.autoProvisionInstances === "boolean" ? patch.autoProvisionInstances : current.autoProvisionInstances
+      instanceBackend: patch.instanceBackend === "rimsort" || patch.instanceBackend === "rimpy" || patch.instanceBackend === "standalone" || patch.instanceBackend === "auto" ? patch.instanceBackend : current.instanceBackend,
+      autoProvisionInstances: typeof patch.autoProvisionInstances === "boolean" ? patch.autoProvisionInstances : current.autoProvisionInstances,
+      hasCompletedSetup: typeof patch.hasCompletedSetup === "boolean" ? patch.hasCompletedSetup : current.hasCompletedSetup
     };
     await writeConfig(updated);
     return {
@@ -2442,11 +3008,11 @@ function registerIpcHandlers() {
       createdModsDir
     };
   });
-  import_electron3.ipcMain.handle("dialog:selectDirectory", async () => {
+  import_electron4.ipcMain.handle("dialog:selectDirectory", async () => {
     const cfg = await readConfig();
-    const result = await import_electron3.dialog.showOpenDialog(mainWindow, {
+    const result = await import_electron4.dialog.showOpenDialog(mainWindow, {
       title: "Select RimWorld or Mods Folder",
-      defaultPath: import_node_fs8.default.existsSync(cfg.modsFolderPath) ? cfg.modsFolderPath : void 0,
+      defaultPath: import_node_fs9.default.existsSync(cfg.modsFolderPath) ? cfg.modsFolderPath : void 0,
       properties: ["openDirectory", "createDirectory"]
     });
     if (result.canceled || result.filePaths.length === 0) {
@@ -2454,10 +3020,10 @@ function registerIpcHandlers() {
     }
     return result.filePaths[0];
   });
-  import_electron3.ipcMain.handle("dialog:selectSteamCmdFile", async () => {
+  import_electron4.ipcMain.handle("dialog:selectSteamCmdFile", async () => {
     const cfg = await readConfig();
-    const defaultDir = cfg.steamCmdPath && import_node_fs8.default.existsSync(import_node_path8.default.dirname(cfg.steamCmdPath)) ? import_node_path8.default.dirname(cfg.steamCmdPath) : void 0;
-    const result = await import_electron3.dialog.showOpenDialog(mainWindow, {
+    const defaultDir = cfg.steamCmdPath && import_node_fs9.default.existsSync(import_node_path10.default.dirname(cfg.steamCmdPath)) ? import_node_path10.default.dirname(cfg.steamCmdPath) : void 0;
+    const result = await import_electron4.dialog.showOpenDialog(mainWindow, {
       title: "Select steamcmd.exe",
       defaultPath: defaultDir,
       filters: [
@@ -2471,14 +3037,14 @@ function registerIpcHandlers() {
     }
     return result.filePaths[0];
   });
-  import_electron3.ipcMain.handle("dialog:selectModsConfigFile", async () => {
+  import_electron4.ipcMain.handle("dialog:selectModsConfigFile", async () => {
     const cfg = await readConfig();
     const resolved = resolveModsConfigPath(cfg.modsConfigPath);
-    const defaultCandidate = import_node_fs8.default.existsSync(resolved) ? resolved : getDefaultRimWorldModsConfigPath();
-    const defaultDir = import_node_fs8.default.existsSync(import_node_path8.default.dirname(defaultCandidate)) ? import_node_path8.default.dirname(defaultCandidate) : void 0;
-    const result = await import_electron3.dialog.showOpenDialog(mainWindow, {
+    const defaultCandidate = import_node_fs9.default.existsSync(resolved) ? resolved : getDefaultRimWorldModsConfigPath();
+    const defaultDir = import_node_fs9.default.existsSync(import_node_path10.default.dirname(defaultCandidate)) ? import_node_path10.default.dirname(defaultCandidate) : void 0;
+    const result = await import_electron4.dialog.showOpenDialog(mainWindow, {
       title: "Select RimWorld ModsConfig.xml",
-      defaultPath: import_node_fs8.default.existsSync(defaultCandidate) ? defaultCandidate : defaultDir,
+      defaultPath: import_node_fs9.default.existsSync(defaultCandidate) ? defaultCandidate : defaultDir,
       filters: [
         { name: "ModsConfig.xml", extensions: ["xml"] },
         { name: "All Files", extensions: ["*"] }
@@ -2490,7 +3056,7 @@ function registerIpcHandlers() {
     }
     return result.filePaths[0];
   });
-  import_electron3.ipcMain.handle("mods:resolveFolder", async (_event, selectedPath) => {
+  import_electron4.ipcMain.handle("mods:resolveFolder", async (_event, selectedPath) => {
     const resolved = await resolveRimWorldModsFolder(selectedPath);
     const current = await readConfig();
     const updated = { ...current, modsFolderPath: resolved.resolvedPath };
@@ -2500,21 +3066,21 @@ function registerIpcHandlers() {
       config: sanitizePublicConfig(updated)
     };
   });
-  import_electron3.ipcMain.handle("mods:openFolder", async (_event, target) => {
+  import_electron4.ipcMain.handle("mods:openFolder", async (_event, target) => {
     const effective = await resolveEffectivePaths();
     const folderPath = target?.trim() || effective.modsFolderPath;
     await ensureDir(folderPath);
-    const errText = await import_electron3.shell.openPath(folderPath);
+    const errText = await import_electron4.shell.openPath(folderPath);
     if (errText) {
       return { ok: false, path: folderPath, message: errText };
     }
     return { ok: true, path: folderPath, message: `Opened ${folderPath}` };
   });
-  import_electron3.ipcMain.handle("fs:browse", async (_event, dir) => {
+  import_electron4.ipcMain.handle("fs:browse", async (_event, dir) => {
     const effective = await resolveEffectivePaths();
     return browseDirectory(effective.modsFolderPath, dir);
   });
-  import_electron3.ipcMain.handle("mods:scan", async () => {
+  import_electron4.ipcMain.handle("mods:scan", async () => {
     const effective = await resolveEffectivePaths();
     const mods = await scanModsFolder(
       effective.modsFolderPath,
@@ -2522,12 +3088,12 @@ function registerIpcHandlers() {
     );
     return { modsFolderPath: effective.modsFolderPath, mods };
   });
-  import_electron3.ipcMain.handle("mods:delete", async (_event, folder) => {
+  import_electron4.ipcMain.handle("mods:delete", async (_event, folder) => {
     const effective = await resolveEffectivePaths();
     const removed = await deleteModFolder(effective.modsFolderPath, folder);
     return { ok: true, removed };
   });
-  import_electron3.ipcMain.handle("mods:parseAbout", async (_event, folder) => {
+  import_electron4.ipcMain.handle("mods:parseAbout", async (_event, folder) => {
     const effective = await resolveEffectivePaths();
     const modDir = isConfinedChild(effective.modsFolderPath, folder);
     if (!modDir) {
@@ -2540,7 +3106,7 @@ function registerIpcHandlers() {
       dependencies: parsed?.dependencies ?? []
     };
   });
-  import_electron3.ipcMain.handle("steamcmd:status", async () => {
+  import_electron4.ipcMain.handle("steamcmd:status", async () => {
     const cfg = await readConfig();
     const detected = await detectExistingSteamCmd(cfg.steamCmdPath);
     return {
@@ -2550,14 +3116,14 @@ function registerIpcHandlers() {
       checkedPaths: detected.checkedPaths
     };
   });
-  import_electron3.ipcMain.handle("steamcmd:autoSetup", async (event) => {
+  import_electron4.ipcMain.handle("steamcmd:autoSetup", async (event) => {
     await runSteamCmdAutoSetup((payload) => {
       if (!event.sender.isDestroyed()) {
         event.sender.send("steamcmd:setup-event", payload);
       }
     });
   });
-  import_electron3.ipcMain.handle(
+  import_electron4.ipcMain.handle(
     "steamcmd:downloadMod",
     async (event, params) => {
       return downloadWorkshopModWithSteamCmd({
@@ -2570,25 +3136,31 @@ function registerIpcHandlers() {
       });
     }
   );
-  import_electron3.ipcMain.handle("workshop:fetchDetails", async (_event, workshopId) => {
+  import_electron4.ipcMain.handle("workshop:fetchDetails", async (_event, workshopId) => {
     return fetchWorkshopItemDetails(workshopId);
   });
-  import_electron3.ipcMain.handle(
+  import_electron4.ipcMain.handle(
     "workshop:resolveDependencies",
     async (_event, workshopId) => {
       return resolveWorkshopDependencyTree(workshopId);
     }
   );
-  import_electron3.ipcMain.handle("clipboard:writeText", async (_event, text) => {
-    import_electron3.clipboard.writeText(text);
+  import_electron4.ipcMain.handle(
+    "workshop:checkUpdates",
+    async (_event, workshopIds) => {
+      return checkWorkshopModUpdates(workshopIds);
+    }
+  );
+  import_electron4.ipcMain.handle("clipboard:writeText", async (_event, text) => {
+    import_electron4.clipboard.writeText(text);
   });
-  import_electron3.ipcMain.handle("fcp:getRepos", async () => {
+  import_electron4.ipcMain.handle("fcp:getRepos", async () => {
     return getFcpRepos();
   });
-  import_electron3.ipcMain.handle("fcp:checkUpdates", async (_event, repos) => {
+  import_electron4.ipcMain.handle("fcp:checkUpdates", async (_event, repos) => {
     return checkFcpUpdates(repos);
   });
-  import_electron3.ipcMain.handle(
+  import_electron4.ipcMain.handle(
     "fcp:runGitAction",
     async (event, payload) => {
       await runFcpGitAction(payload.action, payload.repo, (gitEvent) => {
@@ -2598,13 +3170,13 @@ function registerIpcHandlers() {
       });
     }
   );
-  import_electron3.ipcMain.handle("escp:getRepos", async () => {
+  import_electron4.ipcMain.handle("escp:getRepos", async () => {
     return getEscpRepos();
   });
-  import_electron3.ipcMain.handle("escp:checkUpdates", async (_event, repos) => {
+  import_electron4.ipcMain.handle("escp:checkUpdates", async (_event, repos) => {
     return checkEscpUpdates(repos);
   });
-  import_electron3.ipcMain.handle(
+  import_electron4.ipcMain.handle(
     "escp:runGitAction",
     async (event, payload) => {
       await runEscpGitAction(payload.action, payload.repo, (gitEvent) => {
@@ -2614,53 +3186,91 @@ function registerIpcHandlers() {
       });
     }
   );
-  import_electron3.ipcMain.handle("instances:list", async () => {
+  import_electron4.ipcMain.handle("instances:list", async () => {
     return listInstances();
   });
-  import_electron3.ipcMain.handle(
+  import_electron4.ipcMain.handle(
     "instances:create",
     async (_event, input) => {
       return createInstance(input);
     }
   );
-  import_electron3.ipcMain.handle(
+  import_electron4.ipcMain.handle(
     "instances:update",
     async (_event, input) => {
       return updateInstance(input);
     }
   );
-  import_electron3.ipcMain.handle("instances:delete", async (_event, id) => {
+  import_electron4.ipcMain.handle("instances:delete", async (_event, id) => {
     return deleteInstance(id);
   });
-  import_electron3.ipcMain.handle("instances:setActive", async (_event, id) => {
+  import_electron4.ipcMain.handle("instances:setActive", async (_event, id) => {
     return setActiveInstance(id);
   });
-  import_electron3.ipcMain.handle("rimsort:detect", async () => {
+  import_electron4.ipcMain.handle("rimsort:detect", async () => {
     return detectRimSort();
   });
-  import_electron3.ipcMain.handle(
+  import_electron4.ipcMain.handle(
     "instances:provision",
     async (_event, input) => {
       return provisionInstance(input);
     }
   );
-  import_electron3.ipcMain.handle("instances:syncRimSort", async (_event, id) => {
+  import_electron4.ipcMain.handle("instances:syncRimSort", async (_event, id) => {
     return syncInstanceToRimSort(id);
   });
+  import_electron4.ipcMain.handle("rimpy:detect", async () => {
+    return detectRimPy();
+  });
+  import_electron4.ipcMain.handle("instances:syncRimPy", async (_event, id) => {
+    return syncInstanceToRimPy(id);
+  });
+  import_electron4.ipcMain.handle("app:checkUpdate", async () => {
+    return checkAppUpdate();
+  });
+  import_electron4.ipcMain.handle("app:installUpdate", async (_event, downloadUrl) => {
+    return downloadAndInstallAppUpdate(downloadUrl);
+  });
+  import_electron4.ipcMain.handle(
+    "instances:migrateSingleInstall",
+    async (event, input) => {
+      return migrateSingleInstallToInstance(input, (ev) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send("instances:migrate-progress", ev);
+        }
+      });
+    }
+  );
 }
-import_electron3.app.whenReady().then(async () => {
+import_electron4.app.whenReady().then(async () => {
   await readConfig();
+  await importAndSyncFromRimSort().catch(() => {
+  });
   registerWebviewHooks();
   registerIpcHandlers();
   mainWindow = createMainWindow();
-  import_electron3.app.on("activate", () => {
-    if (import_electron3.BrowserWindow.getAllWindows().length === 0) {
+  const stopWatchingRimSort = watchRimSortSettings(() => {
+    void importAndSyncFromRimSort().then((res) => {
+      if (res.changed && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("rimsort:settings-synced", {
+          instances: res.instances,
+          activeInstanceId: res.activeInstanceId
+        });
+      }
+    }).catch(() => {
+    });
+  });
+  import_electron4.app.on("will-quit", () => {
+    stopWatchingRimSort();
+  });
+  import_electron4.app.on("activate", () => {
+    if (import_electron4.BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createMainWindow();
     }
   });
 });
-import_electron3.app.on("window-all-closed", () => {
+import_electron4.app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
-    import_electron3.app.quit();
+    import_electron4.app.quit();
   }
 });

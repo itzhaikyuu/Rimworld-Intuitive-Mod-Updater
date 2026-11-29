@@ -17,12 +17,17 @@ import {
 import { readModAboutXml } from './mods';
 import {
   detectRimSort,
+  readRimSortInstancesSnapshot,
   registerInstanceInRimSortSettings,
   type RimSortDetectionResult,
   type RimSortRegistrationResult,
 } from './rimsort';
+import {
+  updateRimPyConfigIni,
+  type RimPySyncResult,
+} from './rimpy';
 
-export type InstanceBackend = 'rimsort' | 'standalone';
+export type InstanceBackend = 'rimsort' | 'rimpy' | 'standalone';
 
 export interface RimWorldDetectedPaths {
   gameFolder: string;
@@ -295,7 +300,11 @@ async function copyModsBetweenFolders(
     const srcMod = path.join(resolvedSrc, entry.name);
     const destMod = path.join(resolvedDest, entry.name);
     if (!fs.existsSync(path.join(srcMod, 'About', 'About.xml'))) continue;
-    await fsp.cp(srcMod, destMod, { recursive: true, force: true });
+    await fsp.cp(srcMod, destMod, {
+      recursive: true,
+      force: true,
+      dereference: true,
+    });
   }
 }
 
@@ -314,9 +323,11 @@ export async function provisionInstance(
   const backend: InstanceBackend =
     requestedBackend === 'standalone'
       ? 'standalone'
-      : requestedBackend === 'rimsort' || rimsortDetection.present
-        ? 'rimsort'
-        : 'standalone';
+      : requestedBackend === 'rimpy'
+        ? 'rimpy'
+        : requestedBackend === 'rimsort' || rimsortDetection.present
+          ? 'rimsort'
+          : 'standalone';
 
   const standaloneRoot =
     cfg.instancesFolder?.trim() || path.join(getUserDataDir(), 'instances');
@@ -373,6 +384,15 @@ export async function provisionInstance(
     });
     if (rimsortRegistration.warning) {
       warning = rimsortRegistration.warning;
+    }
+  } else if (backend === 'rimpy') {
+    const rimpySync = await updateRimPyConfigIni({
+      modsDir,
+      configDir,
+      gameFolder: rimWorldPaths.gameFolder,
+    });
+    if (rimpySync.warning) {
+      warning = rimpySync.warning;
     }
   }
 
@@ -497,4 +517,247 @@ export async function syncInstanceToRimSort(
     setActive: inst.id === cfg.activeInstanceId,
     dataDir: rimsortDetection.dataDir,
   });
+}
+
+export async function syncInstanceToRimPy(
+  instanceId: string
+): Promise<RimPySyncResult> {
+  const cfg = await readConfig();
+  const instances = await loadInstancesFromFolder(cfg.instancesFolder);
+  const inst = instances.find((i) => i.id === instanceId);
+  if (!inst) {
+    throw new Error('Instance not found.');
+  }
+
+  const modsDir = path.resolve(inst.modsFolderPath);
+  const instanceRoot = path.dirname(modsDir);
+  const configDir = inst.modsConfigPath
+    ? path.dirname(path.resolve(inst.modsConfigPath))
+    : path.join(instanceRoot, 'SaveData', 'Config');
+
+  const rimWorldPaths = await detectRimWorldPaths({
+    modsFolderPath: cfg.modsFolderPath,
+  });
+
+  return updateRimPyConfigIni({
+    modsDir,
+    configDir,
+    gameFolder: rimWorldPaths.gameFolder,
+  });
+}
+
+export function getDefaultRimWorldSaveDataDir(
+  platform: NodeJS.Platform = process.platform
+): string {
+  if (platform === 'win32') {
+    const userProfile = process.env.USERPROFILE || os.homedir();
+    return path.join(
+      userProfile,
+      'AppData',
+      'LocalLow',
+      'Ludeon Studios',
+      'RimWorld by Ludeon Studios'
+    );
+  }
+  if (platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'RimWorld');
+  }
+  return path.join(
+    os.homedir(),
+    '.config',
+    'unity3d',
+    'Ludeon Studios',
+    'RimWorld by Ludeon Studios'
+  );
+}
+
+async function copyDirectoryContents(
+  srcDir: string,
+  destDir: string
+): Promise<number> {
+  if (!fs.existsSync(srcDir)) return 0;
+  const resolvedSrc = path.resolve(srcDir);
+  const resolvedDest = path.resolve(destDir);
+  if (resolvedSrc.toLowerCase() === resolvedDest.toLowerCase()) return 0;
+
+  await ensureDir(resolvedDest);
+  const entries = await fsp.readdir(resolvedSrc, { withFileTypes: true });
+  let count = 0;
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
+    const srcPath = path.join(resolvedSrc, entry.name);
+    const destPath = path.join(resolvedDest, entry.name);
+    await fsp.cp(srcPath, destPath, { recursive: true, force: true });
+    count += 1;
+  }
+  return count;
+}
+
+export interface MigrateSingleInstallInput {
+  name?: string;
+  existingInstanceId?: string;
+  backend?: 'auto' | InstanceBackend;
+}
+
+export interface MigrateProgressEvent {
+  percent: number;
+  label: string;
+}
+
+export interface MigrateSingleInstallResult extends ProvisionInstanceResult {
+  migratedModsCount: number;
+  migratedConfigCount: number;
+  migratedSavesCount: number;
+}
+
+export async function migrateSingleInstallToInstance(
+  input: MigrateSingleInstallInput = {},
+  onProgress?: (ev: MigrateProgressEvent) => void
+): Promise<MigrateSingleInstallResult> {
+  const cfg = await readConfig();
+  let instanceName = input.name?.trim() || 'Migrated RimWorld';
+  if (input.existingInstanceId) {
+    const existingList = await loadInstancesFromFolder(cfg.instancesFolder);
+    const match = existingList.find((i) => i.id === input.existingInstanceId);
+    if (match) {
+      instanceName = match.name;
+    }
+  }
+
+  const defaultSaveDataDir = getDefaultRimWorldSaveDataDir();
+  const sourceConfigDir = cfg.modsConfigPath
+    ? path.dirname(path.resolve(cfg.modsConfigPath))
+    : path.join(defaultSaveDataDir, 'Config');
+  const sourceSavesDir = path.join(defaultSaveDataDir, 'Saves');
+
+  onProgress?.({ percent: 15, label: `Preparing instance "${instanceName}"...` });
+
+  const provisioned = await provisionInstance({
+    name: instanceName,
+    description: 'Migrated from single-install RimWorld setup',
+    sourceModsFolder: cfg.modsFolderPath,
+    copySourceMods: false,
+    backend: input.backend ?? cfg.instanceBackend,
+    setActive: true,
+    activateInstanceMode: true,
+  });
+
+  onProgress?.({ percent: 35, label: 'Copying Mods folder...' });
+  await copyModsBetweenFolders(cfg.modsFolderPath, provisioned.modsDir);
+  const migratedModsCount = (await collectPackageIdsFromModsFolder(provisioned.modsDir)).length;
+
+  onProgress?.({ percent: 68, label: 'Copying Config & mod settings...' });
+  const migratedConfigCount = await copyDirectoryContents(
+    sourceConfigDir,
+    provisioned.configDir
+  );
+
+  onProgress?.({ percent: 85, label: 'Copying Saves...' });
+  const migratedSavesCount = await copyDirectoryContents(
+    sourceSavesDir,
+    provisioned.savesDir
+  );
+
+  onProgress?.({ percent: 95, label: 'Finalizing ModsConfig.xml...' });
+  if (!fs.existsSync(provisioned.modsConfigPath)) {
+    const packageIds = await collectPackageIdsFromModsFolder(provisioned.modsDir);
+    const xml = buildModsConfigXml({
+      version: provisioned.rimWorldVersion,
+      packageIds,
+    });
+    await fsp.writeFile(provisioned.modsConfigPath, xml, 'utf-8');
+  }
+
+  onProgress?.({ percent: 100, label: 'Migration complete!' });
+
+  return {
+    ...provisioned,
+    migratedModsCount,
+    migratedConfigCount,
+    migratedSavesCount,
+  };
+}
+
+export async function importAndSyncFromRimSort(): Promise<{
+  changed: boolean;
+  instances: GameInstance[];
+  activeInstanceId: string;
+}> {
+  const cfg = await readConfig();
+  if (cfg.instanceBackend === 'standalone' || cfg.instanceBackend === 'rimpy') {
+    const existing = await loadInstancesFromFolder(cfg.instancesFolder);
+    return {
+      changed: false,
+      instances: existing,
+      activeInstanceId: cfg.activeInstanceId,
+    };
+  }
+
+  const snapshot = await readRimSortInstancesSnapshot();
+  const existing = await loadInstancesFromFolder(cfg.instancesFolder);
+  if (!snapshot) {
+    return {
+      changed: false,
+      instances: existing,
+      activeInstanceId: cfg.activeInstanceId,
+    };
+  }
+
+  let changed = false;
+  const nextInstances = [...existing];
+  const now = new Date().toISOString();
+
+  for (const rsInst of snapshot.instances) {
+    const modsFolderPath = path.resolve(rsInst.localFolder);
+    const modsConfigPath = rsInst.configFolder
+      ? path.join(path.resolve(rsInst.configFolder), 'ModsConfig.xml')
+      : '';
+
+    const matchIdx = nextInstances.findIndex(
+      (i) =>
+        i.name.toLowerCase() === rsInst.name.toLowerCase() ||
+        path.resolve(i.modsFolderPath).toLowerCase() ===
+          modsFolderPath.toLowerCase()
+    );
+
+    if (matchIdx === -1) {
+      const safeSlug = sanitizeFolderSegment(rsInst.name);
+      nextInstances.push({
+        id: `${safeSlug.toLowerCase()}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        name: rsInst.name,
+        modsFolderPath,
+        modsConfigPath,
+        description: 'Imported from RimSort',
+        createdAt: now,
+        updatedAt: now,
+      });
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    await saveInstancesToFolder(cfg.instancesFolder, nextInstances);
+  }
+
+  let nextActiveId = cfg.activeInstanceId;
+  if (snapshot.currentInstance) {
+    const activeMatch = nextInstances.find(
+      (i) => i.name.toLowerCase() === snapshot.currentInstance.toLowerCase()
+    );
+    if (activeMatch && activeMatch.id !== cfg.activeInstanceId) {
+      nextActiveId = activeMatch.id;
+      changed = true;
+      await writeConfig({
+        ...cfg,
+        activeInstanceId: nextActiveId,
+        instanceMode: true,
+      });
+    }
+  }
+
+  return {
+    changed,
+    instances: nextInstances,
+    activeInstanceId: nextActiveId,
+  };
 }

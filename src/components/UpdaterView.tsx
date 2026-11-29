@@ -206,9 +206,10 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
             type="button"
             onClick={handleResetClick}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12.5px] font-medium text-[var(--text-secondary)] whitespace-nowrap transition-colors"
+            title="Refresh and rescan Mods folder"
           >
-            <RotateCcw className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-            Reset
+            <RefreshCw className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+            Refresh
           </button>
         </div>
       </div>

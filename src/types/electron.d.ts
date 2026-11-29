@@ -10,6 +10,8 @@ import type {
   GameInstance,
   ProvisionInstanceInput,
   ProvisionInstanceResult,
+  RimPyDetectionStatus,
+  RimPySyncStatus,
   RimSortDetectionStatus,
   RimSortRegistrationStatus,
   SteamCmdDownloadProgressEvent,
@@ -85,8 +87,25 @@ export interface ElectronAPI {
   resolveWorkshopDependencies: (
     workshopId: string
   ) => Promise<WorkshopDependencyResolution>;
+  checkWorkshopUpdates: (
+    workshopIds: string[]
+  ) => Promise<
+    Record<string, { timeUpdated: number; fileSizeBytes: number; title: string }>
+  >;
   onWorkshopContextAction: (
     cb: (payload: ContextDownloadPayload) => void
+  ) => () => void;
+  onWorkshopContextMenu: (
+    cb: (payload: {
+      x: number;
+      y: number;
+      linkUrl: string;
+      pageUrl: string;
+      linkWorkshopId: string | null;
+      pageWorkshopId: string | null;
+      canGoBack: boolean;
+      canGoForward: boolean;
+    }) => void
   ) => () => void;
   copyText: (text: string) => Promise<void>;
 
@@ -145,6 +164,39 @@ export interface ElectronAPI {
     input: ProvisionInstanceInput
   ) => Promise<ProvisionInstanceResult>;
   syncInstanceToRimSort: (id: string) => Promise<RimSortRegistrationStatus>;
+  onRimSortSettingsSynced: (
+    cb: (payload: {
+      instances: GameInstance[];
+      activeInstanceId: string;
+    }) => void
+  ) => () => void;
+  detectRimPy: () => Promise<RimPyDetectionStatus>;
+  syncInstanceToRimPy: (id: string) => Promise<RimPySyncStatus>;
+  checkAppUpdate: () => Promise<{
+    updateAvailable: boolean;
+    currentVersion: string;
+    latestVersion: string;
+    releaseName: string;
+    downloadUrl: string | null;
+    releaseUrl: string;
+  }>;
+  installAppUpdate: (
+    downloadUrl: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  migrateSingleInstall: (input?: {
+    name?: string;
+    existingInstanceId?: string;
+    backend?: 'auto' | 'rimsort' | 'rimpy' | 'standalone';
+  }) => Promise<
+    ProvisionInstanceResult & {
+      migratedModsCount: number;
+      migratedConfigCount: number;
+      migratedSavesCount: number;
+    }
+  >;
+  onMigrateProgress: (
+    cb: (ev: { percent: number; label: string }) => void
+  ) => () => void;
 }
 
 export interface WebViewElement extends HTMLElement {

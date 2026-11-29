@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { detectDefaultModsFolder, ensureDir } from './config';
+import { detectDefaultModsFolder, ensureDir, getUserDataDir } from './config';
 
 export interface AboutDependency {
   packageId: string;
@@ -235,55 +235,61 @@ export async function scanModsFolder(
     readActiveModPackageIds(configuredModsConfigPath),
     fsp.readdir(modsFolderPath, { withFileTypes: true }),
   ]);
-  const scanned: DiskScannedMod[] = [];
+  const modEntries = entries.filter(
+    (entry) => entry.isDirectory() && !entry.name.startsWith('.')
+  );
 
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-    const modDir = path.join(modsFolderPath, entry.name);
+  const scanned = await Promise.all(
+    modEntries.map(async (entry): Promise<DiskScannedMod> => {
+      const modDir = path.join(modsFolderPath, entry.name);
 
-    let name = entry.name;
-    let author = 'Unknown Author';
-    let packageId = `local.${entry.name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
-    let version = '1.0.0';
-    let supportedVersions = ['1.5'];
-    let description = `Local mod folder inside ${modsFolderPath}`;
-    let dependencies: string[] = [];
+      let name = entry.name;
+      let author = 'Unknown Author';
+      let packageId = `local.${entry.name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+      let version = '1.0.0';
+      let supportedVersions = ['1.5'];
+      let description = `Local mod folder inside ${modsFolderPath}`;
+      let dependencies: string[] = [];
 
-    const parsed = await readModAboutXml(modDir, entry.name);
-    if (parsed) {
-      name = parsed.name;
-      author = parsed.author;
-      packageId = parsed.packageId;
-      version = parsed.version;
-      supportedVersions = parsed.supportedVersions;
-      description = parsed.description || description;
-      dependencies = parsed.dependencies.map((d) =>
-        d.workshopId ? `${d.displayName} (${d.packageId} · ${d.workshopId})` : `${d.displayName} (${d.packageId})`
-      );
-    }
+      const [parsed, st] = await Promise.all([
+        readModAboutXml(modDir, entry.name),
+        fsp.stat(modDir),
+      ]);
 
-    const st = await fsp.stat(modDir);
-    const bytes = await getFolderSizeBytes(modDir);
-    const sizeInfo = formatBytes(bytes);
-    const enabled = activePackageIds.has(packageId.trim().toLowerCase());
+      if (parsed) {
+        name = parsed.name;
+        author = parsed.author;
+        packageId = parsed.packageId;
+        version = parsed.version;
+        supportedVersions = parsed.supportedVersions;
+        description = parsed.description || description;
+        dependencies = parsed.dependencies.map((d) =>
+          d.workshopId
+            ? `${d.displayName} (${d.packageId} · ${d.workshopId})`
+            : `${d.displayName} (${d.packageId})`
+        );
+      }
 
-    scanned.push({
-      folder: entry.name,
-      name,
-      author,
-      packageId,
-      version,
-      supportedVersions,
-      description,
-      sizeLabel: sizeInfo.label,
-      sizeMb: sizeInfo.mb,
-      updated: st.mtime.toISOString().slice(0, 16).replace('T', ' '),
-      isFcp: entry.name.startsWith('FCP-'),
-      hasGit: fs.existsSync(path.join(modDir, '.git')),
-      enabled,
-      dependencies,
-    });
-  }
+      const enabled = activePackageIds.has(packageId.trim().toLowerCase());
+
+      return {
+        folder: entry.name,
+        name,
+        author,
+        packageId,
+        version,
+        supportedVersions,
+        description,
+        sizeLabel: '—',
+        sizeMb: 0,
+        updated: st.mtime.toISOString().slice(0, 16).replace('T', ' '),
+        isFcp: entry.name.startsWith('FCP-'),
+        hasGit: fs.existsSync(path.join(modDir, '.git')),
+        enabled,
+        dependencies,
+      };
+    })
+  );
 
   return scanned;
 }
@@ -357,7 +363,7 @@ export async function installStagingModToModsFolder(params: {
   let backedUpPath: string | undefined;
   if (fs.existsSync(destDir)) {
     if (backupUpdatedMods) {
-      const backupRoot = path.join(modsFolderPath, '.backups');
+      const backupRoot = path.join(getUserDataDir(), 'backups');
       await ensureDir(backupRoot);
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       backedUpPath = path.join(backupRoot, `${modId}-${stamp}`);

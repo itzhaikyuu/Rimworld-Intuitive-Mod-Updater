@@ -28,10 +28,16 @@ var electronAPI = {
   },
   fetchWorkshopDetails: (workshopId) => import_electron.ipcRenderer.invoke("workshop:fetchDetails", workshopId),
   resolveWorkshopDependencies: (workshopId) => import_electron.ipcRenderer.invoke("workshop:resolveDependencies", workshopId),
+  checkWorkshopUpdates: (workshopIds) => import_electron.ipcRenderer.invoke("workshop:checkUpdates", workshopIds),
   onWorkshopContextAction: (cb) => {
     const listener = (_event, payload) => cb(payload);
     import_electron.ipcRenderer.on("workshop:context-action", listener);
     return () => import_electron.ipcRenderer.removeListener("workshop:context-action", listener);
+  },
+  onWorkshopContextMenu: (cb) => {
+    const listener = (_event, payload) => cb(payload);
+    import_electron.ipcRenderer.on("workshop:context-menu", listener);
+    return () => import_electron.ipcRenderer.removeListener("workshop:context-menu", listener);
   },
   copyText: (text) => import_electron.ipcRenderer.invoke("clipboard:writeText", text),
   getFcpRepos: () => import_electron.ipcRenderer.invoke("fcp:getRepos"),
@@ -57,6 +63,21 @@ var electronAPI = {
   setActiveInstance: (id) => import_electron.ipcRenderer.invoke("instances:setActive", id),
   detectRimSort: () => import_electron.ipcRenderer.invoke("rimsort:detect"),
   provisionInstance: (input) => import_electron.ipcRenderer.invoke("instances:provision", input),
-  syncInstanceToRimSort: (id) => import_electron.ipcRenderer.invoke("instances:syncRimSort", id)
+  syncInstanceToRimSort: (id) => import_electron.ipcRenderer.invoke("instances:syncRimSort", id),
+  onRimSortSettingsSynced: (cb) => {
+    const listener = (_event, payload) => cb(payload);
+    import_electron.ipcRenderer.on("rimsort:settings-synced", listener);
+    return () => import_electron.ipcRenderer.removeListener("rimsort:settings-synced", listener);
+  },
+  detectRimPy: () => import_electron.ipcRenderer.invoke("rimpy:detect"),
+  syncInstanceToRimPy: (id) => import_electron.ipcRenderer.invoke("instances:syncRimPy", id),
+  checkAppUpdate: () => import_electron.ipcRenderer.invoke("app:checkUpdate"),
+  installAppUpdate: (downloadUrl) => import_electron.ipcRenderer.invoke("app:installUpdate", downloadUrl),
+  migrateSingleInstall: (input) => import_electron.ipcRenderer.invoke("instances:migrateSingleInstall", input),
+  onMigrateProgress: (cb) => {
+    const listener = (_event, payload) => cb(payload);
+    import_electron.ipcRenderer.on("instances:migrate-progress", listener);
+    return () => import_electron.ipcRenderer.removeListener("instances:migrate-progress", listener);
+  }
 };
 import_electron.contextBridge.exposeInMainWorld("electronAPI", electronAPI);

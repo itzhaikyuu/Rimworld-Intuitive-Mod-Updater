@@ -133,6 +133,8 @@ export async function getCollabRepos(
     full_name: string;
     html_url: string;
     description: string | null;
+    archived?: boolean;
+    topics?: string[];
     default_branch: string;
     updated_at: string;
     stargazers_count: number;
@@ -165,7 +167,9 @@ export async function getCollabRepos(
       githubRepos = allRepos
         .filter(
           (r) =>
-            r.name.startsWith(spec.repoPrefix) && !spec.excludedRepos.has(r.name)
+            (r.name.startsWith(spec.repoPrefix) ||
+              (spec.id === 'fcp' && r.name.toLowerCase().includes('unity'))) &&
+            !spec.excludedRepos.has(r.name)
         )
         .sort((a, b) => a.name.localeCompare(b.name));
     }

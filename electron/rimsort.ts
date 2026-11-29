@@ -322,3 +322,178 @@ export async function registerInstanceInRimSortSettings(params: {
     };
   }
 }
+
+export interface RimSortInstanceEntry {
+  name: string;
+  localFolder: string;
+  configFolder: string;
+}
+
+export interface RimSortSettingsSnapshot {
+  currentInstance: string;
+  instances: RimSortInstanceEntry[];
+}
+
+export async function readRimSortInstancesSnapshot(
+  dataDir: string = getRimSortDataDir()
+): Promise<RimSortSettingsSnapshot | null> {
+  const settingsJsonPath = path.join(dataDir, 'settings.json');
+  if (!fs.existsSync(settingsJsonPath)) return null;
+
+  try {
+    const raw = await fsp.readFile(settingsJsonPath, 'utf-8');
+    const parsed = JSON.parse(raw) as {
+      current_instance?: unknown;
+      instances?: Record<
+        string,
+        { name?: unknown; local_folder?: unknown; config_folder?: unknown }
+      >;
+    };
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    const currentInstance =
+      typeof parsed.current_instance === 'string'
+        ? parsed.current_instance.trim()
+        : '';
+
+    const instances: RimSortInstanceEntry[] = [];
+    if (parsed.instances && typeof parsed.instances === 'object') {
+      for (const [key, val] of Object.entries(parsed.instances)) {
+        if (!val || typeof val !== 'object') continue;
+        const name =
+          typeof val.name === 'string' && val.name.trim()
+            ? val.name.trim()
+            : key;
+        const localFolder =
+          typeof val.local_folder === 'string' ? val.local_folder.trim() : '';
+        const configFolder =
+          typeof val.config_folder === 'string'
+            ? val.config_folder.trim()
+            : '';
+        if (name && localFolder) {
+          instances.push({ name, localFolder, configFolder });
+        }
+      }
+    }
+
+    return { currentInstance, instances };
+  } catch {
+    return null;
+  }
+}
+
+export function watchRimSortSettings(
+  onChanged: () => void,
+  dataDir: string = getRimSortDataDir()
+): () => void {
+  if (!fs.existsSync(dataDir)) {
+    return () => {};
+  }
+
+  const settingsJsonPath = path.join(dataDir, 'settings.json');
+  let lastMtimeMs = 0;
+  try {
+    if (fs.existsSync(settingsJsonPath)) {
+      lastMtimeMs = fs.statSync(settingsJsonPath).mtimeMs;
+    }
+  } catch {
+    lastMtimeMs = 0;
+  }
+
+  let debounceTimer: NodeJS.Timeout | null = null;
+  const triggerIfChanged = () => {
+    try {
+      if (!fs.existsSync(settingsJsonPath)) return;
+      const mtimeMs = fs.statSync(settingsJsonPath).mtimeMs;
+      if (mtimeMs === lastMtimeMs) return;
+      lastMtimeMs = mtimeMs;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        onChanged();
+      }, 300);
+    } catch {
+      // ignore transient read/stat errors
+    }
+  };
+
+  let watcher: fs.FSWatcher | null = null;
+  try {
+    watcher = fs.watch(dataDir, (_eventType, filename) => {
+      if (filename && filename.toString().toLowerCase() !== 'settings.json') {
+        return;
+      }
+      triggerIfChanged();
+    });
+  } catch {
+    watcher = null;
+  }
+
+  const pollTimer = setInterval(triggerIfChanged, 2000);
+
+  return () => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    clearInterval(pollTimer);
+    watcher?.close();
+  };
+}
+
+export async function removeInstanceFromRimSortSettings(
+  instanceName: string,
+  dataDir: string = getRimSortDataDir()
+): Promise<RimSortRegistrationResult> {
+  const settingsJsonPath = path.join(dataDir, 'settings.json');
+  if (!fs.existsSync(settingsJsonPath)) {
+    return { updated: false, settingsJsonPath };
+  }
+
+  if (await isRimSortRunning()) {
+    return {
+      updated: false,
+      settingsJsonPath,
+      skippedReason: 'rimsort_running',
+      warning:
+        'RimSort is currently running. Skipped removing instance from RimSort settings.json.',
+    };
+  }
+
+  try {
+    const raw = await fsp.readFile(settingsJsonPath, 'utf-8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !parsed.instances ||
+      typeof parsed.instances !== 'object'
+    ) {
+      return { updated: false, settingsJsonPath };
+    }
+
+    const instances = { ...(parsed.instances as Record<string, unknown>) };
+    if (!(instanceName in instances)) {
+      return { updated: false, settingsJsonPath };
+    }
+
+    delete instances[instanceName];
+    const nextSettings: Record<string, unknown> = { ...parsed, instances };
+
+    if (parsed.current_instance === instanceName) {
+      const fallbackName = Object.keys(instances)[0] ?? 'Default';
+      nextSettings.current_instance = fallbackName;
+      nextSettings.current_instance_path = '';
+    }
+
+    await fsp.writeFile(
+      settingsJsonPath,
+      JSON.stringify(nextSettings, null, 2),
+      'utf-8'
+    );
+    return { updated: true, settingsJsonPath };
+  } catch (err) {
+    return {
+      updated: false,
+      settingsJsonPath,
+      skippedReason: 'write_error',
+      warning: (err as Error).message,
+    };
+  }
+}

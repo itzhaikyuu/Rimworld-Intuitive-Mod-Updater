@@ -12,13 +12,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import {
-  AppConfig,
-  ConfigUpdatePatch,
-  InstanceBackendMode,
-  RimSortDetectionStatus,
-  ThemeId,
-} from '../types/mods';
+import { AppConfig, ConfigUpdatePatch, GameInstance, InstanceBackendMode, RimSortDetectionStatus, ThemeId } from '../types/mods';
+import { desktopApi } from '../utils/desktopApi';
 import {
   tryNativeDirectoryPicker,
   tryNativeModsConfigFilePicker,
@@ -33,6 +28,11 @@ interface SettingsModalProps {
   config: AppConfig;
   rimSortStatus?: RimSortDetectionStatus | null;
   onRefreshRimSort?: () => Promise<RimSortDetectionStatus | null>;
+  instances?: GameInstance[];
+  onMigrateSingleInstall?: (input: {
+    name?: string;
+    existingInstanceId?: string;
+  }) => Promise<void>;
   onSaveConfig: (patch: ConfigUpdatePatch) => Promise<void>;
   onChangeModsFolder: () => void;
   onOpenModsFolder: () => void;
@@ -90,6 +90,38 @@ const THEME_OPTIONS: {
     accent: '#f59e0b',
     border: '#3a2d20',
   },
+  {
+    id: 'skyrim-nord',
+    name: 'Skyrim Nord',
+    subtitle: 'Nordic steel & gold',
+    bg: '#0d1117',
+    accent: '#d4a853',
+    border: '#374a63',
+  },
+  {
+    id: 'skyrim-daedric',
+    name: 'Skyrim Daedric',
+    subtitle: 'Obsidian & crimson',
+    bg: '#0b090c',
+    accent: '#dc3545',
+    border: '#4d3054',
+  },
+  {
+    id: 'rimworld-rim',
+    name: 'RimWorld Rim',
+    subtitle: 'Colony slate & amber',
+    bg: '#111519',
+    accent: '#d9822b',
+    border: '#3e4c5c',
+  },
+  {
+    id: 'rimworld-archotech',
+    name: 'RimWorld Archotech',
+    subtitle: 'Jade & archotech cyan',
+    bg: '#081210',
+    accent: '#2dd4bf',
+    border: '#28574e',
+  },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -98,6 +130,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   config,
   rimSortStatus,
   onRefreshRimSort,
+  instances = [],
+  onMigrateSingleInstall,
   onSaveConfig,
   onChangeModsFolder,
   onOpenModsFolder,
@@ -113,6 +147,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
   const [tokenInput, setTokenInput] = useState('');
   const [saving, setSaving] = useState(false);
+  const [migrateMode, setMigrateMode] = useState<'new' | 'existing'>('new');
+  const [migrateName, setMigrateName] = useState('Migrated RimWorld');
+  const [migrateExistingId, setMigrateExistingId] = useState('');
+  const [migrating, setMigrating] = useState(false);
+  const [migrateProgress, setMigrateProgress] = useState<{
+    percent: number;
+    label: string;
+  } | null>(null);
+  const [appVersion, setAppVersion] = useState('1.1.0');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<{
+    checked: boolean;
+    updateAvailable: boolean;
+    latestVersion: string;
+    downloadUrl: string | null;
+  } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   useEffect(() => {
@@ -167,7 +217,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-md p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Application Settings"
@@ -348,8 +398,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Instance Backend
                 </span>
                 <div className="flex items-center gap-1.5">
-                  {(['auto', 'rimsort', 'standalone'] as InstanceBackendMode[]).map(
-                    (mode) => (
+                  {(
+                    ['auto', 'rimsort', 'rimpy', 'standalone'] as InstanceBackendMode[]
+                  ).map((mode) => (
                       <button
                         key={mode}
                         type="button"
@@ -367,10 +418,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           ? 'Auto (RimSort if detected)'
                           : mode === 'rimsort'
                             ? 'RimSort'
-                            : 'Standalone'}
+                            : mode === 'rimpy'
+                              ? 'RimPy'
+                              : 'Standalone'}
                       </button>
-                    )
-                  )}
+                    ))}
                 </div>
               </div>
 
@@ -410,6 +462,123 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="accent-[var(--accent)] w-4 h-4"
                 />
               </label>
+
+              {onMigrateSingleInstall && (
+                <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
+                      Migrate Single Install (Mods, Config &amp; Saves)
+                    </span>
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setMigrateMode('new')}
+                        className={`px-2 py-0.5 rounded border ${
+                          migrateMode === 'new'
+                            ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--text-heading)]'
+                            : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-muted)]'
+                        }`}
+                      >
+                        New Instance
+                      </button>
+                      {instances.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMigrateMode('existing');
+                            if (!migrateExistingId && instances[0]) {
+                              setMigrateExistingId(instances[0].id);
+                            }
+                          }}
+                          className={`px-2 py-0.5 rounded border ${
+                            migrateMode === 'existing'
+                              ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--text-heading)]'
+                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          Existing Instance
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {migrateMode === 'new' ? (
+                      <input
+                        type="text"
+                        value={migrateName}
+                        onChange={(e) => setMigrateName(e.target.value)}
+                        placeholder="New instance name..."
+                        className="flex-1 min-w-[160px] px-2.5 py-1 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                      />
+                    ) : (
+                      <select
+                        value={migrateExistingId}
+                        onChange={(e) => setMigrateExistingId(e.target.value)}
+                        className="flex-1 min-w-[160px] px-2.5 py-1 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                      >
+                        {instances.map((inst) => (
+                          <option key={inst.id} value={inst.id}>
+                            {inst.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={
+                        migrating ||
+                        (migrateMode === 'new' && !migrateName.trim()) ||
+                        (migrateMode === 'existing' && !migrateExistingId)
+                      }
+                      onClick={async () => {
+                        setMigrating(true);
+                        setMigrateProgress({
+                          percent: 5,
+                          label: 'Starting migration...',
+                        });
+                        const unsub = desktopApi.onMigrateProgress((ev) => {
+                          setMigrateProgress(ev);
+                        });
+                        try {
+                          await onMigrateSingleInstall(
+                            migrateMode === 'new'
+                              ? { name: migrateName.trim() }
+                              : { existingInstanceId: migrateExistingId }
+                          );
+                          setFeedback(
+                            'Migrated mods, config, and saves into active instance.'
+                          );
+                        } catch (err) {
+                          setFeedback((err as Error).message);
+                        } finally {
+                          unsub();
+                          setMigrating(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[11.5px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
+                    >
+                      {migrating ? 'Migrating...' : 'Migrate'}
+                    </button>
+                  </div>
+
+                  {migrateProgress && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                        <span>{migrateProgress.label}</span>
+                        <span className="tabular-nums">{migrateProgress.percent}%</span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-[var(--bg-inset)] overflow-hidden">
+                        <div
+                          className="h-full bg-[var(--accent)] transition-all duration-200"
+                          style={{ width: `${migrateProgress.percent}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </section>
 
@@ -706,6 +875,67 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 );
               })}
+            </div>
+          </section>
+
+          {/* App Version & GitHub Update Check */}
+          <section className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+            <div className="flex items-center gap-2 text-[var(--text-muted)]">
+              <span>
+                RIMU <strong className="text-[var(--text-primary)]">v{appVersion}</strong>
+              </span>
+              {updateResult?.checked && (
+                <span
+                  className={
+                    updateResult.updateAvailable
+                      ? 'text-[var(--accent)] font-medium'
+                      : 'text-[var(--status-ok)]'
+                  }
+                >
+                  {updateResult.updateAvailable
+                    ? `Update available: ${updateResult.latestVersion}`
+                    : 'Up to date'}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {updateResult?.updateAvailable && updateResult.downloadUrl && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void desktopApi.installAppUpdate(updateResult.downloadUrl!)
+                  }
+                  className="px-2.5 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[11.5px] font-semibold text-[var(--accent-fg)]"
+                >
+                  Install Update
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={async () => {
+                  setCheckingUpdate(true);
+                  try {
+                    const res = await desktopApi.checkAppUpdate();
+                    setAppVersion(res.currentVersion);
+                    setUpdateResult({
+                      checked: true,
+                      updateAvailable: res.updateAvailable,
+                      latestVersion: res.latestVersion,
+                      downloadUrl: res.downloadUrl,
+                    });
+                  } finally {
+                    setCheckingUpdate(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] text-[var(--text-primary)] disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${checkingUpdate ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                {checkingUpdate ? 'Checking...' : 'Check for Updates'}
+              </button>
             </div>
           </section>
 

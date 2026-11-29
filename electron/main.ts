@@ -11,6 +11,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ConfigUpdatePatch } from '../src/types/mods';
 import {
+  checkAppUpdate,
+  downloadAndInstallAppUpdate,
+} from './appUpdater';
+import {
   ensureDir,
   readConfig,
   resolveRimWorldModsFolder,
@@ -36,11 +40,16 @@ import {
   updateInstance,
 } from './instances';
 import {
+  importAndSyncFromRimSort,
+  migrateSingleInstallToInstance,
   provisionInstance,
+  syncInstanceToRimPy,
   syncInstanceToRimSort,
+  type MigrateSingleInstallInput,
   type ProvisionInstanceInput,
 } from './instanceProvisioner';
-import { detectRimSort } from './rimsort';
+import { detectRimPy } from './rimpy';
+import { detectRimSort, watchRimSortSettings } from './rimsort';
 import {
   browseDirectory,
   deleteModFolder,
@@ -56,6 +65,7 @@ import {
   runSteamCmdAutoSetup,
 } from './steamcmd';
 import {
+  checkWorkshopModUpdates,
   extractWorkshopIdFromUrl,
   fetchWorkshopItemDetails,
   resolveWorkshopDependencyTree,
@@ -142,85 +152,16 @@ function registerWebviewHooks(): void {
         ? extractWorkshopIdFromUrl(params.pageURL)
         : null;
 
-      const template: Electron.MenuItemConstructorOptions[] = [];
-
-      if (linkWorkshopId) {
-        template.push({
-          label: `Download Workshop Mod (${linkWorkshopId})`,
-          click: () => {
-            mainWindow?.webContents.send('workshop:context-action', {
-              workshopId: linkWorkshopId,
-              url: params.linkURL,
-              action: 'download',
-            });
-          },
-        });
-        template.push({
-          label: 'Open Workshop Link in New Tab',
-          click: () => {
-            mainWindow?.webContents.send('workshop:context-action', {
-              workshopId: linkWorkshopId,
-              url: params.linkURL,
-              action: 'open-tab',
-            });
-          },
-        });
-        template.push({
-          label: `Copy Workshop ID (${linkWorkshopId})`,
-          click: () => clipboard.writeText(linkWorkshopId),
-        });
-        template.push({ type: 'separator' });
-      } else if (params.linkURL) {
-        template.push({
-          label: 'Open Link in New Tab',
-          click: () => {
-            mainWindow?.webContents.send('workshop:context-action', {
-              workshopId: '',
-              url: params.linkURL,
-              action: 'open-tab',
-            });
-          },
-        });
-        template.push({ type: 'separator' });
-      }
-
-      if (pageWorkshopId && pageWorkshopId !== linkWorkshopId) {
-        template.push({
-          label: `Download Current Page Mod (${pageWorkshopId})`,
-          click: () => {
-            mainWindow?.webContents.send('workshop:context-action', {
-              workshopId: pageWorkshopId,
-              url: params.pageURL,
-              action: 'download',
-            });
-          },
-        });
-        template.push({ type: 'separator' });
-      }
-
-      if (params.selectionText) {
-        template.push({ role: 'copy' });
-      }
-      if (params.isEditable) {
-        template.push({ role: 'paste' });
-      }
-      if (params.linkURL) {
-        template.push({
-          label: 'Copy Link Address',
-          click: () => clipboard.writeText(params.linkURL),
-        });
-      }
-      template.push(
-        { label: 'Back', enabled: contents.canGoBack(), click: () => contents.goBack() },
-        { label: 'Forward', enabled: contents.canGoForward(), click: () => contents.goForward() },
-        { label: 'Reload', click: () => contents.reload() }
-      );
-
-      const menu = Menu.buildFromTemplate(template);
-      const ownerWin = BrowserWindow.fromWebContents(contents) ?? mainWindow;
-      if (ownerWin) {
-        menu.popup({ window: ownerWin });
-      }
+      mainWindow?.webContents.send('workshop:context-menu', {
+        x: params.x,
+        y: params.y,
+        linkUrl: params.linkURL || '',
+        pageUrl: params.pageURL || '',
+        linkWorkshopId,
+        pageWorkshopId,
+        canGoBack: contents.canGoBack(),
+        canGoForward: contents.canGoForward(),
+      });
     });
   });
 }
@@ -300,6 +241,7 @@ function registerIpcHandlers(): void {
       instancesFolder: nextInstancesFolder,
       instanceBackend:
         patch.instanceBackend === 'rimsort' ||
+        patch.instanceBackend === 'rimpy' ||
         patch.instanceBackend === 'standalone' ||
         patch.instanceBackend === 'auto'
           ? patch.instanceBackend
@@ -308,6 +250,10 @@ function registerIpcHandlers(): void {
         typeof patch.autoProvisionInstances === 'boolean'
           ? patch.autoProvisionInstances
           : current.autoProvisionInstances,
+      hasCompletedSetup:
+        typeof patch.hasCompletedSetup === 'boolean'
+          ? patch.hasCompletedSetup
+          : current.hasCompletedSetup,
     };
 
     await writeConfig(updated);
@@ -486,6 +432,13 @@ function registerIpcHandlers(): void {
     }
   );
 
+  ipcMain.handle(
+    'workshop:checkUpdates',
+    async (_event, workshopIds: string[]) => {
+      return checkWorkshopModUpdates(workshopIds);
+    }
+  );
+
   ipcMain.handle('clipboard:writeText', async (_event, text: string) => {
     clipboard.writeText(text);
   });
@@ -598,13 +551,58 @@ function registerIpcHandlers(): void {
   ipcMain.handle('instances:syncRimSort', async (_event, id: string) => {
     return syncInstanceToRimSort(id);
   });
+
+  ipcMain.handle('rimpy:detect', async () => {
+    return detectRimPy();
+  });
+
+  ipcMain.handle('instances:syncRimPy', async (_event, id: string) => {
+    return syncInstanceToRimPy(id);
+  });
+
+  ipcMain.handle('app:checkUpdate', async () => {
+    return checkAppUpdate();
+  });
+
+  ipcMain.handle('app:installUpdate', async (_event, downloadUrl: string) => {
+    return downloadAndInstallAppUpdate(downloadUrl);
+  });
+
+  ipcMain.handle(
+    'instances:migrateSingleInstall',
+    async (event, input?: MigrateSingleInstallInput) => {
+      return migrateSingleInstallToInstance(input, (ev) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('instances:migrate-progress', ev);
+        }
+      });
+    }
+  );
 }
 
 app.whenReady().then(async () => {
   await readConfig();
+  await importAndSyncFromRimSort().catch(() => {});
   registerWebviewHooks();
   registerIpcHandlers();
   mainWindow = createMainWindow();
+
+  const stopWatchingRimSort = watchRimSortSettings(() => {
+    void importAndSyncFromRimSort()
+      .then((res) => {
+        if (res.changed && mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('rimsort:settings-synced', {
+            instances: res.instances,
+            activeInstanceId: res.activeInstanceId,
+          });
+        }
+      })
+      .catch(() => {});
+  });
+
+  app.on('will-quit', () => {
+    stopWatchingRimSort();
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

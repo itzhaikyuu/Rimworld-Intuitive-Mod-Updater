@@ -5,6 +5,7 @@ import type {
   FcpCheckUpdatesResult,
   FcpReposResult,
   ProvisionInstanceInput,
+  RimPyDetectionStatus,
   RimSortDetectionStatus,
   WorkshopDependencyResolution,
   WorkshopItemDetails,
@@ -275,5 +276,72 @@ export const desktopApi = {
       throw new Error('RimSort sync requires Electron desktop mode.');
     }
     return window.electronAPI.syncInstanceToRimSort(id);
+  },
+
+  async checkWorkshopUpdates(workshopIds: string[]) {
+    if (!window.electronAPI) {
+      return {};
+    }
+    return window.electronAPI.checkWorkshopUpdates(workshopIds);
+  },
+
+  async detectRimPy(): Promise<RimPyDetectionStatus> {
+    if (!window.electronAPI) {
+      return {
+        present: false,
+        initialized: false,
+        dataDir: '',
+        configIniPath: '',
+        executablePath: null,
+        isRunning: false,
+      };
+    }
+    return window.electronAPI.detectRimPy();
+  },
+
+  async syncInstanceToRimPy(id: string) {
+    if (!window.electronAPI) {
+      throw new Error('RimPy sync requires Electron desktop mode.');
+    }
+    return window.electronAPI.syncInstanceToRimPy(id);
+  },
+
+  async checkAppUpdate() {
+    if (!window.electronAPI) {
+      return {
+        updateAvailable: false,
+        currentVersion: '1.0.0',
+        latestVersion: '1.0.0',
+        releaseName: '',
+        downloadUrl: null,
+        releaseUrl: '',
+      };
+    }
+    return window.electronAPI.checkAppUpdate();
+  },
+
+  async installAppUpdate(downloadUrl: string) {
+    if (!window.electronAPI) {
+      throw new Error('Auto-update requires Electron desktop mode.');
+    }
+    return window.electronAPI.installAppUpdate(downloadUrl);
+  },
+
+  async migrateSingleInstall(input?: {
+    name?: string;
+    existingInstanceId?: string;
+    backend?: 'auto' | 'rimsort' | 'rimpy' | 'standalone';
+  }) {
+    if (!window.electronAPI) {
+      throw new Error('Migration requires Electron desktop mode.');
+    }
+    return window.electronAPI.migrateSingleInstall(input);
+  },
+
+  onMigrateProgress(cb: (ev: { percent: number; label: string }) => void) {
+    if (!window.electronAPI?.onMigrateProgress) {
+      return () => {};
+    }
+    return window.electronAPI.onMigrateProgress(cb);
   },
 };

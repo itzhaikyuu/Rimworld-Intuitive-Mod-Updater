@@ -1,9 +1,9 @@
 {
   "name": "rimworld-mod-updater",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "RimWorld Mod Updater desktop application with multi-tab Steam Workshop browser, sequential SteamCMD queue, and silent Git FCP manager.",
-  "author": "RimWorld Mod Updater",
+  "author": "itzHaikyuu",
   "type": "module",
   "main": "dist-electron/main.cjs",
   "scripts": {
@@ -19,7 +19,7 @@
   },
   "build": {
     "appId": "com.rimworld.modupdater",
-    "productName": "RimWorld Mod Updater",
+    "productName": "RIMU",
     "icon": "build/icon.png",
     "directories": {
       "output": "release"
@@ -50,8 +50,12 @@
       "signExecutable": false
     },
     "nsis": {
+      "artifactName": "RIMU Setup.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
+    },
+    "portable": {
+      "artifactName": "RIMU Portable.${ext}"
     }
   },
   "dependencies": {

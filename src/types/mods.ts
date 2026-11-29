@@ -11,7 +11,11 @@ export type ThemeId =
   | 'light'
   | 'fallout-pipboy'
   | 'fallout-vaulttec'
-  | 'fallout-mojave';
+  | 'fallout-mojave'
+  | 'skyrim-nord'
+  | 'skyrim-daedric'
+  | 'rimworld-rim'
+  | 'rimworld-archotech';
 
 export interface GameInstance {
   id: string;
@@ -23,7 +27,23 @@ export interface GameInstance {
   updatedAt: string;
 }
 
-export type InstanceBackendMode = 'auto' | 'rimsort' | 'standalone';
+export type InstanceBackendMode = 'auto' | 'rimsort' | 'rimpy' | 'standalone';
+
+export interface RimPyDetectionStatus {
+  present: boolean;
+  initialized: boolean;
+  dataDir: string;
+  configIniPath: string;
+  executablePath: string | null;
+  isRunning: boolean;
+}
+
+export interface RimPySyncStatus {
+  updated: boolean;
+  configIniPath: string;
+  skippedReason?: 'rimpy_running' | 'write_error';
+  warning?: string;
+}
 
 export interface RimSortDetectionStatus {
   present: boolean;
@@ -48,7 +68,7 @@ export interface ProvisionInstanceInput {
   packageIds?: string[];
   sourceModsFolder?: string;
   copySourceMods?: boolean;
-  backend?: 'auto' | 'rimsort' | 'standalone';
+  backend?: InstanceBackendMode;
   setActive?: boolean;
   activateInstanceMode?: boolean;
 }
@@ -57,7 +77,7 @@ export interface ProvisionInstanceResult {
   instance: GameInstance;
   instances: GameInstance[];
   activeInstanceId: string;
-  backend: 'rimsort' | 'standalone';
+  backend: 'rimsort' | 'rimpy' | 'standalone';
   instanceRoot: string;
   modsDir: string;
   configDir: string;
@@ -84,6 +104,7 @@ export interface AppConfig {
   instancesFolder: string;
   instanceBackend: InstanceBackendMode;
   autoProvisionInstances: boolean;
+  hasCompletedSetup?: boolean;
 }
 
 export interface ConfigUpdatePatch {
@@ -100,6 +121,7 @@ export interface ConfigUpdatePatch {
   instancesFolder?: string;
   instanceBackend?: InstanceBackendMode;
   autoProvisionInstances?: boolean;
+  hasCompletedSetup?: boolean;
 }
 
 export interface QueueLogEntry {
@@ -242,6 +264,7 @@ export interface FcpAvailableMod {
   updatedAt: string;
   stars: number;
   sizeKb: number;
+  notRecommended?: boolean;
 }
 
 export interface WorkshopItemDetails {

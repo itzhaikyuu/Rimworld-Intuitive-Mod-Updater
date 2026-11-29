@@ -57,6 +57,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.invoke('workshop:fetchDetails', workshopId),
   resolveWorkshopDependencies: (workshopId: string) =>
     ipcRenderer.invoke('workshop:resolveDependencies', workshopId),
+  checkWorkshopUpdates: (workshopIds: string[]) =>
+    ipcRenderer.invoke('workshop:checkUpdates', workshopIds),
   onWorkshopContextAction: (cb: (payload: ContextDownloadPayload) => void) => {
     const listener = (
       _event: Electron.IpcRendererEvent,
@@ -65,6 +67,15 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.on('workshop:context-action', listener);
     return () =>
       ipcRenderer.removeListener('workshop:context-action', listener);
+  },
+  onWorkshopContextMenu: (cb) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: Parameters<typeof cb>[0]
+    ) => cb(payload);
+    ipcRenderer.on('workshop:context-menu', listener);
+    return () =>
+      ipcRenderer.removeListener('workshop:context-menu', listener);
   },
   copyText: (text: string) => ipcRenderer.invoke('clipboard:writeText', text),
 
@@ -107,6 +118,35 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.invoke('instances:provision', input),
   syncInstanceToRimSort: (id: string) =>
     ipcRenderer.invoke('instances:syncRimSort', id),
+  onRimSortSettingsSynced: (cb) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: Parameters<typeof cb>[0]
+    ) => cb(payload);
+    ipcRenderer.on('rimsort:settings-synced', listener);
+    return () =>
+      ipcRenderer.removeListener('rimsort:settings-synced', listener);
+  },
+  detectRimPy: () => ipcRenderer.invoke('rimpy:detect'),
+  syncInstanceToRimPy: (id: string) =>
+    ipcRenderer.invoke('instances:syncRimPy', id),
+  checkAppUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
+  installAppUpdate: (downloadUrl: string) =>
+    ipcRenderer.invoke('app:installUpdate', downloadUrl),
+  migrateSingleInstall: (input?: {
+    name?: string;
+    existingInstanceId?: string;
+    backend?: 'auto' | 'rimsort' | 'rimpy' | 'standalone';
+  }) => ipcRenderer.invoke('instances:migrateSingleInstall', input),
+  onMigrateProgress: (cb) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: Parameters<typeof cb>[0]
+    ) => cb(payload);
+    ipcRenderer.on('instances:migrate-progress', listener);
+    return () =>
+      ipcRenderer.removeListener('instances:migrate-progress', listener);
+  },
 };
 
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);

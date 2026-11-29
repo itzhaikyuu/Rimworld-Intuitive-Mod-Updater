@@ -9,6 +9,7 @@ import { DownloadQueueDrawer } from './components/DownloadQueueDrawer';
 import { DownloadedModsView } from './components/DownloadedModsView';
 import { DownloaderView } from './components/DownloaderView';
 import { FcpGitView } from './components/FcpGitView';
+import { FirstRunSetupModal } from './components/FirstRunSetupModal';
 import { InstancesView } from './components/InstancesView';
 import { ModsFolderBar } from './components/ModsFolderBar';
 import { SettingsModal, SteamCmdPhase } from './components/SettingsModal';
@@ -31,6 +32,7 @@ import type {
   ProvisionInstanceInput,
   QueueItem,
   QueueLogEntry,
+  RimPyDetectionStatus,
   RimSortDetectionStatus,
   UpdaterMod,
 } from './types/mods';
@@ -291,6 +293,24 @@ export default function App() {
   const [activeInstanceId, setActiveInstanceId] = useState<string>('');
   const [rimSortStatus, setRimSortStatus] =
     useState<RimSortDetectionStatus | null>(null);
+  const [rimPyStatus, setRimPyStatus] =
+    useState<RimPyDetectionStatus | null>(null);
+  const [modManagerChoiceOpen, setModManagerChoiceOpen] = useState(false);
+  const [firstRunOpen, setFirstRunOpen] = useState(false);
+  const [appUpdateInfo, setAppUpdateInfo] = useState<{
+    latestVersion: string;
+    downloadUrl: string | null;
+    releaseUrl: string;
+  } | null>(null);
+  const [installingAppUpdate, setInstallingAppUpdate] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    linkUrl: string;
+    pageUrl: string;
+    linkWorkshopId: string | null;
+    pageWorkshopId: string | null;
+  } | null>(null);
 
   const activeInstance = config.instanceMode
     ? instances.find((i) => i.id === activeInstanceId) ?? instances[0] ?? null
@@ -413,8 +433,8 @@ export default function App() {
       const diskUpdaterRows: UpdaterMod[] = diskMods.map((dm) => {
         const ws = catalogByFolder.get(dm.folder);
         const seed = initialByFolder.get(dm.folder);
-        const steamVersion = ws?.version ?? seed?.steamVersion ?? dm.version;
-        const needsUpdate = steamVersion !== dm.version;
+        const steamVersion = dm.version;
+        const needsUpdate = false;
         return {
           id: `upd-${dm.folder}`,
           folder: dm.folder,
@@ -432,6 +452,57 @@ export default function App() {
       });
 
       setUpdaterMods(diskUpdaterRows);
+
+      const numericIds = diskMods
+        .map((dm) => dm.folder)
+        .filter((folder) => /^\d{5,12}$/.test(folder));
+      if (numericIds.length > 0 && window.electronAPI) {
+        void desktopApi
+          .checkWorkshopUpdates(numericIds)
+          .then((steamInfo) => {
+            if (!steamInfo || Object.keys(steamInfo).length === 0) return;
+            setUpdaterMods((prev) =>
+              prev.map((row) => {
+                const info = steamInfo[row.folder];
+                if (!info) return row;
+                const steamDate =
+                  info.timeUpdated > 0
+                    ? new Date(info.timeUpdated * 1000)
+                        .toISOString()
+                        .slice(0, 10)
+                    : row.steamVersion;
+                const localMs = Date.parse(row.updated.replace(' ', 'T') + 'Z');
+                const steamMs = info.timeUpdated * 1000;
+                const needsUpdate =
+                  info.timeUpdated > 0 &&
+                  !Number.isNaN(localMs) &&
+                  steamMs > localMs + 60_000;
+                const sizeMb =
+                  info.fileSizeBytes > 0
+                    ? Number((info.fileSizeBytes / (1024 * 1024)).toFixed(2))
+                    : row.sizeMb;
+                const downloadSize =
+                  info.fileSizeBytes > 0
+                    ? `${sizeMb.toFixed(2)} MB`
+                    : row.downloadSize;
+                return {
+                  ...row,
+                  modName:
+                    row.modName === row.folder && info.title
+                      ? info.title
+                      : row.modName,
+                  steamVersion: steamDate,
+                  needsUpdate,
+                  sizeMb,
+                  downloadSize,
+                };
+              })
+            );
+          })
+          .catch(() => {
+            // ignore transient Steam API errors
+          });
+      }
     } catch {
       // keep existing state if scan fails transiently
     }
@@ -645,16 +716,27 @@ export default function App() {
     let active = true;
     (async () => {
       try {
-        const [loaded, instState, rsStatus] = await Promise.all([
+        const [loaded, instState, rsStatus, rpStatus] = await Promise.all([
           desktopApi.getConfig(),
           desktopApi.listInstances(),
           desktopApi.detectRimSort(),
+          desktopApi.detectRimPy(),
         ]);
         if (!active) return;
         setConfig(loaded);
         setInstances(instState.instances);
         setActiveInstanceId(instState.activeInstanceId);
         setRimSortStatus(rsStatus);
+        setRimPyStatus(rpStatus);
+        if (loaded.hasCompletedSetup === false) {
+          setFirstRunOpen(true);
+        } else if (
+          rsStatus.present &&
+          rpStatus.present &&
+          loaded.instanceBackend === 'auto'
+        ) {
+          setModManagerChoiceOpen(true);
+        }
         const startupModsFolder =
           loaded.instanceMode && instState.activeInstance
             ? instState.activeInstance.modsFolderPath
@@ -668,6 +750,18 @@ export default function App() {
           startSteamCmdAutoSetup();
           void fcpProject.loadReposAndCheck(true, startupModsFolder);
           void escpProject.loadReposAndCheck(true, startupModsFolder);
+          void desktopApi
+            .checkAppUpdate()
+            .then((upd) => {
+              if (active && upd.updateAvailable) {
+                setAppUpdateInfo({
+                  latestVersion: upd.latestVersion,
+                  downloadUrl: upd.downloadUrl,
+                  releaseUrl: upd.releaseUrl,
+                });
+              }
+            })
+            .catch(() => {});
         }
       } catch {
         // ignore startup fetch error
@@ -834,7 +928,38 @@ export default function App() {
     setActiveInstanceId(res.activeInstanceId);
     setConfig((prev) => ({ ...prev, activeInstanceId: res.activeInstanceId }));
     if (res.activeInstance) {
-      showToast(`Active instance: ${res.activeInstance.name}`);
+      if (config.instanceBackend === 'rimpy') {
+        try {
+          const syncRes = await desktopApi.syncInstanceToRimPy(id);
+          if (syncRes.warning) {
+            showToast(syncRes.warning);
+          } else {
+            showToast(
+              `Active instance: ${res.activeInstance.name} (RimPy paths updated)`
+            );
+          }
+        } catch {
+          showToast(`Active instance: ${res.activeInstance.name}`);
+        }
+      } else if (
+        config.instanceBackend !== 'standalone' &&
+        rimSortStatus?.present
+      ) {
+        try {
+          const syncRes = await desktopApi.syncInstanceToRimSort(id);
+          if (syncRes.warning) {
+            showToast(syncRes.warning);
+          } else {
+            showToast(
+              `Active instance: ${res.activeInstance.name} (RimSort updated)`
+            );
+          }
+        } catch {
+          showToast(`Active instance: ${res.activeInstance.name}`);
+        }
+      } else {
+        showToast(`Active instance: ${res.activeInstance.name}`);
+      }
       await refreshInstancesAndMods(res.activeInstance.modsFolderPath);
     }
   };
@@ -862,6 +987,27 @@ export default function App() {
       showToast(`Active folder: ${effectiveModsFolderPath}`);
     }
   };
+
+  // Subscribe to RimSort settings.json changes for two-way instance sync
+  useEffect(() => {
+    if (!window.electronAPI?.onRimSortSettingsSynced) return;
+    return window.electronAPI.onRimSortSettingsSynced((payload) => {
+      setInstances(payload.instances);
+      setActiveInstanceId(payload.activeInstanceId);
+      setConfig((prev) => ({
+        ...prev,
+        activeInstanceId: payload.activeInstanceId,
+        instanceMode: true,
+      }));
+      const active = payload.instances.find(
+        (i) => i.id === payload.activeInstanceId
+      );
+      if (active) {
+        showToast(`Synced active instance from RimSort: ${active.name}`);
+        void refreshInstancesAndMods(active.modsFolderPath);
+      }
+    });
+  }, [refreshInstancesAndMods, showToast]);
 
   // Subscribe to SteamCMD download progress IPC events
   useEffect(() => {
@@ -1115,12 +1261,17 @@ export default function App() {
   };
 
   // Multi-tab browser handlers
-  const handleNewBrowserTab = useCallback((initialUrl?: string) => {
-    tabCounterRef.current += 1;
-    const newTab = createHomeTab(tabCounterRef.current, initialUrl);
-    setBrowserTabs((prev) => [...prev, newTab]);
-    setActiveBrowserTabId(newTab.id);
-  }, []);
+  const handleNewBrowserTab = useCallback(
+    (initialUrl?: string, activate = true) => {
+      tabCounterRef.current += 1;
+      const newTab = createHomeTab(tabCounterRef.current, initialUrl);
+      setBrowserTabs((prev) => [...prev, newTab]);
+      if (activate) {
+        setActiveBrowserTabId(newTab.id);
+      }
+    },
+    []
+  );
 
   const handleCloseBrowserTab = (id: string) => {
     setBrowserTabs((prev) => {
@@ -1311,6 +1462,20 @@ export default function App() {
     ]
   );
 
+  useEffect(() => {
+    if (!window.electronAPI?.onWorkshopContextMenu) return;
+    return window.electronAPI.onWorkshopContextMenu((payload) => {
+      setContextMenu({
+        x: Math.min(payload.x, window.innerWidth - 250),
+        y: Math.min(payload.y + 80, window.innerHeight - 220),
+        linkUrl: payload.linkUrl,
+        pageUrl: payload.pageUrl,
+        linkWorkshopId: payload.linkWorkshopId,
+        pageWorkshopId: payload.pageWorkshopId,
+      });
+    });
+  }, []);
+
   // Listen to right-click context actions and target=_blank tabs from <webview>
   useEffect(() => {
     if (!window.electronAPI) return;
@@ -1403,6 +1568,43 @@ export default function App() {
       />
 
       <main className="flex-1 min-h-0 flex flex-col relative">
+        {appUpdateInfo && (
+          <div className="fixed top-14 left-4 z-50 flex items-center gap-2.5 px-3.5 py-2 rounded-md bg-[var(--bg-surface-elevated)] border border-[var(--accent)]/70 shadow-xl text-[12px] text-[var(--text-heading)]">
+            <span>
+              RIMU update available (<strong>{appUpdateInfo.latestVersion}</strong>)
+            </span>
+            {appUpdateInfo.downloadUrl && (
+              <button
+                type="button"
+                disabled={installingAppUpdate}
+                onClick={async () => {
+                  if (!appUpdateInfo.downloadUrl) return;
+                  setInstallingAppUpdate(true);
+                  showToast('Downloading update and restarting...');
+                  const res = await desktopApi.installAppUpdate(
+                    appUpdateInfo.downloadUrl
+                  );
+                  if (!res.ok) {
+                    setInstallingAppUpdate(false);
+                    showToast(res.error || 'Failed to install update.');
+                  }
+                }}
+                className="px-2.5 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[11.5px] font-semibold text-[var(--accent-fg)] transition-colors"
+              >
+                {installingAppUpdate ? 'Installing...' : 'Install'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAppUpdateInfo(null)}
+              aria-label="Dismiss update notification"
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] px-1"
+            >
+              ×
+            </button>
+          </div>
+        )}
+        <div key={activeTab} className="flex-1 flex flex-col min-h-0 rimu-page-enter">
         {activeTab === 'updater' && (
           <UpdaterView
             mods={updaterMods}
@@ -1521,6 +1723,7 @@ export default function App() {
             {toastText}
           </div>
         )}
+        </div>
       </main>
 
       <DownloadQueueDrawer
@@ -1559,6 +1762,29 @@ export default function App() {
         config={config}
         rimSortStatus={rimSortStatus}
         onRefreshRimSort={refreshRimSortStatus}
+        instances={instances}
+        onMigrateSingleInstall={async (input) => {
+          const res = await desktopApi.migrateSingleInstall({
+            ...input,
+            backend: config.instanceBackend,
+          });
+          setInstances(res.instances);
+          setActiveInstanceId(res.activeInstanceId);
+          setRimSortStatus(res.rimsortDetection);
+          setConfig((prev) => ({
+            ...prev,
+            activeInstanceId: res.activeInstanceId,
+            instanceMode: true,
+          }));
+          if (res.warning) {
+            showToast(res.warning);
+          } else {
+            showToast(
+              `Migrated ${res.migratedModsCount} mods, ${res.migratedConfigCount} config files, ${res.migratedSavesCount} saves to "${res.instance.name}"`
+            );
+          }
+          await refreshInstancesAndMods(res.modsDir);
+        }}
         onSaveConfig={handleSaveConfig}
         onChangeModsFolder={handleChangeModsFolder}
         onOpenModsFolder={handleOpenModsFolder}
@@ -1574,6 +1800,157 @@ export default function App() {
         onClose={() => setPickerOpen(false)}
         onSelectPath={applyResolvedModsFolder}
       />
+
+      <FirstRunSetupModal
+        isOpen={firstRunOpen}
+        config={config}
+        rimSortStatus={rimSortStatus}
+        rimPyStatus={rimPyStatus}
+        onComplete={async (patch) => {
+          await handleSaveConfig(patch);
+          setFirstRunOpen(false);
+          showToast('RIMU setup complete!');
+        }}
+      />
+
+      {contextMenu && (
+        <div
+          className="fixed inset-0 z-50"
+          onClick={() => setContextMenu(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setContextMenu(null);
+          }}
+        >
+          <div
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed w-64 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] py-1.5 shadow-2xl text-[12.5px] text-[var(--text-primary)]"
+          >
+            {contextMenu.linkWorkshopId && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = contextMenu.linkWorkshopId!;
+                    setContextMenu(null);
+                    void handleDownloadWorkshopId(id);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-selected)] hover:text-[var(--text-heading)]"
+                >
+                  Download Workshop Mod ({contextMenu.linkWorkshopId})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = contextMenu.linkUrl;
+                    setContextMenu(null);
+                    handleNewBrowserTab(url, false);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-selected)] hover:text-[var(--text-heading)]"
+                >
+                  Open Workshop Link in New Tab
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = contextMenu.linkWorkshopId!;
+                    setContextMenu(null);
+                    void window.electronAPI?.copyText(id);
+                    showToast(`Copied Workshop ID ${id}`);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-selected)] hover:text-[var(--text-heading)]"
+                >
+                  Copy Workshop ID ({contextMenu.linkWorkshopId})
+                </button>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+              </>
+            )}
+            {!contextMenu.linkWorkshopId && contextMenu.linkUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  const url = contextMenu.linkUrl;
+                  setContextMenu(null);
+                  handleNewBrowserTab(url, false);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-selected)] hover:text-[var(--text-heading)]"
+              >
+                Open Link in New Tab
+              </button>
+            )}
+            {contextMenu.pageWorkshopId &&
+              contextMenu.pageWorkshopId !== contextMenu.linkWorkshopId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = contextMenu.pageWorkshopId!;
+                    setContextMenu(null);
+                    void handleDownloadWorkshopId(id);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-selected)] hover:text-[var(--text-heading)]"
+                >
+                  Download Current Page Mod ({contextMenu.pageWorkshopId})
+                </button>
+              )}
+            {contextMenu.linkUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  const url = contextMenu.linkUrl;
+                  setContextMenu(null);
+                  void window.electronAPI?.copyText(url);
+                  showToast('Copied link address');
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-selected)] hover:text-[var(--text-heading)]"
+              >
+                Copy Link Address
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {modManagerChoiceOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-4">
+            <h2 className="text-[15px] font-semibold text-[var(--text-heading)]">
+              Both RimSort and RimPy Detected
+            </h2>
+            <p className="text-[12.5px] text-[var(--text-secondary)]">
+              Choose which mod manager RIMU should integrate with. The other will
+              be disabled for instance provisioning (you can change this anytime
+              in Settings).
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleSaveConfig({ instanceBackend: 'rimsort' });
+                  setModManagerChoiceOpen(false);
+                  showToast('Using RimSort (RimPy integration disabled).');
+                }}
+                className="px-3 py-2.5 rounded-md border border-[var(--accent)] bg-[var(--accent)]/15 hover:bg-[var(--accent)]/25 text-[12.5px] font-semibold text-[var(--text-heading)] transition-colors"
+              >
+                Use RimSort
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleSaveConfig({ instanceBackend: 'rimpy' });
+                  setModManagerChoiceOpen(false);
+                  showToast(
+                    'Using RimPy with RIMU instances (RimSort disabled).'
+                  );
+                }}
+                className="px-3 py-2.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] text-[12.5px] font-semibold text-[var(--text-heading)] transition-colors"
+              >
+                Use RimPy
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
