@@ -1,0 +1,84 @@
+{
+  "name": "rimworld-mod-updater",
+  "private": true,
+  "version": "1.0.0",
+  "description": "RimWorld Mod Updater desktop application with multi-tab Steam Workshop browser, sequential SteamCMD queue, and silent Git FCP manager.",
+  "author": "RimWorld Mod Updater",
+  "type": "module",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"wait-on http://localhost:5173 && node scripts/build-electron.mjs && node scripts/dev-electron.mjs\"",
+    "dev:server": "tsx server.ts",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build": "vite build && node scripts/build-electron.mjs",
+    "dist": "npm run build && electron-builder --win",
+    "dist:win": "npm run build && electron-builder --win",
+    "preview": "vite preview",
+    "clean": "node -e \"const fs=require('fs'); for (const d of ['dist','dist-electron','release']) fs.rmSync(d,{recursive:true,force:true});\"",
+    "lint": "tsc --noEmit"
+  },
+  "build": {
+    "appId": "com.rimworld.modupdater",
+    "productName": "RimWorld Mod Updater",
+    "icon": "build/icon.png",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "build/icon.png",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "dependencies": {
+    "lucide-react": "^0.546.0",
+    "motion": "^12.23.24",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1"
+  },
+  "devDependencies": {
+    "@google/genai": "^2.4.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "autoprefixer": "^10.4.21",
+    "concurrently": "^9.2.1",
+    "dotenv": "^17.2.3",
+    "electron": "^39.8.7",
+    "electron-builder": "^26.8.1",
+    "esbuild": "^0.28.0",
+    "express": "^4.21.2",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.0",
+    "wait-on": "^9.0.4"
+  }
+}

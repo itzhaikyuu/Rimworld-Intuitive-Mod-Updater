@@ -1,0 +1,165 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Public Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root,
+[data-theme="dark"] {
+  --bg-canvas: #0b0f14;
+  --bg-topbar: #10151d;
+  --bg-surface: #121821;
+  --bg-surface-elevated: #18202c;
+  --bg-surface-hover: #1b2432;
+  --bg-inset: #0b0f14;
+  --bg-selected: rgba(229, 154, 56, 0.12);
+  --border-subtle: #253040;
+  --border-strong: #324155;
+  --text-primary: #e6edf3;
+  --text-heading: #f0f4f8;
+  --text-secondary: #b1bac4;
+  --text-muted: #7c8da3;
+  --accent: #e59a38;
+  --accent-hover: #f0ad4e;
+  --accent-fg: #0b0f14;
+  --accent-secondary: #6cb6ff;
+  --status-ok: #3fb950;
+  --status-warn: #e59a38;
+  --status-info: #6cb6ff;
+  --status-err: #f85149;
+}
+
+[data-theme="light"] {
+  --bg-canvas: #f5f7fa;
+  --bg-topbar: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #eef2f6;
+  --bg-surface-hover: #e6ecf3;
+  --bg-inset: #f8fafc;
+  --bg-selected: rgba(180, 83, 9, 0.1);
+  --border-subtle: #d8e0ea;
+  --border-strong: #b8c4d4;
+  --text-primary: #17212e;
+  --text-heading: #0f172a;
+  --text-secondary: #3f4e63;
+  --text-muted: #5c6c80;
+  --accent: #b45309;
+  --accent-hover: #92400e;
+  --accent-fg: #ffffff;
+  --accent-secondary: #1d4ed8;
+  --status-ok: #15803d;
+  --status-warn: #b45309;
+  --status-info: #1d4ed8;
+  --status-err: #b91c1c;
+}
+
+[data-theme="fallout-pipboy"] {
+  --bg-canvas: #0b120d;
+  --bg-topbar: #0e1811;
+  --bg-surface: #101d14;
+  --bg-surface-elevated: #16281c;
+  --bg-surface-hover: #192f20;
+  --bg-inset: #070d09;
+  --bg-selected: rgba(46, 230, 107, 0.14);
+  --border-subtle: #1e3d28;
+  --border-strong: #2d5c3c;
+  --text-primary: #c9f7d8;
+  --text-heading: #e4ffed;
+  --text-secondary: #8cd9a5;
+  --text-muted: #5ea376;
+  --accent: #2ee66b;
+  --accent-hover: #4ff285;
+  --accent-fg: #07110a;
+  --accent-secondary: #6ff7a0;
+  --status-ok: #2ee66b;
+  --status-warn: #d4e157;
+  --status-info: #5eead4;
+  --status-err: #ff6b6b;
+}
+
+[data-theme="fallout-vaulttec"] {
+  --bg-canvas: #0e1726;
+  --bg-topbar: #111d31;
+  --bg-surface: #142238;
+  --bg-surface-elevated: #1a2d4a;
+  --bg-surface-hover: #1f3658;
+  --bg-inset: #09101c;
+  --bg-selected: rgba(29, 78, 216, 0.24);
+  --border-subtle: #243b61;
+  --border-strong: #1d4ed8;
+  --text-primary: #e6eefc;
+  --text-heading: #f8fafc;
+  --text-secondary: #a8bedf;
+  --text-muted: #7893ba;
+  --accent: #facc15;
+  --accent-hover: #fde047;
+  --accent-fg: #0e1726;
+  --accent-secondary: #60a5fa;
+  --status-ok: #4ade80;
+  --status-warn: #facc15;
+  --status-info: #60a5fa;
+  --status-err: #f87171;
+}
+
+[data-theme="fallout-mojave"] {
+  --bg-canvas: #14100c;
+  --bg-topbar: #1b1510;
+  --bg-surface: #1e1812;
+  --bg-surface-elevated: #292017;
+  --bg-surface-hover: #31261b;
+  --bg-inset: #0e0b08;
+  --bg-selected: rgba(245, 158, 11, 0.16);
+  --border-subtle: #3a2d20;
+  --border-strong: #59432d;
+  --text-primary: #f5ebd9;
+  --text-heading: #fff7eb;
+  --text-secondary: #cbb99e;
+  --text-muted: #988469;
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-fg: #14100c;
+  --accent-secondary: #fb923c;
+  --status-ok: #6ee7b7;
+  --status-warn: #f59e0b;
+  --status-info: #fbbf24;
+  --status-err: #f87171;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    letter-spacing: 0.005em;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-canvas);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+}

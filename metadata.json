@@ -1,0 +1,6 @@
+{
+  "name": "RimWorld Mod Updater",
+  "description": "Modern dark-mode desktop mod manager, multi-tab Steam Workshop downloader, download queue, and FCP release manager.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
