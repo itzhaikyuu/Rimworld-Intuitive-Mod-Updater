@@ -14,6 +14,26 @@ https://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater/releases
 
 Windows only for now. SteamCMD is fetched automatically on first run if it isn't on the PC yet.
 
+## Screenshots
+
+![RIMU](docs/screenshots/00-hero.png)
+
+Updater: every installed mod, with real Workshop changes and version warnings.
+
+![Updater](docs/screenshots/01-updater.png)
+
+Instances: each setup owns its Mods folder, load order and saves.
+
+![Instances](docs/screenshots/03-instances.png)
+
+Settings → Downloads controls what happens to a mod once it lands.
+
+![Download settings](docs/screenshots/06-settings.png)
+
+Right-click any mod to open its Workshop page inside RIMU.
+
+![Right-click menu](docs/screenshots/05-right-click.png)
+
 ## Features
 
 - **Browse and queue** — a multi-tab Workshop browser with search and bookmarks. Right-click any mod to queue it, and downloads run one at a time so one bad download can't take the rest down with it.

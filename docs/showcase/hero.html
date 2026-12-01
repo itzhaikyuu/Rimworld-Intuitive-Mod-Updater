@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>RIMU</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { width: 1280px; height: 640px; overflow: hidden; }
+      body {
+        font-family: "Segoe UI", system-ui, sans-serif;
+        background: #05060a;
+        color: #e8e6e3;
+        position: relative;
+      }
+      .glow {
+        position: absolute;
+        width: 900px; height: 900px;
+        left: -260px; top: -380px;
+        background: radial-gradient(circle, rgba(185, 83, 10, 0.30) 0%, rgba(185, 83, 10, 0.06) 45%, transparent 70%);
+      }
+      .glow2 {
+        position: absolute;
+        width: 700px; height: 700px;
+        right: -260px; bottom: -380px;
+        background: radial-gradient(circle, rgba(185, 83, 10, 0.16) 0%, transparent 68%);
+      }
+      .grid {
+        position: absolute; inset: 0;
+        background-image: linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+                          linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
+        background-size: 56px 56px;
+        mask-image: radial-gradient(circle at 26% 18%, black 0%, transparent 72%);
+      }
+      .content { position: relative; padding: 46px 48px; height: 100%; }
+      .brand { display: flex; align-items: center; gap: 12px; }
+      .brand img { width: 40px; height: 40px; border-radius: 9px; }
+      .brand .tag {
+        font-size: 12.5px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #8f8a84;
+      }
+      h1 {
+        margin-top: 26px;
+        font-size: 86px;
+        line-height: 0.9;
+        font-weight: 800;
+        letter-spacing: -0.035em;
+        color: #f4f1ee;
+      }
+      .sub {
+        margin-top: 18px;
+        max-width: 380px;
+        font-size: 16.5px;
+        line-height: 1.5;
+        color: #a9a49e;
+      }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; max-width: 400px; }
+      .chip {
+        font-size: 12.5px;
+        padding: 7px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(185, 83, 10, 0.45);
+        background: rgba(185, 83, 10, 0.10);
+        color: #e9c3a0;
+      }
+      .shot {
+        position: absolute;
+        left: 470px;
+        top: 88px;
+        width: 780px;
+        border-radius: 12px;
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        box-shadow: 0 34px 80px rgba(0, 0, 0, 0.72), 0 0 0 7px rgba(255, 255, 255, 0.02);
+        overflow: hidden;
+      }
+      .shot img { display: block; width: 100%; }
+      /* The app shows its own build version in the title bar; the banner does not. */
+      .version-mask {
+        position: absolute;
+        left: 1070px;
+        top: 90px;
+        width: 58px;
+        height: 24px;
+        background: #050708;
+        border-radius: 3px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="glow"></div>
+    <div class="glow2"></div>
+    <div class="grid"></div>
+    <div class="content">
+      <div class="brand">
+        <img src="icon.png" alt="" />
+        <div class="tag">RimWorld Intuitive Mod Updater</div>
+      </div>
+      <h1>RIMU</h1>
+      <p class="sub">
+        Instances that own their mods, saves and load order. Sorting built in.
+        New downloads land where they belong.
+      </p>
+      <div class="chips">
+        <div class="chip">Standalone instances</div>
+        <div class="chip">Built-in sorter</div>
+        <div class="chip">Enable &amp; sort downloads</div>
+      </div>
+      <div class="shot"><img src="../screenshots/01-updater.png" alt="RIMU updater" /></div>
+      <div class="version-mask"></div>
+    </div>
+  </body>
+</html>
