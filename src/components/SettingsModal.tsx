@@ -1,39 +1,150 @@
+import AppearanceSettings from './AppearanceSettings';
 import React, { useEffect, useState } from 'react';
 import {
   Check,
   ExternalLink,
+  FileText,
+  Folder,
   FolderSearch,
+  Info,
   KeyRound,
   Layers,
+  Monitor,
   Palette,
   PackageCheck,
   RefreshCw,
+  Settings2,
+  SlidersHorizontal,
   Terminal,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
-import { AppConfig, ConfigUpdatePatch, GameInstance, InstanceBackendMode, RimSortDetectionStatus, ThemeId } from '../types/mods';
+import {
+  AppConfig,
+  ConfigUpdatePatch,
+  GameInstance,
+  InstanceBackendMode,
+  RimPyDetectionStatus,
+  RimSortDetectionStatus,
+  ThemeId,
+} from '../types/mods';
 import { LanguageId, SUPPORTED_LANGUAGES, useTranslation } from '../i18n';
 import pkg from '../../package.json';
 import { desktopApi } from '../utils/desktopApi';
 import {
+  EMPTY_COLORS,
+  applyCustomTheme,
+  normalizeHex,
+  readColorsForTheme,
+  themeHasCustomColors,
+  writeColorsForTheme,
+  type CustomColors,
+} from '../utils/customColors';
+import {
   tryNativeDirectoryPicker,
   tryNativeModsConfigFilePicker,
+  tryNativeRimWorldExePicker,
   tryNativeSteamCmdFilePicker,
 } from '../utils/folderPicker';
 
 export type SteamCmdPhase = 'idle' | 'checking' | 'downloading' | 'extracting' | 'ready' | 'error';
 
+type SettingsSectionId =
+  | 'general'
+  | 'paths'
+  | 'instances'
+  | 'appearance'
+  | 'advanced'
+  | 'about';
+
+const SETTINGS_SECTIONS: {
+  id: SettingsSectionId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: 'general', label: 'General', icon: SlidersHorizontal },
+  { id: 'paths', label: 'Paths', icon: Folder },
+  { id: 'instances', label: 'Instances', icon: Layers },
+  { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'advanced', label: 'Advanced', icon: KeyRound },
+  { id: 'about', label: 'About', icon: Info },
+];
+
+/**
+ * One color override: a swatch that opens the OS color wheel, a hex box with
+ * a number you can type or paste, and a reset back to the theme preset.
+ */
+const ColorRow: React.FC<{
+  label: string;
+  hint: string;
+  value: string | null;
+  fallback: string;
+  onChange: (value: string | null) => void;
+}> = ({ label, hint, value, fallback, onChange }) => {
+  const [draft, setDraft] = useState(value ?? '');
+
+  useEffect(() => {
+    setDraft(value ?? '');
+  }, [value]);
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2">
+      <div className="min-w-0">
+        <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+          {label}
+        </div>
+        <div className="break-words text-[11px] text-[var(--text-muted)]">
+          {value ? value : hint}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <input
+          type="color"
+          value={value ?? fallback}
+          onChange={(e) => onChange(normalizeHex(e.target.value))}
+          aria-label={`${label} color`}
+          className="h-7 w-9 shrink-0 cursor-pointer rounded border border-[var(--border-strong)] bg-transparent p-0"
+        />
+        <input
+          type="text"
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            const normalized = normalizeHex(e.target.value);
+            if (normalized) onChange(normalized);
+          }}
+          onBlur={() => setDraft(value ?? '')}
+          placeholder={fallback}
+          spellCheck={false}
+          aria-label={`${label} hex value`}
+          className="w-[92px] rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[11.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+        />
+        <button
+          type="button"
+          onClick={() => onChange(null)}
+          disabled={value === null}
+          className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2 py-1 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40"
+        >
+          Reset
+        </button>
+      </div>
+    </div>
+  );
+};
+
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   config: AppConfig;
+  effectiveModsFolderPath?: string;
   rimSortStatus?: RimSortDetectionStatus | null;
+  rimPyStatus?: RimPyDetectionStatus | null;
   onRefreshRimSort?: () => Promise<RimSortDetectionStatus | null>;
+  onRefreshRimPy?: () => Promise<RimPyDetectionStatus | null>;
   instances?: GameInstance[];
   onMigrateSingleInstall?: (input: {
     name?: string;
-    existingInstanceId?: string;
   }) => Promise<void>;
   onSaveConfig: (patch: ConfigUpdatePatch) => Promise<void>;
   onChangeModsFolder: () => void;
@@ -42,6 +153,10 @@ interface SettingsModalProps {
   steamCmdLabel: string;
   steamCmdLogs: string[];
   onAutoDetectSteamCmd: () => void;
+  onOpenTroubleshooting?: () => void;
+  onOpenLogViewer?: () => void;
+  /** Reopens the one-time "copy a RimSort setup" offer. */
+  onOpenSorterImport?: () => void;
 }
 
 const THEME_OPTIONS: {
@@ -55,10 +170,10 @@ const THEME_OPTIONS: {
   {
     id: 'dark',
     name: 'Dark Mode',
-    subtitle: 'Modern dark obsidian slate',
-    bg: '#0b0f14',
-    accent: '#e59a38',
-    border: '#253040',
+    subtitle: 'Near-black with a burnt orange accent',
+    bg: '#040506',
+    accent: '#b9530a',
+    border: '#1b2126',
   },
   {
     id: 'light',
@@ -124,13 +239,25 @@ const THEME_OPTIONS: {
     accent: '#2dd4bf',
     border: '#28574e',
   },
+  {
+    id: 'custom',
+    name: 'Custom',
+    subtitle: 'Your own accent & background',
+    // Placeholders for the swatch; the card shows the picked colors.
+    bg: '#121821',
+    accent: '#e59a38',
+    border: '#253040',
+  },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
   config,
+  effectiveModsFolderPath,
   rimSortStatus,
+  rimPyStatus,
+  onRefreshRimPy,
   onRefreshRimSort,
   instances = [],
   onMigrateSingleInstall,
@@ -141,18 +268,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   steamCmdLabel,
   steamCmdLogs,
   onAutoDetectSteamCmd,
+  onOpenTroubleshooting,
+  onOpenLogViewer,
+  onOpenSorterImport,
 }) => {
   const { t } = useTranslation();
   const [steamCmdInput, setSteamCmdInput] = useState(config.steamCmdPath);
+  const [rimWorldExeInput, setRimWorldExeInput] = useState(
+    config.rimWorldExePath
+  );
   const [modsConfigInput, setModsConfigInput] = useState(config.modsConfigPath);
   const [instancesFolderInput, setInstancesFolderInput] = useState(
     config.instancesFolder
   );
   const [tokenInput, setTokenInput] = useState('');
   const [saving, setSaving] = useState(false);
-  const [migrateMode, setMigrateMode] = useState<'new' | 'existing'>('new');
-  const [migrateName, setMigrateName] = useState('Migrated RimWorld');
-  const [migrateExistingId, setMigrateExistingId] = useState('');
+  const [migrateName, setMigrateName] = useState('RimWorld');
   const [migrating, setMigrating] = useState(false);
   const [migrateProgress, setMigrateProgress] = useState<{
     percent: number;
@@ -167,10 +298,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     downloadUrl: string | null;
   } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  // General first: it holds the behaviour toggles most people come here for.
+  // Deep links (a broken path, say) pass their own starting section.
+  const [activeSection, setActiveSection] =
+    useState<SettingsSectionId>('general');
+
+  const activeInstance =
+    instances.find((i) => i.id === config.activeInstanceId) ??
+    instances[0] ??
+    null;
+  const rimSortManagesInstances =
+    Boolean(rimSortStatus?.present) && config.instanceBackend === 'rimsort';
+  const displayedInstancesFolder = rimSortManagesInstances
+    ? (rimSortStatus?.instancesDir ?? instancesFolderInput)
+    : instancesFolderInput;
 
   useEffect(() => {
     if (isOpen) {
       setSteamCmdInput(config.steamCmdPath);
+      setRimWorldExeInput(config.rimWorldExePath);
       setModsConfigInput(config.modsConfigPath);
       setInstancesFolderInput(config.instancesFolder);
       setTokenInput('');
@@ -179,23 +325,86 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [
     isOpen,
     config.steamCmdPath,
+    config.rimWorldExePath,
     config.modsConfigPath,
     config.instancesFolder,
   ]);
 
+  // Show the version Electron actually loaded (package.json at build time),
+  // instead of trusting the value bundled into the renderer.
+  useEffect(() => {
+    if (!isOpen) return;
+    let mounted = true;
+    desktopApi
+      .getAppVersion()
+      .then((version) => {
+        if (mounted && version) setAppVersion(version);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [isOpen]);
+
+  // Colors are per theme: each preset can carry its own accent and background,
+  // and the editor only exists while it is opened from a theme card.
+  const [colorEditorTheme, setColorEditorTheme] = useState<ThemeId | null>(null);
+  const [customColors, setCustomColors] = useState<CustomColors>(EMPTY_COLORS);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setColorEditorTheme(config.theme === 'custom' ? 'custom' : null);
+    setCustomColors(readColorsForTheme(config.theme));
+  }, [isOpen, config.theme]);
+
+  const updateCustomColors = (patch: Partial<CustomColors>) => {
+    const theme = colorEditorTheme ?? config.theme;
+    const next = { ...customColors, ...patch };
+    setCustomColors(next);
+    writeColorsForTheme(theme, next);
+    if (theme === config.theme) applyCustomTheme(next);
+  };
+
+  // The color editor is per theme and only exists while one is open — the
+  // Custom theme keeps it open, a preset opens it from its gear button.
+  const editorTheme: ThemeId | null =
+    colorEditorTheme ?? (config.theme === 'custom' ? 'custom' : null);
+  const editorPreset = THEME_OPTIONS.find((theme) => theme.id === editorTheme);
+
   if (!isOpen) return null;
 
   const handleThemeSelect = async (themeId: ThemeId) => {
+    const stored = readColorsForTheme(themeId);
+    if (themeId === 'custom' && !stored.accent && !stored.background) {
+      // Seed from the colors on screen, so Custom never starts out blank.
+      const styles = getComputedStyle(document.documentElement);
+      const seeded: CustomColors = {
+        accent: normalizeHex(styles.getPropertyValue('--accent')),
+        background: normalizeHex(styles.getPropertyValue('--bg-canvas')),
+      };
+      setCustomColors(seeded);
+      writeColorsForTheme('custom', seeded);
+    } else {
+      setCustomColors(stored);
+    }
     await onSaveConfig({ theme: themeId });
   };
 
-  const handleSavePathsAndToken = async (e: React.FormEvent) => {
-    e.preventDefault();
+  /** Opens one theme's color editor, selecting that theme first. */
+  const openColorEditor = (themeId: ThemeId) => {
+    setColorEditorTheme(themeId);
+    setCustomColors(readColorsForTheme(themeId));
+    if (themeId !== config.theme) void handleThemeSelect(themeId);
+  };
+
+  const handleSavePathsAndToken = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setSaving(true);
     setFeedback(null);
     try {
       await onSaveConfig({
         steamCmdPath: steamCmdInput,
+        rimWorldExePath: rimWorldExeInput.trim(),
         modsConfigPath: modsConfigInput.trim(),
         ...(tokenInput.trim() ? { githubToken: tokenInput.trim() } : {}),
       });
@@ -225,7 +434,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       aria-modal="true"
       aria-label="Application Settings"
     >
-      <div className="w-full max-w-2xl rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-3xl rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-topbar)]">
           <div>
@@ -233,7 +442,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               Settings
             </h2>
             <p className="text-[12px] text-[var(--text-muted)]">
-              Paths, GitHub API authentication, and interface theme presets
+              Behaviour, paths, instances, appearance and advanced tools
             </p>
           </div>
           <button
@@ -247,48 +456,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <form
-          onSubmit={handleSavePathsAndToken}
-          className="flex-1 overflow-y-auto p-5 space-y-6"
-        >
-          {/* 1. RimWorld Mods Folder */}
-          <section className="space-y-2">
-            <label className="block text-[13px] font-semibold text-[var(--text-heading)]">
-              RimWorld Mods Folder
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                readOnly
-                value={config.modsFolderPath}
-                className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] font-mono text-[12px] text-[var(--text-primary)] focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={onChangeModsFolder}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-primary)]"
-              >
-                <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
-                {t('folderBar.changeFolder', 'Change Folder')}
-              </button>
-              <button
-                type="button"
-                onClick={onOpenModsFolder}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-primary)]"
-              >
-                <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-secondary)]" />
-                {t('folderBar.openFolder', 'Open Folder')}
-              </button>
-            </div>
-            <p className="text-[11.5px] text-[var(--text-muted)]">
-              Shared across Updater, SteamCMD Downloader, Downloaded Mods, FCP,
-              and ESCP repositories.
-            </p>
-          </section>
+        <div className="flex-1 min-h-0 flex">
+          <nav
+            aria-label="Settings sections"
+            className="w-44 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-topbar)] p-2 space-y-1 overflow-y-auto"
+          >
+            {SETTINGS_SECTIONS.map((section) => {
+              const Icon = section.icon;
+              const isActive = activeSection === section.id;
+              return (
+                <button
+                  key={section.id}
+                  type="button"
+                  onClick={() => setActiveSection(section.id)}
+                  className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-left text-[12.5px] font-medium transition-colors ${isActive ? 'bg-[var(--bg-selected)] text-[var(--text-heading)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'}`}
+                >
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${isActive ? 'text-[var(--accent)]' : ''}`}
+                    aria-hidden="true"
+                  />
+                  {section.label}
+                </button>
+              );
+            })}
+          </nav>
 
+          <form
+            onSubmit={handleSavePathsAndToken}
+            className="flex-1 overflow-y-auto p-5 space-y-6"
+          >
+            {activeSection === 'general' && (
+              <>
           {/* Language & Appearance */}
           <section className="space-y-2.5 p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]">
-            <div className="text-[13px] font-semibold text-[var(--text-heading)]">Language &amp; Appearance</div>
+            <div className="text-[13px] font-semibold text-[var(--text-heading)]">Language &amp; Interface</div>
 
             <label className="flex items-center justify-between gap-3">
               <span className="text-[12px] text-[var(--text-secondary)]">
@@ -322,502 +523,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="accent-[var(--accent)] w-4 h-4"
               />
             </label>
-          </section>
-
-          {/* 1a. Install Mode (Single Install vs Instance Mode) */}
-          <section className="space-y-2.5 p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Layers
-                  className="w-4 h-4 text-[var(--accent)]"
-                  aria-hidden="true"
-                />
-                <div>
-                  <div className="text-[13px] font-semibold text-[var(--text-heading)]">
-                    Install Mode
-                  </div>
-                  <div className="text-[11.5px] text-[var(--text-muted)]">
-                    Single Install uses one Mods folder. Instance Mode adds an
-                    Instances tab to manage multiple game setups.
-                  </div>
-                </div>
-              </div>
-
-              <div className="inline-flex rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] p-0.5">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (config.instanceMode) {
-                      await onSaveConfig({ instanceMode: false });
-                      setFeedback('Switched to Single Install Mode.');
-                    }
-                  }}
-                  className={`px-3 py-1 rounded text-[12px] font-medium transition-colors ${
-                    !config.instanceMode
-                      ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  Single Install
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!config.instanceMode) {
-                      await onSaveConfig({ instanceMode: true });
-                      setFeedback(
-                        'Switched to Instance Mode. Use the Instances tab to manage instances.'
-                      );
-                    }
-                  }}
-                  className={`px-3 py-1 rounded text-[12px] font-medium transition-colors ${
-                    config.instanceMode
-                      ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  Instance Mode
-                </button>
-              </div>
-            </div>
-
-            {config.instanceMode && (
-              <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5">
-                <label
-                  htmlFor="instances-folder-input"
-                  className="block text-[12px] font-medium text-[var(--text-primary)]"
-                >
-                  Instances Save Folder
-                </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    id="instances-folder-input"
-                    type="text"
-                    value={
-                  rimSortStatus?.present &&
-                  (config.instanceBackend === 'rimsort' ||
-                    config.instanceBackend === 'auto')
-                    ? rimSortStatus.instancesDir
-                    : instancesFolderInput
-                }
-                    onChange={(e) => setInstancesFolderInput(e.target.value)}
-                    className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const res = await tryNativeDirectoryPicker();
-                      if (res.handled && res.path) {
-                        setInstancesFolderInput(res.path);
-                        await onSaveConfig({ instancesFolder: res.path });
-                        setFeedback(`Instances folder set to ${res.path}`);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)]"
-                  >
-                    <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    Browse
-                  </button>
-                  {instancesFolderInput.trim() !== config.instancesFolder && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (!instancesFolderInput.trim()) return;
-                        await onSaveConfig({
-                          instancesFolder: instancesFolderInput.trim(),
-                        });
-                        setFeedback(
-                          `Instances folder saved: ${instancesFolderInput.trim()}`
-                        );
-                      }}
-                      className="px-2.5 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[11.5px] font-semibold text-[var(--accent-fg)]"
-                    >
-                      Save
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div className="mt-3 pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[12px] font-medium text-[var(--text-primary)]">
-                  {t('settings.instanceBackend', 'Instance Backend')}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {(
-                    ['auto', 'rimsort', 'rimpy', 'standalone'] as InstanceBackendMode[]
-                  ).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={async () => {
-                          await onSaveConfig({ instanceBackend: mode });
-                          setFeedback(`Instance backend set to ${mode}.`);
-                        }}
-                        className={`px-2.5 py-1 rounded text-[11.5px] font-medium border transition-colors ${
-                          config.instanceBackend === mode
-                            ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--accent-bright)]'
-                            : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {mode === 'auto'
-                          ? 'Auto (RimSort if detected)'
-                          : mode === 'rimsort'
-                            ? 'RimSort'
-                            : mode === 'rimpy'
-                              ? 'RimPy'
-                              : 'Standalone'}
-                      </button>
-                    ))}
-                </div>
-              </div>
-
-              {rimSortStatus && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
-                  <span>
-                    RimSort:{' '}
-                    <strong className="text-[var(--text-primary)]">
-                      {rimSortStatus.present ? 'Detected' : 'Not detected'}
-                    </strong>
-                    {rimSortStatus.isRunning ? ' (Currently running)' : ''}
-                  </span>
-                  {onRefreshRimSort && (
-                    <button
-                      type="button"
-                      onClick={() => void onRefreshRimSort()}
-                      className="underline hover:text-[var(--text-primary)]"
-                    >
-                      Re-check
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <label className="flex items-center justify-between gap-3 cursor-pointer">
-                <span className="text-[12px] text-[var(--text-secondary)]">
-                  {t('settings.autoProvision', 'Auto-provision instance & ModsConfig.xml after Workshop downloads')}
-                </span>
-                <input
-                  type="checkbox"
-                  checked={config.autoProvisionInstances}
-                  onChange={async (e) => {
-                    await onSaveConfig({
-                      autoProvisionInstances: e.target.checked,
-                    });
-                  }}
-                  className="accent-[var(--accent)] w-4 h-4"
-                />
-              </label>
-
-              {onMigrateSingleInstall && (
-                <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
-                      Migrate Single Install (Mods, Config &amp; Saves)
-                    </span>
-                    <div className="flex items-center gap-1.5 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => setMigrateMode('new')}
-                        className={`px-2 py-0.5 rounded border ${
-                          migrateMode === 'new'
-                            ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--text-heading)]'
-                            : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-muted)]'
-                        }`}
-                      >
-                        New Instance
-                      </button>
-                      {instances.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMigrateMode('existing');
-                            if (!migrateExistingId && instances[0]) {
-                              setMigrateExistingId(instances[0].id);
-                            }
-                          }}
-                          className={`px-2 py-0.5 rounded border ${
-                            migrateMode === 'existing'
-                              ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--text-heading)]'
-                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-muted)]'
-                          }`}
-                        >
-                          Existing Instance
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {migrateMode === 'new' ? (
-                      <input
-                        type="text"
-                        value={migrateName}
-                        onChange={(e) => setMigrateName(e.target.value)}
-                        placeholder="New instance name..."
-                        className="flex-1 min-w-[160px] px-2.5 py-1 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
-                      />
-                    ) : (
-                      <select
-                        value={migrateExistingId}
-                        onChange={(e) => setMigrateExistingId(e.target.value)}
-                        className="flex-1 min-w-[160px] px-2.5 py-1 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
-                      >
-                        {instances.map((inst) => (
-                          <option key={inst.id} value={inst.id}>
-                            {inst.name}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={
-                        migrating ||
-                        (migrateMode === 'new' && !migrateName.trim()) ||
-                        (migrateMode === 'existing' && !migrateExistingId)
-                      }
-                      onClick={async () => {
-                        setMigrating(true);
-                        setMigrateProgress({
-                          percent: 5,
-                          label: 'Starting migration...',
-                        });
-                        const unsub = desktopApi.onMigrateProgress((ev) => {
-                          setMigrateProgress(ev);
-                        });
-                        try {
-                          await onMigrateSingleInstall(
-                            migrateMode === 'new'
-                              ? { name: migrateName.trim() }
-                              : { existingInstanceId: migrateExistingId }
-                          );
-                          setFeedback(
-                            'Migrated mods, config, and saves into active instance.'
-                          );
-                        } catch (err) {
-                          setFeedback((err as Error).message);
-                        } finally {
-                          unsub();
-                          setMigrating(false);
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[11.5px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
-                    >
-                      {migrating ? 'Migrating...' : 'Migrate'}
-                    </button>
-                  </div>
-
-                  {migrateProgress && (
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                        <span>{migrateProgress.label}</span>
-                        <span className="tabular-nums">{migrateProgress.percent}%</span>
-                      </div>
-                      <div className="w-full h-1.5 rounded-full bg-[var(--bg-inset)] overflow-hidden">
-                        <div
-                          className="h-full bg-[var(--accent)] transition-all duration-200"
-                          style={{ width: `${migrateProgress.percent}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* 1b. ModsConfig.xml Path */}
-          <section className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="mods-config-path-input"
-                className="block text-[13px] font-semibold text-[var(--text-heading)]"
-              >
-                ModsConfig.xml Path
-              </label>
-              <span className="text-[11.5px] font-mono text-[var(--text-muted)]">
-                {config.modsConfigPath ? 'Custom override' : 'Auto-detect'}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                id="mods-config-path-input"
-                type="text"
-                value={modsConfigInput}
-                onChange={(e) => setModsConfigInput(e.target.value)}
-                placeholder="Auto-detect (%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config\ModsConfig.xml)"
-                className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
-              />
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await tryNativeModsConfigFilePicker();
-                  if (res.handled && res.path) {
-                    setModsConfigInput(res.path);
-                    await onSaveConfig({ modsConfigPath: res.path });
-                    setFeedback(`ModsConfig.xml path set to ${res.path}`);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)]"
-              >
-                <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
-                Browse
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  setModsConfigInput('');
-                  await onSaveConfig({ modsConfigPath: '' });
-                  setFeedback('ModsConfig.xml reset to Windows auto-detect.');
-                }}
-                className="px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-secondary)]"
-              >
-                Reset to Auto-Detect
-              </button>
-            </div>
-            <p className="text-[11.5px] text-[var(--text-muted)]">
-              Used to detect enabled vs. disabled mods in &lt;activeMods&gt;. Leave blank to auto-detect from the current Windows user&apos;s LocalLow RimWorld Config folder.
-            </p>
-          </section>
-
-          {/* 2. SteamCMD.exe Path */}
-          <section className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="steamcmd-path-input"
-                className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]"
-              >
-                <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                {t('settings.steamCmd', 'SteamCMD.exe Path')}
-              </label>
-              <span
-                className={`text-[11.5px] font-mono ${
-                  steamCmdPhase === 'ready'
-                    ? 'text-[var(--status-ok)]'
-                    : steamCmdPhase === 'error'
-                      ? 'text-[var(--status-err)]'
-                      : 'text-[var(--accent)]'
-                }`}
-              >
-                {steamCmdLabel}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                id="steamcmd-path-input"
-                type="text"
-                value={steamCmdInput}
-                onChange={(e) => setSteamCmdInput(e.target.value)}
-                placeholder="C:\steamcmd\steamcmd.exe"
-                className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
-              />
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await tryNativeSteamCmdFilePicker();
-                  if (res.handled && res.path) {
-                    setSteamCmdInput(res.path);
-                    await onSaveConfig({ steamCmdPath: res.path });
-                    setFeedback(`SteamCMD path set to ${res.path}`);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)]"
-              >
-                <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
-                Browse
-              </button>
-              <button
-                type="button"
-                disabled={
-                  steamCmdPhase === 'checking' ||
-                  steamCmdPhase === 'downloading' ||
-                  steamCmdPhase === 'extracting'
-                }
-                onClick={onAutoDetectSteamCmd}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[12px] font-semibold text-[var(--accent-fg)] whitespace-nowrap"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${
-                    steamCmdPhase === 'checking' ||
-                    steamCmdPhase === 'downloading' ||
-                    steamCmdPhase === 'extracting'
-                      ? 'animate-spin'
-                      : ''
-                  }`}
-                  aria-hidden="true"
-                />
-                Auto-Detect
-              </button>
-              <button
-                type="button"
-                onClick={() => setSteamCmdInput('C:\\steamcmd\\steamcmd.exe')}
-                className="px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-secondary)]"
-              >
-                Windows Default
-              </button>
-            </div>
-            {steamCmdLogs.length > 0 && (
-              <div className="max-h-24 overflow-y-auto px-3 py-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] font-mono text-[11px] leading-relaxed text-[var(--text-muted)]">
-                {steamCmdLogs.map((line, i) => (
-                  <div key={i} className="truncate">
-                    {line}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* 3. GitHub Personal Access Token */}
-          <section className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="github-pat-input"
-                className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]"
-              >
-                <KeyRound className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                GitHub Personal Access Token (Optional)
-              </label>
-              <span className="text-[11.5px] font-mono tabular-nums text-[var(--text-muted)]">
-                {config.hasGithubToken ? '5,000 req/hr limit' : '60 req/hr unauthenticated'}
-              </span>
-            </div>
-
-            {config.hasGithubToken && (
-              <div className="flex items-center justify-between px-3 py-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[12px]">
-                <span className="font-mono text-[var(--status-ok)]">
-                  Saved token: {config.githubTokenMasked}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleClearToken}
-                  className="inline-flex items-center gap-1 text-[11.5px] text-[var(--status-err)] hover:underline"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  Clear Token
-                </button>
-              </div>
-            )}
-
-            <input
-              id="github-pat-input"
-              type="password"
-              value={tokenInput}
-              onChange={(e) => setTokenInput(e.target.value)}
-              placeholder={
-                config.hasGithubToken
-                  ? 'Enter new token to replace saved PAT...'
-                  : 'ghp_... (saved locally to config.json)'
-              }
-              autoComplete="off"
-              className="w-full px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
-            />
-            <p className="text-[11.5px] text-[var(--text-muted)]">
-              Saved locally on disk to raise the GitHub API rate limit for the
-              FCP tab from 60 to 5,000 requests/hour.
-            </p>
           </section>
 
           {/* 4. Workshop Dependencies Toggle */}
@@ -871,60 +576,1048 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </label>
           </section>
 
+          {/* Downloads: what happens to a mod once it lands on disk. */}
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]">
+                <PackageCheck
+                  className="w-3.5 h-3.5 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+                Downloads
+              </div>
+              <span className="text-[11.5px] font-mono text-[var(--text-muted)]">
+                {config.autoProvisionInstances ? 'Enabled' : 'Disabled'}
+              </span>
+            </div>
+
+            <label
+              htmlFor="auto-provision-toggle"
+              className="flex items-start justify-between gap-4 p-3 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] cursor-pointer transition-colors"
+            >
+              <div className="space-y-0.5">
+                <div className="text-[12.5px] font-semibold text-[var(--text-heading)]">
+                  {t(
+                    'settings.autoProvision',
+                    'Enable and sort new downloads automatically'
+                  )}
+                </div>
+                <p className="text-[11.5px] text-[var(--text-muted)]">
+                  {config.instanceMode
+                    ? 'After a Workshop download, RIMU switches the new mods on in the active instance and runs the sorter, so they land where the load-order rules put them instead of at the bottom. Turn this off to leave downloaded mods disabled until you enable them yourself.'
+                    : "After a Workshop download, RIMU switches the new mods on in RimWorld's own load order and runs the sorter, so they land where the rules put them instead of at the bottom. Turn this off to leave downloaded mods disabled until you enable them yourself."}
+                </p>
+              </div>
+              <input
+                id="auto-provision-toggle"
+                type="checkbox"
+                checked={config.autoProvisionInstances}
+                onChange={async (e) => {
+                  await onSaveConfig({
+                    autoProvisionInstances: e.target.checked,
+                  });
+                }}
+                className="mt-0.5 w-4 h-4 rounded accent-[var(--accent)] cursor-pointer shrink-0"
+              />
+            </label>
+          </section>
+
+              </>
+            )}
+            {activeSection === 'paths' && (
+              <>
+          <p className="text-[12px] text-[var(--text-muted)]">
+            Every folder RIMU reads or writes, including backup locations, is
+            saved to <span className="font-mono">paths.txt</span> in the app data
+            folder each time the app starts. RIMU never moves or deletes mods.
+          </p>
+          {/* RimWorld Executable Path */}
+          <section className="space-y-2">
+            <label
+              htmlFor="rimworld-exe-input"
+              className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]"
+            >
+              <Monitor className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+              {t('settings.rimWorldExe', 'RimWorld Executable Path')}
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                id="rimworld-exe-input"
+                type="text"
+                value={rimWorldExeInput}
+                onChange={(e) => setRimWorldExeInput(e.target.value)}
+                placeholder="...\common\RimWorld\RimWorld.exe (1.7) or RimWorldWin64.exe (1.6)"
+                className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await tryNativeRimWorldExePicker();
+                  if (res.handled && res.path) {
+                    setRimWorldExeInput(res.path);
+                    await onSaveConfig({ rimWorldExePath: res.path });
+                    setFeedback(`RimWorld executable set to ${res.path}`);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)]"
+              >
+                <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Browse
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  // Ask for a real lookup instead of just clearing the field: a
+                  // GOG/registry install is invisible to the default paths.
+                  const found = await desktopApi.detectGameInstall();
+                  if (found?.exePath) {
+                    setRimWorldExeInput(found.exePath);
+                    await onSaveConfig({ rimWorldExePath: found.exePath });
+                    setFeedback(`RimWorld detected at ${found.gameFolder}`);
+                    return;
+                  }
+                  setRimWorldExeInput('');
+                  await onSaveConfig({ rimWorldExePath: '' });
+                  setFeedback(
+                    'No RimWorld install found — browse to RimWorld.exe.'
+                  );
+                }}
+                className="px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-secondary)]"
+              >
+                Reset to Auto-Detect
+              </button>
+            </div>
+            <p className="text-[11.5px] text-[var(--text-muted)]">
+              Used by the Launch tab. Leave blank to auto-detect
+              RimWorld.exe (1.7) or RimWorldWin64.exe (1.6) next to the current
+              Mods folder.
+            </p>
+          </section>
+          {/* 1. RimWorld Mods Folder */}
+          <section className="space-y-2">
+            <label className="block text-[13px] font-semibold text-[var(--text-heading)]">
+              RimWorld Mods Folder
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={effectiveModsFolderPath || config.modsFolderPath}
+                className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] font-mono text-[12px] text-[var(--text-primary)] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={onChangeModsFolder}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-primary)]"
+              >
+                <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
+                {t('folderBar.changeFolder', 'Change Folder')}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenModsFolder}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-primary)]"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-secondary)]" />
+                {t('folderBar.openFolder', 'Open Folder')}
+              </button>
+            </div>
+            <p className="break-words text-[11.5px] text-[var(--text-muted)]">
+              {config.instanceMode && activeInstance
+                ? `Using active instance "${activeInstance.name}". Change Folder updates that instance's Mods folder.`
+                : 'Shared across Updater, SteamCMD Downloader, Installed Mods, FCP, and ESCP repositories.'}
+            </p>
+          </section>
+
+          {/* 1b. ModsConfig.xml Path */}
+          {config.instanceMode && activeInstance ? (
+            <section className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-[13px] font-semibold text-[var(--text-heading)]">
+                  ModsConfig.xml Path
+                </label>
+                <span className="text-[11.5px] font-mono text-[var(--text-muted)]">
+                  Active instance
+                </span>
+              </div>
+              <input
+                type="text"
+                readOnly
+                value={activeInstance.modsConfigPath}
+                placeholder="This instance has no ModsConfig.xml yet"
+                className="w-full px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] font-mono text-[12px] text-[var(--text-primary)] focus:outline-none"
+              />
+              <p className="break-words text-[11.5px] text-[var(--text-muted)]">
+                {activeInstance.modsConfigPath
+                  ? `Each instance keeps its own load order, so RIMU reads and writes this instance's ModsConfig.xml. Change it per instance in the Instances tab.`
+                  : 'This instance has no ModsConfig.xml yet, so RIMU falls back to the global RimWorld one. Start the game once with this instance, or set the file in the Instances tab.'}
+              </p>
+            </section>
+          ) : (
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="mods-config-path-input"
+                className="block text-[13px] font-semibold text-[var(--text-heading)]"
+              >
+                ModsConfig.xml Path
+              </label>
+              <span className="text-[11.5px] font-mono text-[var(--text-muted)]">
+                {config.modsConfigPath ? 'Custom override' : 'Auto-detect'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                id="mods-config-path-input"
+                type="text"
+                value={modsConfigInput}
+                onChange={(e) => setModsConfigInput(e.target.value)}
+                placeholder="Auto-detect (%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config\ModsConfig.xml)"
+                className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await tryNativeModsConfigFilePicker(
+                    modsConfigInput.trim() || config.modsConfigPath || undefined
+                  );
+                  if (res.handled && res.path) {
+                    setModsConfigInput(res.path);
+                    await onSaveConfig({ modsConfigPath: res.path });
+                    setFeedback(`ModsConfig.xml path set to ${res.path}`);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)]"
+              >
+                <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Browse
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setModsConfigInput('');
+                  await onSaveConfig({ modsConfigPath: '' });
+                  setFeedback('ModsConfig.xml reset to Windows auto-detect.');
+                }}
+                className="px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-secondary)]"
+              >
+                Reset to Auto-Detect
+              </button>
+            </div>
+            <p className="text-[11.5px] text-[var(--text-muted)]">
+              Used to detect enabled vs. disabled mods in &lt;activeMods&gt;. Leave blank to auto-detect from the current Windows user&apos;s LocalLow RimWorld Config folder.
+            </p>
+          </section>
+          )}
+
+          {/* 2. SteamCMD.exe Path */}
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="steamcmd-path-input"
+                className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]"
+              >
+                <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                {t('settings.steamCmd', 'SteamCMD.exe Path')}
+              </label>
+              <span
+                className={`text-[11.5px] font-mono ${
+                  steamCmdPhase === 'ready'
+                    ? 'text-[var(--status-ok)]'
+                    : steamCmdPhase === 'error'
+                      ? 'text-[var(--status-err)]'
+                      : 'text-[var(--accent)]'
+                }`}
+              >
+                {steamCmdLabel}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                id="steamcmd-path-input"
+                type="text"
+                value={steamCmdInput}
+                onChange={(e) => setSteamCmdInput(e.target.value)}
+                placeholder="Leave empty to detect or install SteamCMD automatically"
+                className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await tryNativeSteamCmdFilePicker();
+                  if (res.handled && res.path) {
+                    setSteamCmdInput(res.path);
+                    await onSaveConfig({ steamCmdPath: res.path });
+                    setFeedback(`SteamCMD path set to ${res.path}`);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)]"
+              >
+                <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Browse
+              </button>
+              <button
+                type="button"
+                disabled={
+                  steamCmdPhase === 'checking' ||
+                  steamCmdPhase === 'downloading' ||
+                  steamCmdPhase === 'extracting'
+                }
+                onClick={onAutoDetectSteamCmd}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[12px] font-semibold text-[var(--accent-fg)] whitespace-nowrap"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${
+                    steamCmdPhase === 'checking' ||
+                    steamCmdPhase === 'downloading' ||
+                    steamCmdPhase === 'extracting'
+                      ? 'animate-spin'
+                      : ''
+                  }`}
+                  aria-hidden="true"
+                />
+                Auto-Detect
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSteamCmdInput('');
+                  void onSaveConfig({ steamCmdPath: '' });
+                  setFeedback(
+                    'SteamCMD will be found or installed automatically.'
+                  );
+                }}
+                className="px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-secondary)]"
+              >
+                Use App Folder
+              </button>
+            </div>
+            {steamCmdLogs.length > 0 && (
+              <div className="max-h-24 overflow-y-auto px-3 py-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] font-mono text-[11px] leading-relaxed text-[var(--text-muted)]">
+                {steamCmdLogs.map((line, i) => (
+                  <div key={i} className="truncate">
+                    {line}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+              </>
+            )}
+            {activeSection === 'instances' && (
+              <>
+          {/* 1a. Install Mode (game folder vs instances) */}
+          <section className="space-y-2.5 p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Layers
+                  className="w-4 h-4 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+                <div>
+                  <div className="text-[13px] font-semibold text-[var(--text-heading)]">
+                    Install Mode
+                  </div>
+                  <div className="text-[11.5px] text-[var(--text-muted)]">
+                    Game Folder edits RimWorld&apos;s own Mods folder. Instances
+                    keep separate mod sets, configs and saves.
+                  </div>
+                </div>
+              </div>
+
+              <div className="inline-flex rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] p-0.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (config.instanceMode) {
+                      await onSaveConfig({ instanceMode: false });
+                      setFeedback('Now using the game folder.');
+                    }
+                  }}
+                  className={`px-3 py-1 rounded text-[12px] font-medium transition-colors ${
+                    !config.instanceMode
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Game Folder
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!config.instanceMode) {
+                      await onSaveConfig({ instanceMode: true });
+                      setFeedback(
+                        'Switched to Instances. Use the Instances tab to manage them.'
+                      );
+                    }
+                  }}
+                  className={`px-3 py-1 rounded text-[12px] font-medium transition-colors ${
+                    config.instanceMode
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Instances
+                </button>
+              </div>
+            </div>
+
+            {config.instanceMode && (
+              <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5">
+                <label
+                  htmlFor="instances-folder-input"
+                  className="block text-[12px] font-medium text-[var(--text-primary)]"
+                >
+                  Instances Save Folder
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    id="instances-folder-input"
+                    type="text"
+                    value={displayedInstancesFolder}
+                    readOnly={rimSortManagesInstances}
+                    onChange={(e) => setInstancesFolderInput(e.target.value)}
+                    className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)] read-only:opacity-80"
+                  />
+                  {!rimSortManagesInstances && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await tryNativeDirectoryPicker(
+                          instancesFolderInput.trim() ||
+                            config.instancesFolder ||
+                            undefined
+                        );
+                        if (res.handled && res.path) {
+                          setInstancesFolderInput(res.path);
+                          await onSaveConfig({ instancesFolder: res.path });
+                          setFeedback(`Instances folder set to ${res.path}`);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)]"
+                    >
+                      <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      Browse
+                    </button>
+                  )}
+                  {!rimSortManagesInstances &&
+                    instancesFolderInput.trim() !== config.instancesFolder && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!instancesFolderInput.trim()) return;
+                          await onSaveConfig({
+                            instancesFolder: instancesFolderInput.trim(),
+                          });
+                          setFeedback(
+                            `Instances folder saved: ${instancesFolderInput.trim()}`
+                          );
+                        }}
+                        className="px-2.5 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[11.5px] font-semibold text-[var(--accent-fg)]"
+                      >
+                        Save
+                      </button>
+                    )}
+                </div>
+                {rimSortManagesInstances && (
+                  <p className="text-[11.5px] text-[var(--text-muted)]">
+                    RimSort owns these instances. New ones are created inside
+                    RimSort's instances folder and appear in RimSort as well.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Everything below is a choice between instance managers, sorter
+                integration or instance load orders, so it only applies once
+                instance mode is on. */}
+            {config.instanceMode && (
+            <div className="mt-3 pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
+              {onOpenSorterImport && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 break-words text-[12px] font-medium text-[var(--text-primary)]">
+                    {t('settings.sorterImport', 'Coming from RimSort or RimPy?')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenSorterImport}
+                    className="shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    {t('settings.sorterImportAction', 'Import a setup…')}
+                  </button>
+                </div>
+              )}
+              {/* RIMU and RimSort own instances; RimPy is offered as a sorter
+                  only, with a note that it has no notion of instances. */}
+              {rimSortStatus?.present || rimPyStatus?.present ? (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[12px] font-medium text-[var(--text-primary)]">
+                      {t(
+                        'settings.instanceBackend',
+                        'Instance Manager & Mod Sorter'
+                      )}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {(
+                        [
+                          'standalone',
+                          ...(rimSortStatus?.present ? (['rimsort'] as const) : []),
+                          ...(rimPyStatus?.installed ? (['rimpy'] as const) : []),
+                        ] as InstanceBackendMode[]
+                      ).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={async () => {
+                            await onSaveConfig(
+                              mode === 'rimpy'
+                                ? { instanceBackend: mode, syncRimPyConfig: true }
+                                : { instanceBackend: mode }
+                            );
+                            setFeedback(
+                              mode === 'standalone'
+                                ? 'Instance manager set to RIMU.'
+                                : mode === 'rimsort'
+                                  ? 'Instance manager set to RimSort.'
+                                  : 'RimPy will sort the active instance.'
+                            );
+                          }}
+                          className={`px-2.5 py-1 rounded text-[11.5px] font-medium border transition-colors ${
+                            config.instanceBackend === mode ||
+                            (mode === 'standalone' &&
+                              config.instanceBackend === 'auto')
+                              ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--accent-bright)]'
+                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {mode === 'standalone'
+                            ? 'RIMU'
+                            : mode === 'rimsort'
+                              ? 'RimSort'
+                              : 'RimPy'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {config.instanceBackend === 'rimpy'
+                      ? "RimPy doesn't support instances, so RIMU keeps creating them and points RimPy at whichever one is active."
+                      : config.instanceBackend === 'rimsort'
+                        ? "Instances are created in RimSort's folder and registered with it."
+                        : 'RIMU creates and owns the instances in its own instances folder.'}
+                  </p>
+                </div>
+              ) : (
+                <p className="text-[11.5px] text-[var(--text-muted)]">
+                  Instances are managed by RIMU. Install RimSort or RimPy to use
+                  them alongside RIMU.
+                </p>
+              )}
+
+              {rimPyStatus?.installed && config.instanceBackend !== 'rimpy' && (
+                <label
+                  htmlFor="sync-rimpy-config"
+                  className="flex items-start justify-between gap-4 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-3 cursor-pointer transition-colors hover:border-[var(--border-strong)]"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-[12.5px] font-semibold text-[var(--text-heading)]">
+                      Also keep RimPy pointed at the active instance
+                    </div>
+                    <p className="text-[11.5px] text-[var(--text-muted)]">
+                      RimPy has no instances of its own, so RIMU keeps it pointed
+                      at whichever instance is active. Switch instances here and
+                      RimPy follows.
+                    </p>
+                  </div>
+                  <input
+                    id="sync-rimpy-config"
+                    type="checkbox"
+                    checked={Boolean(config.syncRimPyConfig)}
+                    onChange={async (e) => {
+                      const checked = e.target.checked;
+                      await onSaveConfig({ syncRimPyConfig: checked });
+                      setFeedback(
+                        checked
+                          ? 'RimPy will follow the active instance.'
+                          : 'RimPy settings will be left alone.'
+                      );
+                    }}
+                    className="mt-0.5 w-4 h-4 shrink-0 rounded accent-[var(--accent)] cursor-pointer"
+                  />
+                </label>
+              )}
+
+              {/* RimPy gets the same treatment as RimSort: detection, where
+                  its config lives, and a re-check. */}
+              {rimPyStatus && (
+                <div className="space-y-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-2 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[var(--text-muted)]">
+                      RimPy:{' '}
+                      <strong
+                        className={
+                          rimPyStatus.installed
+                            ? 'text-emerald-400'
+                            : rimPyStatus.initialized
+                              ? 'text-amber-300'
+                              : 'text-[var(--text-primary)]'
+                        }
+                      >
+                        {rimPyStatus.installed
+                          ? 'Detected'
+                          : rimPyStatus.initialized
+                            ? 'Not installed'
+                            : 'Not detected'}
+                      </strong>
+                      {rimPyStatus.installed && rimPyStatus.isRunning
+                        ? ' · running'
+                        : ''}
+                      {rimPyStatus.installed && !rimPyStatus.initialized
+                        ? ' · no setup saved yet'
+                        : ''}
+                      {!rimPyStatus.installed && rimPyStatus.initialized
+                        ? ' · settings left over'
+                        : ''}
+                    </span>
+                    {onRefreshRimPy && (
+                      <button
+                        type="button"
+                        onClick={() => void onRefreshRimPy()}
+                        className="text-[10.5px] underline text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        Re-check
+                      </button>
+                    )}
+                  </div>
+                  {rimPyStatus.present && (
+                    <p className="break-all font-mono text-[10.5px] text-[var(--text-muted)]">
+                      {rimPyStatus.initialized
+                        ? rimPyStatus.configIniPath
+                        : rimPyStatus.dataDir}
+                    </p>
+                  )}
+                  {!rimPyStatus.installed && rimPyStatus.initialized && (
+                    <p className="text-[10.5px] text-[var(--text-muted)]">
+                      The RimPy program is gone, but its settings are still in
+                      this folder. Reinstall RimPy to sort with it — RIMU will
+                      write these paths again.
+                    </p>
+                  )}
+                  {!rimPyStatus.present && (
+                    <p className="text-[10.5px] text-[var(--text-muted)]">
+                      Install RimPy to sort with it; RIMU keeps managing the
+                      instances either way.
+                    </p>
+                  )}
+                  {rimPyStatus.isRunning && (
+                    <p className="text-[10.5px] text-amber-300/90">
+                      RimPy is running, so its config is written when it closes.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* RimSort's state lives here rather than in a banner over the
+                  instances list: it is a fact about the setting, not the data. */}
+              {rimSortStatus && (
+                <div className="space-y-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-2 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[var(--text-muted)]">
+                      RimSort:{' '}
+                      <strong
+                        className={
+                          rimSortStatus.present
+                            ? 'text-emerald-400'
+                            : 'text-[var(--text-primary)]'
+                        }
+                      >
+                        {rimSortStatus.present ? 'Detected' : 'Not detected'}
+                      </strong>
+                      {rimSortStatus.isRunning ? ' · running' : ''}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {rimSortStatus.isRunning && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await desktopApi.closeRimSort();
+                            if (onRefreshRimSort) await onRefreshRimSort();
+                          }}
+                          className="rounded border border-amber-500/40 bg-amber-500/20 px-2 py-0.5 text-[10.5px] font-medium text-amber-300 hover:bg-amber-500/30"
+                        >
+                          Close RimSort
+                        </button>
+                      )}
+                      {onRefreshRimSort && (
+                        <button
+                          type="button"
+                          onClick={() => void onRefreshRimSort()}
+                          className="text-[10.5px] underline text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        >
+                          Re-check
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {rimSortStatus.present && (
+                    <p className="break-all font-mono text-[10.5px] text-[var(--text-muted)]">
+                      {rimSortStatus.dataDir}
+                    </p>
+                  )}
+                  {rimSortStatus.isRunning && (
+                    <p className="text-[10.5px] text-amber-300/90">
+                      RimSort is running, so instance changes are written to its
+                      settings once it closes.
+                    </p>
+                  )}
+                </div>
+              )}
+
+            </div>
+            )}
+
+            {/* Only offered while the game folder is in use: it copies the
+                game's own Mods, Config, Saves and Scenarios into a new instance
+                for someone who has never had one. */}
+            {!config.instanceMode && onMigrateSingleInstall && (
+              <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
+                    Copy your game folder into a new instance
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    Mods, Config, Saves &amp; Scenarios
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={migrateName}
+                    onChange={(e) => setMigrateName(e.target.value)}
+                    placeholder="Instance name..."
+                    className="flex-1 min-w-[160px] px-2.5 py-1 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
+                  />
+
+                  <button
+                    type="button"
+                    disabled={migrating || !migrateName.trim()}
+                    onClick={async () => {
+                      setMigrating(true);
+                      setMigrateProgress({
+                        percent: 5,
+                        label: 'Starting migration...',
+                      });
+                      const unsub = desktopApi.onMigrateProgress((ev) => {
+                        setMigrateProgress(ev);
+                      });
+                      try {
+                        await onMigrateSingleInstall({
+                          name: migrateName.trim(),
+                        });
+                        setFeedback(
+                          'Copied the game folder into a new instance.'
+                        );
+                      } catch (err) {
+                        setFeedback((err as Error).message);
+                      } finally {
+                        unsub();
+                        setMigrating(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[11.5px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
+                  >
+                    {migrating ? 'Copying...' : 'Create instance'}
+                  </button>
+                </div>
+
+                <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
+                  Reads RimWorld&apos;s own Mods folder, Config, Saves and
+                  Scenarios and copies them into a new instance. Nothing in your
+                  game folder is moved or deleted, and RIMU switches to Instances
+                  when it finishes.
+                </p>
+
+                {migrateProgress && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                      <span>{migrateProgress.label}</span>
+                      <span className="tabular-nums">
+                        {migrateProgress.percent}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-inset)]">
+                      <div
+                        className="h-full bg-[var(--accent)] transition-all duration-200"
+                        style={{ width: `${migrateProgress.percent}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+              </>
+            )}
+            {activeSection === 'appearance' && (
+              <>
           {/* 5. Theme Selector */}
           <section className="space-y-2.5">
             <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]">
               <Palette className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-              {t('settings.theme', 'Theme Preset')}
+              {t('settings.theme', 'Theme Colors')}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {THEME_OPTIONS.map((theme) => {
                 const isActive = config.theme === theme.id;
+                const themeColors = readColorsForTheme(theme.id);
                 return (
-                  <button
+                  <div
                     key={theme.id}
-                    type="button"
-                    onClick={() => handleThemeSelect(theme.id)}
-                    className={`p-3 rounded-lg border text-left flex items-center justify-between gap-3 transition-colors ${
+                    className={`rounded-lg border transition-colors ${
                       isActive
                         ? 'bg-[var(--bg-selected)] border-[var(--accent)]'
                         : 'bg-[var(--bg-inset)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className="w-8 h-8 rounded-md border flex items-center justify-center shrink-0"
-                        style={{
-                          backgroundColor: theme.bg,
-                          borderColor: theme.border,
-                        }}
+                    {/* Two siblings, not nested controls: the card selects the
+                        theme, the gear opens its colors. */}
+                    <div className="flex items-center justify-between gap-2 p-3">
+                      <button
+                        type="button"
+                        onClick={() => handleThemeSelect(theme.id)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-md"
                       >
                         <span
-                          className="w-3.5 h-3.5 rounded-sm"
-                          style={{ backgroundColor: theme.accent }}
-                        />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-semibold text-[var(--text-heading)] truncate">
-                          {theme.name}
-                        </div>
-                        <div className="text-[11.5px] text-[var(--text-muted)] truncate">
-                          {theme.subtitle}
-                        </div>
+                          className="w-8 h-8 rounded-md border flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: themeColors.background ?? theme.bg,
+                            borderColor: theme.border,
+                          }}
+                        >
+                          <span
+                            className="w-3.5 h-3.5 rounded-sm"
+                            style={{
+                              backgroundColor: themeColors.accent ?? theme.accent,
+                            }}
+                          />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-[13px] font-semibold text-[var(--text-heading)]">
+                            {theme.name}
+                          </span>
+                          <span className="block truncate text-[11.5px] text-[var(--text-muted)]">
+                            {theme.subtitle}
+                          </span>
+                        </span>
+                      </button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {isActive && (
+                          <Check
+                            className="w-4 h-4 text-[var(--accent)]"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openColorEditor(theme.id)}
+                          aria-label={`Change ${theme.name} colors`}
+                          title="Change this theme's colors"
+                          className={`rounded p-1 transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-heading)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                            themeHasCustomColors(theme.id)
+                              ? 'text-[var(--accent)]'
+                              : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
                       </div>
                     </div>
-                    {isActive && (
-                      <Check
-                        className="w-4 h-4 text-[var(--accent)] shrink-0"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </button>
+                  </div>
                 );
               })}
             </div>
           </section>
 
+          {/* 5b. Layout, corners and density (device-local) */}
+          <AppearanceSettings />
+
+          {/* 6. Colors for the theme whose editor was opened (hidden otherwise) */}
+          {editorTheme && (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]">
+                  <Palette className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                  <span className="truncate">
+                    {editorPreset?.name ?? 'Theme'} Colors
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setColorEditorTheme(null)}
+                  className="text-[11.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                >
+                  Close
+                </button>
+              </div>
+              <p className="break-words text-[11.5px] text-[var(--text-muted)]">
+                Overrides saved with this theme only; the other themes keep
+                their own. Reset a color to go back to the preset.
+              </p>
+              <div className="space-y-2">
+                <ColorRow
+                  label={t('settings.customAccent', 'Buttons & accent')}
+                  hint={t(
+                    'settings.customAccentHint',
+                    'Using the preset accent'
+                  )}
+                  value={customColors.accent}
+                  fallback={editorPreset?.accent ?? '#b9530a'}
+                  onChange={(accent) => updateCustomColors({ accent })}
+                />
+                <ColorRow
+                  label={t('settings.customBackground', 'Background')}
+                  hint={t(
+                    'settings.customBackgroundHint',
+                    'Using the preset background'
+                  )}
+                  value={customColors.background}
+                  fallback={editorPreset?.bg ?? '#040506'}
+                  onChange={(background) => updateCustomColors({ background })}
+                />
+              </div>
+              {themeHasCustomColors(editorTheme) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateCustomColors({ accent: null, background: null })
+                  }
+                  className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)]"
+                >
+                  Use preset colors
+                </button>
+              )}
+            </section>
+          )}
+              </>
+            )}
+            {activeSection === 'advanced' && (
+              <>
+          {/* 3. GitHub Personal Access Token */}
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="github-pat-input"
+                className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                GitHub Personal Access Token (Optional)
+              </label>
+              <span className="text-[11.5px] font-mono tabular-nums text-[var(--text-muted)]">
+                {config.hasGithubToken ? '5,000 req/hr limit' : '60 req/hr unauthenticated'}
+              </span>
+            </div>
+
+            {config.hasGithubToken && (
+              <div className="flex items-center justify-between px-3 py-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[12px]">
+                <span className="font-mono text-[var(--status-ok)]">
+                  Saved token: {config.githubTokenMasked}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleClearToken}
+                  className="inline-flex items-center gap-1 text-[11.5px] text-[var(--status-err)] hover:underline"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Clear Token
+                </button>
+              </div>
+            )}
+
+            <input
+              id="github-pat-input"
+              type="password"
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
+              placeholder={
+                config.hasGithubToken
+                  ? 'Enter new token to replace saved PAT...'
+                  : 'ghp_... (saved locally to config.json)'
+              }
+              autoComplete="off"
+              className="w-full px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
+            />
+            <p className="text-[11.5px] text-[var(--text-muted)]">
+              Saved locally on disk to raise the GitHub API rate limit for the
+              FCP tab from 60 to 5,000 requests/hour.
+            </p>
+          </section>
+
+          {/* 5. Troubleshooting: deliberately not a main tab, but always here */}
+          {onOpenTroubleshooting && (
+            <section className="pt-3 border-t border-[var(--border-subtle)]">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]">
+                    <Wrench
+                      className="w-3.5 h-3.5 text-[var(--accent)]"
+                      aria-hidden="true"
+                    />
+                    Troubleshooting
+                  </div>
+                  <p className="text-[11.5px] text-[var(--text-muted)]">
+                    Checks the mods folder, ModsConfig.xml, SteamCMD, Git and
+                    the RimWorld log. Everything stays on this PC.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  // Settings stays open behind it, so closing the
+                  // diagnostics view lands back here instead of the app.
+                  onClick={() => onOpenTroubleshooting()}
+                  className="shrink-0 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+                >
+                  Open diagnostics
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* 6. Log viewer: raw Player.log lines, separate from the checks */}
+          {onOpenLogViewer && (
+            <section className="pt-2.5 border-t border-[var(--border-subtle)]">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]">
+                    <FileText
+                      className="w-3.5 h-3.5 text-[var(--accent)]"
+                      aria-hidden="true"
+                    />
+                    Log viewer
+                  </div>
+                  <p className="text-[11.5px] text-[var(--text-muted)]">
+                    Reads RimWorld&apos;s Player.log with search and error/
+                    warning filters. Read-only; no checks are run here.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  // Same as diagnostics: the log viewer closes back to
+                  // Settings rather than dropping the user into the app.
+                  onClick={() => onOpenLogViewer()}
+                  className="shrink-0 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+                >
+                  Open log viewer
+                </button>
+              </div>
+            </section>
+          )}
+              </>
+            )}
+            {activeSection === 'about' && (
+              <>
           {/* App Version & GitHub Update Check */}
           <section className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
             <div className="flex items-center gap-2 text-[var(--text-muted)]">
@@ -985,7 +1678,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
           </section>
-
+              </>
+            )}
+          </form>
+        </div>
           {feedback && (
             <div className="text-[12.5px] font-medium text-[var(--status-ok)]">
               {feedback}
@@ -1002,14 +1698,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               Close
             </button>
             <button
-              type="submit"
+              type="button"
+              onClick={() => void handleSavePathsAndToken()}
               disabled={saving}
               className="px-4 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[12.5px] font-semibold text-[var(--accent-fg)]"
             >
               {saving ? 'Saving...' : 'Save Settings'}
             </button>
           </div>
-        </form>
       </div>
     </div>
   );

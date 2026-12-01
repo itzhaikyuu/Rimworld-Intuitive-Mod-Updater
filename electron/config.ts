@@ -1,24 +1,24 @@
 import { app } from 'electron';
+import { findRimWorldExe } from './rimWorldExe';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { mergeStoredConfig } from './configMerge';
+import { getRimWorldGameCandidates } from './steamPaths';
+import { getNonSteamRimWorldCandidates, isRimWorldInstall } from './gameInstallPaths';
+import type { GameInstallDetection } from '../src/types/mods';
 
-export type ThemeId =
-  | 'dark'
-  | 'light'
-  | 'fallout-pipboy'
-  | 'fallout-vaulttec'
-  | 'fallout-mojave'
-  | 'skyrim-nord'
-  | 'skyrim-daedric'
-  | 'rimworld-rim'
-  | 'rimworld-archotech';
+// The theme list lives in one place; this re-export keeps the main-process
+// imports stable without keeping a second copy of the ids.
+import type { ThemeId } from '../src/types/mods';
+export type { ThemeId };
 
 export type InstanceBackendMode = 'auto' | 'rimsort' | 'rimpy' | 'standalone';
 
 export interface StoredAppConfig {
   modsFolderPath: string;
   modsConfigPath: string;
+  rimWorldExePath: string;
   steamCmdPath: string;
   theme: ThemeId;
   githubToken: string;
@@ -28,15 +28,28 @@ export interface StoredAppConfig {
   activeInstanceId: string;
   instancesFolder: string;
   instanceBackend: InstanceBackendMode;
+  /**
+   * Keep RimPy's config.ini pointing at the active instance, so it can still be
+   * used as a sorter. RimPy owns no instances, so this is independent of
+   * `instanceBackend`.
+   */
+  syncRimPyConfig?: boolean;
   autoProvisionInstances: boolean;
   hasCompletedSetup: boolean;
   showCollabProjects?: boolean;
+  /** Set once the user has answered the one-time sorter import question. */
+  sorterImportPromptSeen?: boolean;
   language?: 'en' | 'zh' | 'ru' | 'es' | 'de' | 'ja';
+  /** packageId (lowercase) -> version the user pinned; those mods skip updates. */
+  modVersionLocks?: Record<string, string>;
+  /** User accepted that one-line-behind mods may misbehave. */
+  hideOlderVersionWarnings?: boolean;
 }
 
 export interface PublicAppConfig {
   modsFolderPath: string;
   modsConfigPath: string;
+  rimWorldExePath: string;
   steamCmdPath: string;
   theme: ThemeId;
   backupUpdatedMods: boolean;
@@ -47,25 +60,22 @@ export interface PublicAppConfig {
   activeInstanceId: string;
   instancesFolder: string;
   instanceBackend: InstanceBackendMode;
+  syncRimPyConfig: boolean;
   autoProvisionInstances: boolean;
   hasCompletedSetup: boolean;
   showCollabProjects?: boolean;
+  /** Set once the user has answered the one-time sorter import question. */
+  sorterImportPromptSeen?: boolean;
   language?: 'en' | 'zh' | 'ru' | 'es' | 'de' | 'ja';
+  modVersionLocks: Record<string, string>;
+  hideOlderVersionWarnings: boolean;
 }
 
-const VALID_THEMES = new Set<ThemeId>([
-  'dark',
-  'light',
-  'fallout-pipboy',
-  'fallout-vaulttec',
-  'fallout-mojave',
-  'skyrim-nord',
-  'skyrim-daedric',
-  'rimworld-rim',
-  'rimworld-archotech',
-]);
-
 export function getUserDataDir(): string {
+  // Lets a test (or a portable run) point RIMU at an isolated profile so a
+  // first-launch run never touches the real one.
+  const override = process.env.RIMU_USER_DATA?.trim();
+  if (override) return path.resolve(override);
   return app.getPath('userData');
 }
 
@@ -73,31 +83,77 @@ export function getConfigFilePath(): string {
   return path.join(getUserDataDir(), 'config.json');
 }
 
-export function detectDefaultModsFolder(): string {
-  const steamCandidates = [
-    'C:\\Program Files (x86)\\Steam\\steamapps\\common\\RimWorld\\Mods',
-    'C:\\Program Files\\Steam\\steamapps\\common\\RimWorld\\Mods',
-    'D:\\SteamLibrary\\steamapps\\common\\RimWorld\\Mods',
-    'E:\\SteamLibrary\\steamapps\\common\\RimWorld\\Mods',
-    'F:\\SteamLibrary\\steamapps\\common\\RimWorld\\Mods',
-  ];
-
-  for (const candidate of steamCandidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-    const parentRimWorld = path.dirname(candidate);
-    if (fs.existsSync(path.join(parentRimWorld, 'RimWorldWin64.exe'))) {
-      return candidate;
-    }
+/**
+ * First RimWorld install found in the user's own Steam libraries. Nothing is
+ * assumed about drive letters or install locations.
+ */
+export function detectDefaultRimWorldGameFolder(): string {
+  // Startup-safe: only Steam's small library files are read. A candidate counts
+  // only when it really holds the game, so a leftover Steam folder with no
+  // install in it is never reported as detected. The registry/GOG probe lives
+  // in `detectGameInstall` because it spawns processes.
+  for (const candidate of getRimWorldGameCandidates()) {
+    if (isRimWorldInstall(candidate)) return candidate;
   }
+  return '';
+}
 
+/**
+ * Finds the game for a user-facing "auto-detect" action: Steam libraries plus
+ * the registry/GOG probe. Async because that probe runs `reg`; never call it
+ * from the startup path.
+ */
+export async function detectGameInstall(): Promise<GameInstallDetection | null> {
+  const candidates = [
+    ...getRimWorldGameCandidates(),
+    ...(await getNonSteamRimWorldCandidates()),
+  ];
+  const gameFolder = candidates.find(isRimWorldInstall);
+  if (!gameFolder) return null;
+  return {
+    gameFolder,
+    modsFolderPath: path.join(gameFolder, 'Mods'),
+    exePath: rimWorldExeIn(gameFolder),
+  };
+}
+
+function rimWorldExeIn(gameFolder: string): string {
+  if (process.platform === 'darwin') {
+    return path.join(gameFolder, 'Contents', 'MacOS', 'RimWorld');
+  }
+  if (process.platform === 'win32') {
+    // 1.6: RimWorldWin64.exe, 1.7: RimWorld.exe
+    return findRimWorldExe(gameFolder);
+  }
+  return path.join(gameFolder, 'RimWorldLinux');
+}
+
+export function detectDefaultModsFolder(): string {
+  const gameFolder = detectDefaultRimWorldGameFolder();
+  if (gameFolder) return path.join(gameFolder, 'Mods');
   return path.join(getUserDataDir(), 'RimWorld', 'Mods');
+}
+
+/**
+ * Best guess at the game executable: the Mods folder lives inside the game
+ * install, so its parent is the game root.
+ */
+export function detectDefaultRimWorldExe(): string {
+  const gameFolder = detectDefaultRimWorldGameFolder();
+  if (!gameFolder) return '';
+  return rimWorldExeIn(gameFolder);
+}
+
+/** Uses the configured executable, falling back to the detected location. */
+export function resolveRimWorldExePath(configured?: string): string {
+  const trimmed = configured?.trim();
+  if (trimmed) return trimmed;
+  return detectDefaultRimWorldExe();
 }
 
 export function getDefaultInstancesFolder(): string {
   try {
-    return path.join(app.getPath('documents'), 'RimWorld Mod Updater', 'Instances');
+    return path.join(app.getPath('documents'), 'RIMU', 'Instances');
   } catch {
     return path.join(getUserDataDir(), 'instances');
   }
@@ -107,7 +163,10 @@ export function getDefaultConfig(): StoredAppConfig {
   return {
     modsFolderPath: detectDefaultModsFolder(),
     modsConfigPath: '',
-    steamCmdPath: 'C:\\steamcmd\\steamcmd.exe',
+    rimWorldExePath: detectDefaultRimWorldExe(),
+    // Empty means "find or install it for me"; no machine-specific path is
+    // baked into a fresh config.
+    steamCmdPath: '',
     theme: 'dark',
     githubToken: '',
     backupUpdatedMods: true,
@@ -115,9 +174,13 @@ export function getDefaultConfig(): StoredAppConfig {
     instanceMode: false,
     activeInstanceId: '',
     instancesFolder: getDefaultInstancesFolder(),
-    instanceBackend: 'auto',
+    instanceBackend: 'standalone',
+    syncRimPyConfig: false,
     autoProvisionInstances: true,
     hasCompletedSetup: false,
+    sorterImportPromptSeen: false,
+    modVersionLocks: {},
+    hideOlderVersionWarnings: false,
   };
 }
 
@@ -128,81 +191,88 @@ export async function ensureDir(dirPath: string): Promise<void> {
 export async function writeConfig(cfg: StoredAppConfig): Promise<void> {
   const userDataDir = getUserDataDir();
   await ensureDir(userDataDir);
-  await fsp.writeFile(getConfigFilePath(), JSON.stringify(cfg, null, 2), 'utf-8');
+  const configFile = getConfigFilePath();
+  const tempFile = `${configFile}.tmp`;
+  // Write to a temp file first so an interrupted write can never leave a
+  // half-written config.json behind.
+  await fsp.writeFile(tempFile, JSON.stringify(cfg, null, 2), 'utf-8');
+  await fsp.rename(tempFile, configFile);
+}
+
+function isErrnoException(err: unknown): err is NodeJS.ErrnoException {
+  return err instanceof Error && 'code' in err;
+}
+
+async function quarantineCorruptConfig(configFile: string): Promise<void> {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  await fsp.rename(configFile, `${configFile}.corrupt-${stamp}`);
+}
+
+async function ensureModsFolderQuietly(folderPath: string): Promise<void> {
+  // Folder creation is a best-effort side effect of reading the config. It
+  // must never cause the user's settings to be discarded (e.g. a disconnected
+  // network drive would otherwise reset config.json to defaults).
+  try {
+    await ensureDir(folderPath);
+  } catch (err) {
+    console.warn(
+      `[config] Could not create mods folder "${folderPath}":`,
+      (err as Error).message
+    );
+  }
 }
 
 export async function readConfig(): Promise<StoredAppConfig> {
   const defaults = getDefaultConfig();
   const configFile = getConfigFilePath();
 
+  let raw: string;
   try {
-    const raw = await fsp.readFile(configFile, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<StoredAppConfig>;
-    const merged: StoredAppConfig = {
-      modsFolderPath:
-        typeof parsed.modsFolderPath === 'string' && parsed.modsFolderPath.trim()
-          ? parsed.modsFolderPath.trim()
-          : defaults.modsFolderPath,
-      modsConfigPath:
-        typeof parsed.modsConfigPath === 'string' ? parsed.modsConfigPath.trim() : '',
-      steamCmdPath:
-        typeof parsed.steamCmdPath === 'string' && parsed.steamCmdPath.trim()
-          ? parsed.steamCmdPath.trim()
-          : defaults.steamCmdPath,
-      theme: VALID_THEMES.has(parsed.theme as ThemeId)
-        ? (parsed.theme as ThemeId)
-        : 'dark',
-      githubToken: typeof parsed.githubToken === 'string' ? parsed.githubToken : '',
-      backupUpdatedMods:
-        typeof parsed.backupUpdatedMods === 'boolean'
-          ? parsed.backupUpdatedMods
-          : true,
-      autoDownloadDependencies:
-        typeof parsed.autoDownloadDependencies === 'boolean'
-          ? parsed.autoDownloadDependencies
-          : true,
-      instanceMode:
-        typeof parsed.instanceMode === 'boolean' ? parsed.instanceMode : false,
-      activeInstanceId:
-        typeof parsed.activeInstanceId === 'string'
-          ? parsed.activeInstanceId.trim()
-          : '',
-      instancesFolder:
-        typeof parsed.instancesFolder === 'string' && parsed.instancesFolder.trim()
-          ? parsed.instancesFolder.trim()
-          : defaults.instancesFolder,
-      instanceBackend:
-        parsed.instanceBackend === 'rimsort' ||
-        parsed.instanceBackend === 'rimpy' ||
-        parsed.instanceBackend === 'standalone' ||
-        parsed.instanceBackend === 'auto'
-          ? parsed.instanceBackend
-          : 'auto',
-      autoProvisionInstances:
-        typeof parsed.autoProvisionInstances === 'boolean'
-          ? parsed.autoProvisionInstances
-          : true,
-      hasCompletedSetup:
-        typeof parsed.hasCompletedSetup === 'boolean'
-          ? parsed.hasCompletedSetup
-          : false,
-      showCollabProjects:
-        typeof parsed.showCollabProjects === 'boolean'
-          ? parsed.showCollabProjects
-          : false,
-      language:
-        typeof parsed.language === 'string' &&
-        ['en', 'zh', 'ru', 'es', 'de', 'ja'].includes(parsed.language)
-          ? parsed.language
-          : 'en',
-    };
-    await ensureDir(merged.modsFolderPath);
-    return merged;
-  } catch {
-    await ensureDir(defaults.modsFolderPath);
-    await writeConfig(defaults);
+    raw = await fsp.readFile(configFile, 'utf-8');
+  } catch (err) {
+    if (isErrnoException(err) && err.code === 'ENOENT') {
+      // Genuine first run (or the user deleted their config): seed defaults.
+      await ensureModsFolderQuietly(defaults.modsFolderPath);
+      await writeConfig(defaults).catch((writeErr) => {
+        console.warn('[config] Could not create default config:', writeErr);
+      });
+      return defaults;
+    }
+
+    // The file exists but cannot be read right now (permissions, locked file,
+    // I/O error). Return defaults in memory, but never overwrite the file:
+    // the user's real settings may still be intact.
+    console.warn('[config] Could not read config; using in-memory defaults:', err);
     return defaults;
   }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    // Corrupt JSON: keep a copy for recovery instead of silently losing it.
+    console.warn('[config] config.json is corrupt; quarantining it:', err);
+    let quarantined = false;
+    try {
+      await quarantineCorruptConfig(configFile);
+      quarantined = true;
+    } catch (renameErr) {
+      console.warn('[config] Could not quarantine corrupt config:', renameErr);
+    }
+    if (!quarantined && fs.existsSync(configFile)) {
+      // Do not overwrite a file we failed to preserve.
+      return defaults;
+    }
+    await ensureModsFolderQuietly(defaults.modsFolderPath);
+    await writeConfig(defaults).catch((writeErr) => {
+      console.warn('[config] Could not write default config:', writeErr);
+    });
+    return defaults;
+  }
+
+  const merged = mergeStoredConfig(parsed, defaults);
+  await ensureModsFolderQuietly(merged.modsFolderPath);
+  return merged;
 }
 
 export function sanitizePublicConfig(cfg: StoredAppConfig): PublicAppConfig {
@@ -216,6 +286,7 @@ export function sanitizePublicConfig(cfg: StoredAppConfig): PublicAppConfig {
   return {
     modsFolderPath: cfg.modsFolderPath,
     modsConfigPath: cfg.modsConfigPath,
+    rimWorldExePath: resolveRimWorldExePath(cfg.rimWorldExePath),
     steamCmdPath: cfg.steamCmdPath,
     theme: cfg.theme,
     backupUpdatedMods: cfg.backupUpdatedMods,
@@ -226,10 +297,14 @@ export function sanitizePublicConfig(cfg: StoredAppConfig): PublicAppConfig {
     activeInstanceId: cfg.activeInstanceId,
     instancesFolder: cfg.instancesFolder,
     instanceBackend: cfg.instanceBackend,
+    syncRimPyConfig: cfg.syncRimPyConfig ?? false,
     autoProvisionInstances: cfg.autoProvisionInstances,
     hasCompletedSetup: cfg.hasCompletedSetup,
     showCollabProjects: cfg.showCollabProjects,
+    sorterImportPromptSeen: cfg.sorterImportPromptSeen ?? false,
     language: cfg.language ?? 'en',
+    modVersionLocks: cfg.modVersionLocks ?? {},
+    hideOlderVersionWarnings: cfg.hideOlderVersionWarnings ?? false,
   };
 }
 
@@ -262,8 +337,7 @@ export async function resolveRimWorldModsFolder(rawInput: string): Promise<{
   let targetPath = normalized;
 
   if (exists) {
-    const exePath = path.join(normalized, 'RimWorldWin64.exe');
-    if (fs.existsSync(exePath)) {
+    if (findRimWorldExe(normalized)) {
       autoResolvedFromExe = true;
       targetPath = path.join(normalized, 'Mods');
     }

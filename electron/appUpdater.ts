@@ -1,10 +1,24 @@
 import { app } from 'electron';
 import { spawn } from 'node:child_process';
+import { getInstallerArgs } from './installerArgs';
+import { pickReleaseAsset, type InstallKind } from './releaseAssets';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import {
+  findLatestYmlFile,
+  isTrustedUpdateUrl,
+  normalizeAssetName,
+  parseLatestYml,
+  resolveExpectedChecksum,
+  verifyUpdatePayload,
+  type LatestYmlInfo,
+} from './updateVerification';
 
-const GITHUB_LATEST_RELEASE_URL =
-  'https://api.github.com/repos/itzhaikyuu/Rimworld-Intuative-Mod-Updater/releases/latest';
+const RELEASE_OWNER = 'itzhaikyuu';
+const RELEASE_REPO = 'Rimworld-Intuative-Mod-Updater';
+const GITHUB_LATEST_RELEASE_URL = `https://api.github.com/repos/${RELEASE_OWNER}/${RELEASE_REPO}/releases/latest`;
+const LATEST_YML_URL = `https://github.com/${RELEASE_OWNER}/${RELEASE_REPO}/releases/latest/download/latest.yml`;
+const MAX_UPDATE_BYTES = 512 * 1024 * 1024;
 
 export interface AppUpdateCheckResult {
   updateAvailable: boolean;
@@ -13,6 +27,45 @@ export interface AppUpdateCheckResult {
   releaseName: string;
   downloadUrl: string | null;
   releaseUrl: string;
+  /** Release body, shown in the in-app patch notes panel. */
+  releaseNotes: string;
+  releasePublishedAt: string;
+}
+
+interface GithubReleaseJson {
+  tag_name?: string;
+  name?: string;
+  html_url?: string;
+  body?: string;
+  published_at?: string;
+  assets?: Array<{ name?: string; browser_download_url?: string }>;
+}
+
+/** Portable builds are single executables; electron-builder exposes them via env. */
+function isPortableBuild(): boolean {
+  return Boolean(
+    process.env.PORTABLE_EXECUTABLE_FILE || process.env.PORTABLE_EXECUTABLE_DIR
+  );
+}
+
+function installKind(): InstallKind {
+  return isPortableBuild() ? 'portable' : 'setup';
+}
+
+async function fetchLatestRelease(): Promise<GithubReleaseJson | null> {
+  try {
+    const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'RIMU-App-Updater',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as GithubReleaseJson;
+  } catch {
+    return null;
+  }
 }
 
 function normalizeSemver(raw: string): [number, number, number] {
@@ -37,56 +90,168 @@ export async function checkAppUpdate(): Promise<AppUpdateCheckResult> {
     latestVersion: currentVersion,
     releaseName: '',
     downloadUrl: null,
-    releaseUrl:
-      'https://github.com/itzhaikyuu/Rimworld-Intuative-Mod-Updater/releases',
+    releaseUrl: `https://github.com/${RELEASE_OWNER}/${RELEASE_REPO}/releases`,
+    releaseNotes: '',
+    releasePublishedAt: '',
   };
 
+  const json = await fetchLatestRelease();
+  if (!json) return fallback;
+
+  const latestVersion = (json.tag_name || json.name || '').trim();
+  if (!latestVersion) return fallback;
+
+  const asset = pickReleaseAsset(json.assets ?? [], installKind());
+
+  return {
+    updateAvailable: isNewerVersion(latestVersion, currentVersion),
+    currentVersion,
+    latestVersion,
+    releaseName: json.name || latestVersion,
+    downloadUrl: asset?.browser_download_url ?? null,
+    releaseUrl: json.html_url || fallback.releaseUrl,
+    releaseNotes: json.body || '',
+    releasePublishedAt: json.published_at || '',
+  };
+}
+
+async function fetchLatestYml(): Promise<LatestYmlInfo | null> {
   try {
-    const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'User-Agent': 'RIMU-App-Updater',
-      },
-      signal: AbortSignal.timeout(8000),
+    const res = await fetch(LATEST_YML_URL, {
+      headers: { 'User-Agent': 'RIMU-App-Updater' },
+      signal: AbortSignal.timeout(10000),
     });
-    if (!res.ok) return fallback;
-
-    const json = (await res.json()) as {
-      tag_name?: string;
-      name?: string;
-      html_url?: string;
-      assets?: Array<{ name?: string; browser_download_url?: string }>;
-    };
-
-    const latestVersion = (json.tag_name || json.name || '').trim();
-    if (!latestVersion) return fallback;
-
-    const assets = json.assets ?? [];
-    const setupAsset =
-      assets.find(
-        (a) =>
-          a.name?.toLowerCase().includes('setup') &&
-          a.name?.toLowerCase().endsWith('.exe')
-      ) ??
-      assets.find((a) => a.name?.toLowerCase().endsWith('.exe'));
-
-    return {
-      updateAvailable: isNewerVersion(latestVersion, currentVersion),
-      currentVersion,
-      latestVersion,
-      releaseName: json.name || latestVersion,
-      downloadUrl: setupAsset?.browser_download_url ?? null,
-      releaseUrl: json.html_url || fallback.releaseUrl,
-    };
+    if (!res.ok) return null;
+    return parseLatestYml(await res.text());
   } catch {
-    return fallback;
+    return null;
   }
+}
+
+function launchInstaller(installerPath: string): void {
+  // Spawn the installer directly (no shell string) so no part of the path can
+  // be interpreted as a command. `--force-run` is what makes the silent
+  // install relaunch RIMU; without it the app only closes.
+  const args = getInstallerArgs();
+  const child = spawn(installerPath, args, {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  child.unref();
+
+  setTimeout(() => {
+    app.quit();
+  }, 500);
+}
+
+/**
+ * Portable builds cannot be overwritten while running, and they are not
+ * installers. A tiny detached script waits for RIMU to exit, replaces the
+ * portable executable in place, then starts it again.
+ */
+async function launchPortableReplace(newExePath: string): Promise<boolean> {
+  const target = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  if (!target || !newExePath) return false;
+
+  const scriptPath = path.join(
+    path.dirname(newExePath),
+    'rimu-portable-update.cmd'
+  );
+  const script = [
+    '@echo off',
+    'setlocal',
+    `set "TARGET=${target}"`,
+    `set "SOURCE=${newExePath}"`,
+    ':wait',
+    `tasklist /FI "PID eq ${process.pid}" 2>nul | find "${process.pid}" >nul`,
+    'if not errorlevel 1 (',
+    '  timeout /t 1 /nobreak >nul',
+    '  goto wait',
+    ')',
+    'copy /Y "%SOURCE%" "%TARGET%" >nul 2>&1',
+    'if errorlevel 1 (',
+    '  start "" "%SOURCE%"',
+    ') else (',
+    '  start "" "%TARGET%"',
+    ')',
+    'del "%~f0"',
+  ].join('\r\n');
+
+  await fsp.writeFile(scriptPath, script, 'utf8');
+  const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', scriptPath], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  child.unref();
+
+  setTimeout(() => {
+    app.quit();
+  }, 500);
+  return true;
 }
 
 export async function downloadAndInstallAppUpdate(
   downloadUrl: string
 ): Promise<{ ok: boolean; error?: string }> {
   try {
+    if (!isTrustedUpdateUrl(downloadUrl)) {
+      return {
+        ok: false,
+        error:
+          'Refusing to install an update from an untrusted URL (only HTTPS GitHub release assets are allowed).',
+      };
+    }
+
+    const latestYml = await fetchLatestYml();
+    const portableBuild = isPortableBuild();
+    let expected: { sha512?: string; size?: number } | null = null;
+
+    if (latestYml) {
+      // latest.yml only lists NSIS artifacts, so a portable build must match
+      // its exact entry instead of falling back to the setup checksum.
+      const file = portableBuild
+        ? (latestYml.files.find(
+            (entry) =>
+              normalizeAssetName(entry.url) === normalizeAssetName(downloadUrl)
+          ) ?? null)
+        : findLatestYmlFile(latestYml, downloadUrl);
+      if (!portableBuild || file) {
+        const resolved = resolveExpectedChecksum(latestYml, file);
+        if (!resolved.sha512) {
+          return {
+            ok: false,
+            error:
+              'The release does not publish a SHA-512 checksum for this update; refusing to run it.',
+          };
+        }
+        expected = resolved;
+      }
+    }
+
+    if (!latestYml || expected === null) {
+      // Older releases were published without latest.yml, and portable builds
+      // are not listed in it. Only accept the exact URL of the matching asset
+      // in the latest GitHub release, so the renderer cannot point us at an
+      // arbitrary executable.
+      const release = await fetchLatestRelease();
+      const asset = pickReleaseAsset(release?.assets ?? [], installKind());
+      if (
+        !asset?.browser_download_url ||
+        asset.browser_download_url !== downloadUrl
+      ) {
+        return {
+          ok: false,
+          error:
+            'No SHA-512 checksum is published for this update and the URL does not match the latest release installer; refusing to run it.',
+        };
+      }
+      console.warn(
+        '[appUpdater] No latest.yml entry for this download; falling back to exact latest-release URL matching without checksum verification.'
+      );
+    }
+
     const res = await fetch(downloadUrl, {
       headers: { 'User-Agent': 'RIMU-App-Updater' },
       signal: AbortSignal.timeout(120000),
@@ -95,40 +260,49 @@ export async function downloadAndInstallAppUpdate(
       return { ok: false, error: `Download failed (${res.status})` };
     }
 
-    const arrayBuffer = await res.arrayBuffer();
-    const installerPath = path.join(
-      app.getPath('temp'),
-      'RIMU-Setup-Update.exe'
-    );
-    await fsp.writeFile(installerPath, Buffer.from(arrayBuffer));
-
-    const currentExe = process.execPath;
-    if (process.platform === 'win32') {
-      const child = spawn(
-        'cmd.exe',
-        [
-          '/c',
-          `timeout /t 1 /nobreak >nul && "${installerPath}" /S && start "" "${currentExe}"`,
-        ],
-        {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true,
-        }
-      );
-      child.unref();
-    } else {
-      const child = spawn(installerPath, ['/S'], {
-        detached: true,
-        stdio: 'ignore',
-      });
-      child.unref();
+    const declaredSize = Number(res.headers.get('content-length') ?? '');
+    if (Number.isFinite(declaredSize) && declaredSize > MAX_UPDATE_BYTES) {
+      return {
+        ok: false,
+        error: `Update is unexpectedly large (${declaredSize} bytes); aborted.`,
+      };
     }
 
-    setTimeout(() => {
-      app.quit();
-    }, 300);
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.byteLength > MAX_UPDATE_BYTES) {
+      return { ok: false, error: 'Update download exceeded the size limit; aborted.' };
+    }
 
+    const verification = expected
+      ? verifyUpdatePayload(buffer, expected)
+      : ({ ok: true } as const);
+    if (!verification.ok) {
+      return { ok: false, error: verification.reason };
+    }
+
+    const updateDir = path.join(app.getPath('userData'), 'updates');
+    await fsp.mkdir(updateDir, { recursive: true });
+    const portable = isPortableBuild();
+    const downloadedPath = path.join(
+      updateDir,
+      portable ? 'RIMU-Portable-Update.exe' : 'RIMU-Setup-Update.exe'
+    );
+    await fsp.rm(downloadedPath, { force: true });
+    await fsp.writeFile(downloadedPath, buffer);
+
+    if (portable) {
+      const started = await launchPortableReplace(downloadedPath);
+      if (!started) {
+        return {
+          ok: false,
+          error:
+            'Could not start the portable update helper. Run the downloaded file manually.',
+        };
+      }
+      return { ok: true };
+    }
+
+    launchInstaller(downloadedPath);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: (err as Error).message };

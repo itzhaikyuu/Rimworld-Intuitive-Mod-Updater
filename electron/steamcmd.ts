@@ -11,9 +11,44 @@ import type {
 } from '../src/types/mods';
 import { ensureDir, readConfig, writeConfig } from './config';
 import { resolveEffectivePaths } from './instances';
-import { installStagingModToModsFolder, readModAboutXml } from './mods';
+import { writeModActiveToModsConfig } from './modsConfigXml';
+import { buildDependencySkipResult } from './dependencySkip';
+import {
+  findInstalledWorkshopMod,
+  findModFolderByPackageId,
+  installStagingModToModsFolder,
+  readModAboutXml,
+} from './mods';
+import {
+  isNumericFolderName,
+  pickModFolderName,
+  sanitizeModFolderName,
+} from './modFolderName';
 
 const execFileAsync = promisify(execFile);
+
+/**
+ * Only one SteamCMD process may touch the staging folder at a time.
+ *
+ * Two clients sharing one `-force_install_dir` corrupt each other's download
+ * state and surface as "Download item failed (Failure)", so modpack installs,
+ * the download queue and the updater queue behind this lock.
+ */
+let steamCmdLock: Promise<void> = Promise.resolve();
+
+async function withSteamCmdLock<T>(task: () => Promise<T>): Promise<T> {
+  const previous = steamCmdLock;
+  let release: () => void = () => {};
+  steamCmdLock = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+  }
+}
 
 const STEAMCMD_ZIP_URL =
   'https://client-update.steamstatic.com/installer/steamcmd.zip';
@@ -29,19 +64,25 @@ export function getSteamCmdCandidatePaths(savedPath: string): string[] {
 
   if (savedPath) pushUnique(savedPath);
 
-  pushUnique('C:\\steamcmd\\steamcmd.exe');
-  pushUnique('C:\\Program Files (x86)\\SteamCMD\\steamcmd.exe');
-  pushUnique('C:\\Program Files\\SteamCMD\\steamcmd.exe');
+  // RIMU's own copy first: it needs no administrator rights and is never tied
+  // to a drive letter. Everything else is a guess based on this machine's
+  // environment, not a fixed path.
+  pushUnique(path.join(app.getPath('userData'), 'steamcmd', 'steamcmd.exe'));
 
-  if (fs.existsSync('D:\\')) {
-    pushUnique('D:\\steamcmd\\steamcmd.exe');
+  const systemDrive = process.env.SystemDrive || '';
+  if (systemDrive) {
+    pushUnique(path.join(systemDrive + path.sep, 'steamcmd', 'steamcmd.exe'));
   }
-
+  for (const root of [
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    process.env.ProgramW6432,
+  ]) {
+    if (root) pushUnique(path.join(root, 'SteamCMD', 'steamcmd.exe'));
+  }
   if (process.env.LOCALAPPDATA) {
     pushUnique(path.join(process.env.LOCALAPPDATA, 'SteamCMD', 'steamcmd.exe'));
   }
-
-  pushUnique(path.join(app.getPath('userData'), 'steamcmd', 'steamcmd.exe'));
 
   return candidates;
 }
@@ -64,6 +105,33 @@ export async function detectExistingSteamCmd(savedPath: string): Promise<{
   return { foundPath: null, checkedPaths: candidates };
 }
 
+/**
+ * Forgets one item in the staging folder.
+ *
+ * Deleting only `content/294100/<id>` leaves Steam's `appworkshop_294100.acf`
+ * claiming the item is installed with a recorded manifest, and from then on
+ * SteamCMD answers `ERROR! Download item <id> failed (Failure)` on every retry
+ * instead of downloading again. The manifest is regenerated on the next run, so
+ * it is removed together with the content.
+ */
+async function resetStagingItem(
+  stagingDir: string,
+  contentDir: string
+): Promise<void> {
+  await fsp.rm(contentDir, { recursive: true, force: true }).catch(() => {});
+  await fsp
+    .rm(path.join(stagingDir, 'steamapps', 'workshop', 'appworkshop_294100.acf'), {
+      force: true,
+    })
+    .catch(() => {});
+  await fsp
+    .rm(path.join(stagingDir, 'steamapps', 'workshop', 'temp'), {
+      recursive: true,
+      force: true,
+    })
+    .catch(() => {});
+}
+
 async function isDirWritable(dirPath: string): Promise<boolean> {
   try {
     await ensureDir(dirPath);
@@ -81,16 +149,18 @@ async function resolveSteamCmdInstallTarget(): Promise<{
   exe: string;
   usedFallback: boolean;
 }> {
-  const defaultDir = 'C:\\steamcmd';
-  if (await isDirWritable(defaultDir)) {
+  // RIMU installs its own SteamCMD inside its user data folder, so updating
+  // SteamCMD never needs an elevated prompt or a specific drive.
+  const managedDir = path.join(app.getPath('userData'), 'steamcmd');
+  if (await isDirWritable(managedDir)) {
     return {
-      dir: defaultDir,
-      exe: path.join(defaultDir, 'steamcmd.exe'),
+      dir: managedDir,
+      exe: path.join(managedDir, 'steamcmd.exe'),
       usedFallback: false,
     };
   }
 
-  const fallbackDir = path.join(app.getPath('userData'), 'steamcmd');
+  const fallbackDir = path.join(app.getPath('temp'), 'rimu-steamcmd');
   await ensureDir(fallbackDir);
   return {
     dir: fallbackDir,
@@ -192,7 +262,7 @@ export async function runSteamCmdAutoSetup(
     if (target.usedFallback) {
       emit({
         type: 'log',
-        line: `C:\\steamcmd not writable; using user-writable fallback ${target.dir}`,
+        line: `The RIMU folder is not writable; installing SteamCMD in ${target.dir}`,
       });
     }
 
@@ -304,6 +374,7 @@ export async function downloadWorkshopModWithSteamCmd(params: {
   workshopId: string;
   targetFolder?: string;
   backupUpdatedMods?: boolean;
+  skipIfInstalled?: boolean;
   onProgress: (event: SteamCmdDownloadProgressEvent) => void;
 }): Promise<SteamCmdDownloadResult> {
   const { queueItemId, workshopId, onProgress } = params;
@@ -317,14 +388,39 @@ export async function downloadWorkshopModWithSteamCmd(params: {
     };
   }
 
+  const explicitTargetFolder = params.targetFolder?.trim() || '';
+
+  // Auto-queued dependencies are only queued because the queue believed they
+  // were missing. Check the filesystem before touching config or SteamCMD, so a
+  // stale renderer scan can never download Harmony a second time.
+  if (params.skipIfInstalled && explicitTargetFolder) {
+    const skipped = await buildDependencySkipResult({
+      queueItemId,
+      workshopId: cleanId,
+      modsFolderPath: explicitTargetFolder,
+      onProgress,
+    });
+    if (skipped) return skipped;
+  }
+
   const cfg = await readConfig();
   const effectivePaths = await resolveEffectivePaths(cfg);
-  const modsFolderPath =
-    params.targetFolder?.trim() || effectivePaths.modsFolderPath;
+  const modsFolderPath = explicitTargetFolder || effectivePaths.modsFolderPath;
   const backupUpdatedMods =
     typeof params.backupUpdatedMods === 'boolean'
       ? params.backupUpdatedMods
       : cfg.backupUpdatedMods;
+
+  // Same check for callers that rely on the configured mods folder.
+  if (params.skipIfInstalled) {
+    const skipped = await buildDependencySkipResult({
+      queueItemId,
+      workshopId: cleanId,
+      modsFolderPath,
+      onProgress,
+    });
+    if (skipped) return skipped;
+  }
 
   let steamCmdExe = cfg.steamCmdPath;
   if (!steamCmdExe || !fs.existsSync(steamCmdExe)) {
@@ -333,12 +429,37 @@ export async function downloadWorkshopModWithSteamCmd(params: {
       steamCmdExe = detected.foundPath;
       await writeConfig({ ...cfg, steamCmdPath: steamCmdExe });
     } else {
-      return {
-        ok: false,
+      // A first download should just work: install SteamCMD into RIMU's own
+      // folder and carry on, instead of sending the user to Settings.
+      onProgress({
+        queueItemId,
         workshopId: cleanId,
-        error:
-          'steamcmd.exe was not found. Open Settings and click Auto-Detect or browse to steamcmd.exe.',
-      };
+        progress: 5,
+        statusText: 'Setting up SteamCMD...',
+        logLine: 'SteamCMD was not found, so RIMU is installing its own copy.',
+        level: 'info',
+      });
+      const installedPath = await runSteamCmdAutoSetup((event) => {
+        onProgress({
+          queueItemId,
+          workshopId: cleanId,
+          progress: 5,
+          logLine:
+            event.type === 'log'
+              ? event.line
+              : `${event.label ?? 'Setting up SteamCMD'}...`,
+          level: 'info',
+        });
+      });
+      if (!installedPath) {
+        return {
+          ok: false,
+          workshopId: cleanId,
+          error:
+            'SteamCMD could not be installed automatically. Open Settings, then Auto-Detect or browse to steamcmd.exe.',
+        };
+      }
+      steamCmdExe = installedPath;
     }
   }
 
@@ -354,8 +475,8 @@ export async function downloadWorkshopModWithSteamCmd(params: {
     cleanId
   );
 
-  // Clean previous staging folder for this item so we verify fresh output
-  await fsp.rm(expectedContentDir, { recursive: true, force: true });
+  // Clean this item's staging state so we verify fresh output.
+  await resetStagingItem(stagingDir, expectedContentDir);
 
   const args = [
     '+force_install_dir',
@@ -378,13 +499,20 @@ export async function downloadWorkshopModWithSteamCmd(params: {
     level: 'info',
   });
 
-  const execResult = await new Promise<{
+  const runAttempt = (): Promise<{
     code: number | null;
     errorMessage?: string;
     outputLines: string[];
-  }>((resolve) => {
+    sawSuccess: boolean;
+    sawFailure: string;
+  }> =>
+    new Promise((resolve) => {
     const outputLines: string[] = [];
     let currentProgress = 15;
+    let sawSuccess = false;
+    let sawFailure = '';
+    let currentDownloadedBytes = 0;
+    let currentTotalBytes = 0;
 
     const child = spawn(steamCmdExe, args, {
       cwd: path.dirname(steamCmdExe),
@@ -406,9 +534,21 @@ export async function downloadWorkshopModWithSteamCmd(params: {
           currentProgress = Math.max(currentProgress, 50);
         } else if (lower.includes('success. downloaded item')) {
           currentProgress = Math.max(currentProgress, 85);
+          sawSuccess = true;
+        } else if (
+          lower.includes('error! download item') ||
+          lower.includes('failed (failure)') ||
+          lower.includes('no connection') ||
+          lower.includes('failed to download')
+        ) {
+          sawFailure = line;
         }
 
-        const pctMatch = line.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+        // SteamCMD prints "progress: 44.60 (1234567 / 2768291)" while it
+        // downloads; older builds use a plain percentage.
+        const pctMatch =
+          line.match(/progress:\s*(\d{1,3}(?:\.\d+)?)\s*(?:%|\()/i) ??
+          line.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
         if (pctMatch) {
           const parsedPct = Math.round(Number(pctMatch[1]));
           if (parsedPct > 0 && parsedPct <= 100) {
@@ -419,6 +559,16 @@ export async function downloadWorkshopModWithSteamCmd(params: {
           }
         }
 
+        const bytesMatch = line.match(/\((\d+)\s*\/\s*(\d+)\)/);
+        if (bytesMatch) {
+          const done = Number(bytesMatch[1]);
+          const total = Number(bytesMatch[2]);
+          if (Number.isFinite(done) && Number.isFinite(total) && total >= done) {
+            currentDownloadedBytes = done;
+            currentTotalBytes = total;
+          }
+        }
+
         onProgress({
           queueItemId,
           workshopId: cleanId,
@@ -426,6 +576,8 @@ export async function downloadWorkshopModWithSteamCmd(params: {
           statusText: 'Downloading via SteamCMD...',
           logLine: line,
           level: lower.includes('error') || lower.includes('failed') ? 'warn' : 'info',
+          downloadedBytes: currentDownloadedBytes || undefined,
+          totalBytes: currentTotalBytes || undefined,
         });
       }
     };
@@ -438,12 +590,47 @@ export async function downloadWorkshopModWithSteamCmd(params: {
         code: 1,
         errorMessage: err.message,
         outputLines,
+        sawSuccess,
+        sawFailure,
       });
     });
 
     child.on('close', (code) => {
-      resolve({ code, outputLines });
+      resolve({ code, outputLines, sawSuccess, sawFailure });
     });
+  });
+
+  // A Workshop download that Steam itself reports as failed (network blip,
+  // Steam outage, half-written depot) still exits with code 0 and leaves a
+  // folder behind. Retrying is the difference between a clear failure and a
+  // "no About/About.xml" error on a mod that is perfectly fine.
+  const execResult = await withSteamCmdLock(async () => {
+    let attempt = await runAttempt();
+    // Steam answers "(Failure)" for transient CDN/rate-limit blips that clear
+    // up on their own, so back off far enough for that to happen instead of
+    // hammering it twice a second.
+    const retryDelays = [5000, 20000, 60000];
+    for (const [index, delayMs] of retryDelays.entries()) {
+      // A SteamCMD binary that cannot be spawned will not start on a retry.
+      if (attempt.errorMessage) break;
+      if (attempt.sawSuccess && !attempt.sawFailure) break;
+      onProgress({
+        queueItemId,
+        workshopId: cleanId,
+        progress: 10,
+        statusText: `Steam download failed — retrying in ${Math.round(
+          delayMs / 1000
+        )}s (${index + 2}/${retryDelays.length + 1})...`,
+        logLine: `SteamCMD reported "${
+          attempt.sawFailure || 'no successful download'
+        }" for ${cleanId}; retrying in ${Math.round(delayMs / 1000)}s...`,
+        level: 'warn',
+      });
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await resetStagingItem(stagingDir, expectedContentDir);
+      attempt = await runAttempt();
+    }
+    return attempt;
   });
 
   if (execResult.errorMessage) {
@@ -454,17 +641,80 @@ export async function downloadWorkshopModWithSteamCmd(params: {
     };
   }
 
-  if (!fs.existsSync(expectedContentDir)) {
-    const errorLine =
-      [...execResult.outputLines]
-        .reverse()
-        .find((l) => /error|failed|timeout|no connection/i.test(l)) ||
-      `SteamCMD exited with code ${execResult.code ?? 'unknown'} and did not produce ${expectedContentDir}`;
+  const hasStagedAbout = fs.existsSync(
+    path.join(expectedContentDir, 'About', 'About.xml')
+  );
+  if (
+    !fs.existsSync(expectedContentDir) ||
+    !execResult.sawSuccess ||
+    execResult.sawFailure
+  ) {
+    const reason =
+      execResult.sawFailure ||
+      (execResult.sawSuccess
+        ? 'Steam finished, but the downloaded folder is empty'
+        : `SteamCMD exited with code ${execResult.code ?? 'unknown'} before finishing`);
     return {
       ok: false,
       workshopId: cleanId,
-      error: errorLine,
+      error: `Steam could not download ${cleanId} (${reason}) after 4 attempts. Nothing was changed — Steam's Workshop is usually back within a few minutes.`,
     };
+  }
+
+  if (!hasStagedAbout) {
+    return {
+      ok: false,
+      workshopId: cleanId,
+      error: `Workshop item ${cleanId} downloaded, but it has no About/About.xml, so RimWorld would not load it as a mod. Nothing was changed.`,
+    };
+  }
+
+  // Update the folder the mod already lives in, matched by Workshop id first
+  // and by packageId after that: a folder the user (or RimSort) renamed keeps
+  // its name, and no second copy appears under the numeric id.
+  const installed = await findInstalledWorkshopMod(modsFolderPath, cleanId);
+  const stagedAbout = await readModAboutXml(expectedContentDir, cleanId);
+  const packageId = (stagedAbout?.packageId ?? '').trim();
+  const readableName = sanitizeModFolderName(stagedAbout?.name);
+  const takenFolders = await fsp
+    .readdir(modsFolderPath)
+    .catch(() => [] as string[]);
+
+  let installFolder =
+    installed?.folder ??
+    (packageId
+      ? await findModFolderByPackageId(modsFolderPath, packageId)
+      : null) ??
+    '';
+
+  if (!installFolder) {
+    // New mod: use its real name so the folder can be recognised on disk.
+    installFolder = pickModFolderName(readableName || cleanId, takenFolders);
+    if (!installFolder) installFolder = cleanId;
+  } else if (isNumericFolderName(installFolder) && readableName) {
+    // "No more numbers": rename the id-named folder once, in place, provided
+    // the readable name is not already used by a different mod.
+    const nameIsFree = !takenFolders.some(
+      (name) => name.toLowerCase() === readableName.toLowerCase()
+    );
+    if (nameIsFree) {
+      try {
+        await fsp.rename(
+          path.join(modsFolderPath, installFolder),
+          path.join(modsFolderPath, readableName)
+        );
+        onProgress({
+          queueItemId,
+          workshopId: cleanId,
+          progress: 88,
+          logLine: `Renamed mod folder ${installFolder} to ${readableName}`,
+          level: 'info',
+        });
+        installFolder = readableName;
+      } catch {
+        // A locked folder keeps its old name; the update still installs into it.
+      }
+    }
   }
 
   onProgress({
@@ -472,7 +722,7 @@ export async function downloadWorkshopModWithSteamCmd(params: {
     workshopId: cleanId,
     progress: 90,
     statusText: 'Copying mod to RimWorld Mods folder...',
-    logLine: `Copying ${expectedContentDir} -> ${path.join(modsFolderPath, cleanId)}`,
+    logLine: `Copying ${expectedContentDir} -> ${path.join(modsFolderPath, installFolder)}`,
     level: 'info',
   });
 
@@ -480,7 +730,7 @@ export async function downloadWorkshopModWithSteamCmd(params: {
     const { destDir, backedUpPath } = await installStagingModToModsFolder({
       stagingModDir: expectedContentDir,
       modsFolderPath,
-      modId: cleanId,
+      modId: installFolder,
       backupUpdatedMods,
     });
 
@@ -522,6 +772,47 @@ export async function downloadWorkshopModWithSteamCmd(params: {
         level: 'info',
       });
     }
+
+    // The mod is in the active Mods folder now. When "add new downloads to my
+    // load order" is on, it also joins the active load order, so the game loads
+    // it without the user opening RimSort or hunting for ModsConfig.xml.
+    if (aboutInfo?.packageId) {
+      try {
+        const cfg = await readConfig();
+        if (cfg.autoProvisionInstances) {
+          const paths = await resolveEffectivePaths(cfg);
+          if (paths.modsConfigPath) {
+            const loadOrder = await writeModActiveToModsConfig(
+              paths.modsConfigPath,
+              aboutInfo.packageId,
+              true
+            );
+            if (loadOrder.changed) {
+              onProgress({
+                queueItemId,
+                workshopId: cleanId,
+                progress: 99,
+                logLine: `Added ${aboutInfo.packageId} to the load order (${loadOrder.path})`,
+                level: 'info',
+              });
+            }
+          }
+        }
+      } catch (err) {
+        onProgress({
+          queueItemId,
+          workshopId: cleanId,
+          progress: 99,
+          logLine: `Could not add ${aboutInfo.packageId} to the load order: ${
+            (err as Error).message
+          }`,
+          level: 'warn',
+        });
+      }
+    }
+
+    // The mod now lives in the Mods folder, so the staged copy is dead weight.
+    await resetStagingItem(stagingDir, expectedContentDir);
 
     onProgress({
       queueItemId,

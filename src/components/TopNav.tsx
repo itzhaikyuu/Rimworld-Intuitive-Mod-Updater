@@ -1,5 +1,5 @@
 import React from 'react';
-import { ListOrdered, Settings } from 'lucide-react';
+import { ListOrdered, Play, Settings } from 'lucide-react';
 import { MainTab } from '../types/mods';
 import { useTranslation } from '../i18n';
 
@@ -12,15 +12,48 @@ interface TopNavProps {
   activeDownloadCount: number;
   onToggleQueue: () => void;
   onOpenSettings: () => void;
+  onQuickLaunch: () => void;
+  appVersion?: string | null;
+  onOpenPatchNotes?: () => void;
 }
 
 const BASE_NAV_ITEMS: { id: MainTab; label: string }[] = [
   { id: 'updater', label: 'Updater' },
   { id: 'downloader', label: 'Downloader' },
-  { id: 'downloaded', label: 'Downloaded Mods' },
+  { id: 'downloaded', label: 'Installed Mods' },
   { id: 'fcp', label: 'FCP' },
   { id: 'escp', label: 'ESCP' },
 ];
+
+/** The tabs to show for the current mode, shared with the sidebar layout. */
+export function navItemsFor(
+  instanceMode: boolean,
+  showCollabProjects: boolean,
+  labelMap: Record<MainTab, string>
+): { id: MainTab; label: string }[] {
+  const visibleBase = (
+    showCollabProjects
+      ? BASE_NAV_ITEMS
+      : BASE_NAV_ITEMS.filter((item) => item.id !== 'fcp' && item.id !== 'escp')
+  ).map((item) => ({ ...item, label: labelMap[item.id] }));
+  return instanceMode
+    ? [...visibleBase, { id: 'instances' as MainTab, label: labelMap.instances }]
+    : visibleBase;
+}
+
+/** Translated tab list for either navigation component. */
+export function useNavItems(instanceMode: boolean, showCollabProjects: boolean) {
+  const { t } = useTranslation();
+  const labelMap: Record<MainTab, string> = {
+    updater: t('nav.updater'),
+    downloader: t('nav.downloader'),
+    downloaded: t('nav.downloaded'),
+    fcp: t('nav.fcp'),
+    escp: t('nav.escp'),
+    instances: t('nav.instances'),
+  };
+  return navItemsFor(instanceMode, showCollabProjects, labelMap);
+}
 
 export const TopNav: React.FC<TopNavProps> = ({
   activeTab,
@@ -31,52 +64,43 @@ export const TopNav: React.FC<TopNavProps> = ({
   activeDownloadCount,
   onToggleQueue,
   onOpenSettings,
+  onQuickLaunch,
+  appVersion = null,
+  onOpenPatchNotes,
 }) => {
   const { t } = useTranslation();
-  const labelMap: Record<MainTab, string> = {
-    updater: t('nav.updater'),
-    downloader: t('nav.downloader'),
-    downloaded: t('nav.downloaded'),
-    fcp: t('nav.fcp'),
-    escp: t('nav.escp'),
-    instances: t('nav.instances'),
-  };
-  const visibleBase = (showCollabProjects
-    ? BASE_NAV_ITEMS
-    : BASE_NAV_ITEMS.filter((item) => item.id !== 'fcp' && item.id !== 'escp')
-  ).map((item) => ({ ...item, label: labelMap[item.id] }));
-  const navItems = instanceMode
-    ? [...visibleBase, { id: 'instances' as MainTab, label: labelMap.instances }]
-    : visibleBase;
+  const navItems = useNavItems(instanceMode, showCollabProjects);
   return (
     <header className="flex items-center justify-between gap-4 lg:gap-8 px-4 lg:px-6 h-14 bg-[var(--bg-topbar)] border-b border-[var(--border-subtle)] shrink-0">
-      {/* Zone 1: Single-line Brand Title */}
-      <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-        <svg
-          width="22"
-          height="22"
-          viewBox="0 0 24 24"
-          fill="none"
-          aria-hidden="true"
-          className="text-[var(--accent)] shrink-0"
+      {/* Zone 1: Play button (brand logo lives inside it) */}
+      <div className="flex items-center whitespace-nowrap shrink-0">
+        <button
+          type="button"
+          onClick={onQuickLaunch}
+          title={t('nav.play', 'Play RimWorld')}
+          className="inline-flex items-center gap-2 pl-1.5 pr-3.5 py-1.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
-          <polygon
-            points="12,2 21,7 21,17 12,22 3,17 3,7"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            fill="var(--bg-surface-elevated)"
-          />
-          <path
-            d="M12 7v7m0 0l-3.5-3.5M12 14l3.5-3.5M7.5 17h9"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-        <span className="font-display text-[15px] font-semibold tracking-tight text-[var(--text-heading)]">
-          RimWorld Mod Updater
-        </span>
+          <svg
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden="true"
+            className="shrink-0"
+          >
+            <polygon
+              points="12,2 21,7 21,17 12,22 3,17 3,7"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              fill="currentColor"
+              fillOpacity="0.16"
+            />
+            <path d="M10 8.5l6 3.5-6 3.5z" fill="currentColor" />
+          </svg>
+          <span className="font-display text-[14px] font-semibold tracking-tight">
+            {t('nav.play', 'Play')}
+          </span>
+        </button>
       </div>
 
       {/* Zone 2: Main Navigation Tabs */}
@@ -111,6 +135,16 @@ export const TopNav: React.FC<TopNavProps> = ({
 
       {/* Zone 3: Queue & Settings Actions */}
       <div className="flex items-center gap-2 shrink-0">
+        {appVersion && onOpenPatchNotes && (
+          <button
+            type="button"
+            onClick={onOpenPatchNotes}
+            title="Patch notes"
+            className="rounded px-1.5 py-1 font-mono text-[11.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          >
+            v{appVersion.replace(/^v/i, '')}
+          </button>
+        )}
         <button
           type="button"
           onClick={onToggleQueue}

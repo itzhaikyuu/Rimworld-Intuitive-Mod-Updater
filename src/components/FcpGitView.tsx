@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { FcpAvailableMod, FcpInstalledMod } from '../types/mods';
+import { readUiPrefs, writeUiPrefs } from '../utils/uiPrefs';
 
 export interface FcpRateLimitInfo {
   limit: string;
@@ -64,10 +65,21 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
   onRunGitAction,
   onClearLogs,
 }) => {
+  const [confirmMigrate, setConfirmMigrate] = useState<string | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<'installed' | 'available'>(
-    'installed'
+    // Remembered per project, so FCP and ESCP each reopen on their own tab.
+    () => readUiPrefs().collabSubTabs[shortCode] ?? 'installed'
   );
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    writeUiPrefs({
+      collabSubTabs: {
+        ...readUiPrefs().collabSubTabs,
+        [shortCode]: activeSubTab,
+      },
+    });
+  }, [activeSubTab, shortCode]);
   const [logOpen, setLogOpen] = useState(false);
   const logEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -258,14 +270,14 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
       {/* Main Content List */}
       <div className="flex-1 overflow-y-auto px-4 lg:px-6 py-4">
         {loading ? (
-          <div className="py-16 text-center text-[13.5px] text-[var(--text-muted)]">
+          <div className="py-16 px-4 text-center text-[13.5px] text-[var(--text-muted)] break-words">
             Fetching {githubOrgName} repositories and scanning{' '}
-            <span className="font-mono">{modsFolderPath}</span>...
+            <span className="font-mono break-all">{modsFolderPath}</span>...
           </div>
         ) : activeSubTab === 'installed' ? (
           filteredInstalled.length === 0 ? (
             <div className="py-16 text-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6">
-              <p className="text-[14px] font-medium text-[var(--text-heading)]">
+              <p className="text-[14px] font-medium text-[var(--text-heading)] break-words">
                 No {repoPrefix} folders installed in {modsFolderPath}
               </p>
               <p className="text-[12.5px] text-[var(--text-muted)] mt-1">
@@ -292,11 +304,11 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                 return (
                   <div
                     key={mod.name}
-                    className="px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-[var(--bg-surface-hover)] transition-colors"
+                    className="px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-[var(--bg-surface-hover)] transition-colors min-w-0"
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2.5">
-                        <span className="font-display text-[14.5px] font-semibold text-[var(--text-heading)]">
+                        <span className="min-w-0 break-words font-display text-[14.5px] font-semibold text-[var(--text-heading)]">
                           {mod.name}
                         </span>
                         {mod.isGit ? (
@@ -405,20 +417,52 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                             Update
                           </button>
                         </>
+                      ) : confirmMigrate === mod.name ? (
+                        <div className="flex flex-col items-end gap-1">
+                          <span className="break-words text-[11.5px] font-semibold text-[var(--status-warn)]">
+                            Convert {mod.name} to Git?
+                          </span>
+                          <span className="max-w-[320px] text-right text-[10.5px] leading-snug text-[var(--text-muted)]">
+                            Your current folder is renamed into{' '}
+                            <code className="break-all">
+                              {modsFolderPath}/.{shortCode.toLowerCase()}
+                              -non-git-backups
+                            </code>{' '}
+                            before the repository is cloned. Nothing is deleted.
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmMigrate(null);
+                                handleStartGitAction('migrate', mod.name);
+                              }}
+                              className="rounded bg-[var(--status-warn)] px-2.5 py-1 text-[11.5px] font-semibold text-black hover:opacity-90"
+                            >
+                              Convert
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmMigrate(null)}
+                              className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
                       ) : (
                         <button
                           type="button"
                           disabled={Boolean(runningJob)}
-                          onClick={() =>
-                            handleStartGitAction('migrate', mod.name)
-                          }
+                          onClick={() => setConfirmMigrate(mod.name)}
+                          title="Rename the current folder into a backup folder inside the mods folder, then clone the repository"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-45 text-[12px] font-semibold text-[var(--accent-fg)] whitespace-nowrap"
                         >
                           <FolderGit2
                             className="w-3.5 h-3.5"
                             aria-hidden="true"
                           />
-                          Re-Clone / Migrate to Git
+                          Convert to Git (keeps a copy)
                         </button>
                       )}
                     </div>

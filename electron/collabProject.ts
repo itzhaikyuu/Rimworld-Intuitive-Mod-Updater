@@ -9,6 +9,7 @@ import type {
   FcpReposResult,
 } from '../src/types/mods';
 import { ensureDir, readConfig } from './config';
+import { isRepoNotRecommended } from './collabFlags';
 import { resolveEffectivePaths } from './instances';
 import { isConfinedChild } from './mods';
 
@@ -33,7 +34,13 @@ export const FCP_PROJECT_SPEC: CollabProjectSpec = {
   defaultDescription: 'Fallout Collaboration Project module.',
   localDescription: 'Local Fallout Collaboration Project folder detected on disk.',
   backupDirName: '.fcp-non-git-backups',
-  excludedRepos: new Set(['FCP-Mod-Updater', 'Collaboration-Project-Updater']),
+  // FCP-UnityAssets is not offered by the Collaboration Project app, so RIMU
+  // should not list it either.
+  excludedRepos: new Set([
+    'FCP-Mod-Updater',
+    'Collaboration-Project-Updater',
+    'FCP-UnityAssets',
+  ]),
 };
 
 export const ESCP_PROJECT_SPEC: CollabProjectSpec = {
@@ -47,12 +54,14 @@ export const ESCP_PROJECT_SPEC: CollabProjectSpec = {
   excludedRepos: new Set([]),
 };
 
-function resolveGitExecutable(): string {
+export function resolveGitExecutable(): string {
+  const programFiles = process.env.ProgramFiles;
+  const programFilesX86 = process.env['ProgramFiles(x86)'];
   const winCandidates = [
-    'C:\\Program Files\\Git\\cmd\\git.exe',
-    'C:\\Program Files\\Git\\bin\\git.exe',
-    'C:\\Program Files (x86)\\Git\\cmd\\git.exe',
-  ];
+    programFiles && path.join(programFiles, 'Git', 'cmd', 'git.exe'),
+    programFiles && path.join(programFiles, 'Git', 'bin', 'git.exe'),
+    programFilesX86 && path.join(programFilesX86, 'Git', 'cmd', 'git.exe'),
+  ].filter((candidate): candidate is string => Boolean(candidate));
   for (const candidate of winCandidates) {
     if (fs.existsSync(candidate)) {
       return candidate;
@@ -167,8 +176,7 @@ export async function getCollabRepos(
       githubRepos = allRepos
         .filter(
           (r) =>
-            (r.name.startsWith(spec.repoPrefix) ||
-              (spec.id === 'fcp' && r.name.toLowerCase().includes('unity'))) &&
+            r.name.startsWith(spec.repoPrefix) &&
             !spec.excludedRepos.has(r.name)
         )
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -214,18 +222,7 @@ export async function getCollabRepos(
   const matchedNames = new Set<string>();
 
   for (const repo of githubRepos) {
-    const descLower = (repo.description || '').toLowerCase();
-    const repoMeta = repo as { topics?: string[]; archived?: boolean };
-    const topics: string[] = Array.isArray(repoMeta.topics) ? repoMeta.topics : [];
-    const notRecommended =
-      Boolean(repoMeta.archived) ||
-      descLower.includes('not recommended') ||
-      descLower.includes('deprecated') ||
-      descLower.includes('archived') ||
-      topics.includes('not-recommended') ||
-      topics.includes('deprecated') ||
-      repo.name === 'FCP-Peoples-Republic-of-China' ||
-      repo.name === 'FCP-United-States';
+    const notRecommended = isRepoNotRecommended(repo);
 
     const local = localDetailsMap.get(repo.name);
     if (local) {

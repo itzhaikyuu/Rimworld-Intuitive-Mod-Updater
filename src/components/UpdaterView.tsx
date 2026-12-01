@@ -1,17 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownUp,
   CheckCircle2,
   FolderOpen,
+  Lock,
   RefreshCw,
-  RotateCcw,
   Search,
   ShieldCheck,
+  Trash2,
   TriangleAlert,
   X,
 } from 'lucide-react';
 import { UpdaterMod } from '../types/mods';
 import { useTranslation } from '../i18n';
+import { gameVersionLine, modCompat } from '../utils/modCompat';
+import { readUiPrefs, writeUiPrefs } from '../utils/uiPrefs';
+import { desktopApi } from '../utils/desktopApi';
+import { ModContextMenu, ModContextTarget } from './ModContextMenu';
 
 interface UpdaterViewProps {
   mods: UpdaterMod[];
@@ -23,11 +28,18 @@ interface UpdaterViewProps {
   rimWorldFolder: string;
   onOpenRimWorldFolder: () => void;
   onManualUpdate: (ids: string[]) => void;
+  /** packageId (lowercase) -> pinned version; those mods are never updated. */
+  versionLocks: Record<string, string>;
+  onDeleteMod: (mod: UpdaterMod) => Promise<void> | void;
   onReset: () => void;
   statusMessage: string;
   isUpdating: boolean;
+  /** RimWorld version from Version.txt, e.g. "1.6.2610 rev1". */
+  gameVersion: string;
   steamCmdPhase: 'idle' | 'checking' | 'downloading' | 'extracting' | 'ready' | 'error';
   steamCmdLabel: string;
+  /** Right-click action: open the mod's Workshop page inside RIMU. */
+  onOpenWorkshopInRimu?: (workshopId: string) => void;
 }
 
 type SortKey =
@@ -48,19 +60,40 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
   rimWorldFolder,
   onOpenRimWorldFolder,
   onManualUpdate,
+  versionLocks,
+  onDeleteMod,
   onReset,
   statusMessage,
   isUpdating,
+  gameVersion,
   steamCmdPhase,
   steamCmdLabel,
+  onOpenWorkshopInRimu,
 }) => {
   const { t } = useTranslation();
+  const gameLine = gameVersionLine(gameVersion);
   const [filterText, setFilterText] = useState('');
+  // Sort and filter state is restored from the last session, so reopening RIMU
+  // lands on the same view the user was working in.
   const [statusFilter, setStatusFilter] = useState<'all' | 'outdated' | 'current'>(
-    'all'
+    () => readUiPrefs().updaterStatusFilter
   );
-  const [sortKey, setSortKey] = useState<SortKey>('modName');
-  const [sortAsc, setSortAsc] = useState(true);
+  const [sortKey, setSortKey] = useState<SortKey>(
+    () => readUiPrefs().updaterSortKey
+  );
+  const [sortAsc, setSortAsc] = useState(() => readUiPrefs().updaterSortAsc);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<ModContextTarget | null>(null);
+  const [confirmUpdateAllOpen, setConfirmUpdateAllOpen] = useState(false);
+
+  useEffect(() => {
+    writeUiPrefs({ updaterSortKey: sortKey, updaterSortAsc: sortAsc });
+  }, [sortKey, sortAsc]);
+
+  useEffect(() => {
+    writeUiPrefs({ updaterStatusFilter: statusFilter });
+  }, [statusFilter]);
 
   const filteredMods = useMemo(() => {
     const query = filterText.trim().toLowerCase();
@@ -88,6 +121,15 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
   }, [mods, filterText, statusFilter, sortKey, sortAsc]);
 
   const outdatedCount = mods.filter((m) => m.needsUpdate).length;
+  const brokenCount = mods.filter((m) => m.brokenReason).length;
+  // Version-locked mods are skipped by the update run, so they are not part of
+  // the "update everything" count either.
+  const updatableIds = mods
+    .filter(
+      (m) =>
+        m.needsUpdate && !versionLocks[m.packageId.trim().toLowerCase()]
+    )
+    .map((m) => m.id);
   const visibleIds = filteredMods.map((m) => m.id);
   const allVisibleSelected =
     visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
@@ -107,8 +149,63 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
     onReset();
   };
 
+  const handleUpdateClick = () => {
+    // A selection means "update these"; an empty selection asks first, because
+    // it would update every mod with an available update.
+    if (selectedIds.length > 0) {
+      onManualUpdate(selectedIds);
+      return;
+    }
+    if (updatableIds.length > 0) setConfirmUpdateAllOpen(true);
+  };
+
+  const handleConfirmUpdateAll = () => {
+    setConfirmUpdateAllOpen(false);
+    onManualUpdate(updatableIds);
+  };
+
+  const handleConfirmDelete = async (mod: UpdaterMod) => {
+    setDeletingId(mod.id);
+    try {
+      await onDeleteMod(mod);
+    } finally {
+      setDeletingId(null);
+      setConfirmDeleteId(null);
+    }
+  };
+
+  // Mods published for 1.7 are a common trap on a 1.6 install: warn, never
+  // block. The user can still install anything they want.
+  const olderGameWarning =
+    gameLine === '1.6'
+      ? 'RimWorld 1.6 detected. Mods that do not declare 1.6 are marked in the list — RIMU still installs them if you choose to.'
+      : '';
+
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-[var(--bg-canvas)]">
+      {olderGameWarning && (
+        <div className="px-4 lg:px-6 py-2 bg-[var(--status-warn)]/15 border-b border-[var(--status-warn)]/35 flex items-start gap-2 text-[12px] text-[var(--text-primary)]">
+          <TriangleAlert
+            className="w-4 h-4 shrink-0 text-[var(--status-warn)] mt-0.5"
+            aria-hidden="true"
+          />
+          <span className="break-words">{olderGameWarning}</span>
+        </div>
+      )}
+      {brokenCount > 0 && (
+        <div className="px-4 lg:px-6 py-2 bg-[var(--status-err)]/12 border-b border-[var(--status-err)]/35 flex items-start gap-2 text-[12px] text-[var(--text-primary)]">
+          <TriangleAlert
+            className="w-4 h-4 shrink-0 text-[var(--status-err)] mt-0.5"
+            aria-hidden="true"
+          />
+          <span className="break-words">
+            {brokenCount} mod folder{brokenCount === 1 ? '' : 's'} cannot load —
+            RimWorld will ignore {brokenCount === 1 ? 'it' : 'them'}. Re-download
+            or delete {brokenCount === 1 ? 'it' : 'them'}; the row says what is
+            wrong.
+          </span>
+        </div>
+      )}
       {/* Toolbar */}
       <div className="px-4 lg:px-6 py-3.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
@@ -184,13 +281,14 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
 
           <button
             type="button"
-            disabled={isUpdating}
-            onClick={() =>
-              onManualUpdate(
-                selectedIds.length > 0
-                  ? selectedIds
-                  : mods.filter((m) => m.needsUpdate).map((m) => m.id)
-              )
+            disabled={
+              isUpdating || (selectedIds.length === 0 && updatableIds.length === 0)
+            }
+            onClick={handleUpdateClick}
+            title={
+              selectedIds.length > 0
+                ? `Update ${selectedIds.length} selected mod${selectedIds.length === 1 ? '' : 's'}`
+                : `Update all ${updatableIds.length} mods with an available update`
             }
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-[12.5px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
           >
@@ -198,7 +296,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
               className={`w-3.5 h-3.5 ${isUpdating ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
-            {t('updater.manualUpdate', 'Manual Update')}
+            {t('updater.update', 'Update')}
             {selectedIds.length > 0 && (
               <span className="tabular-nums">({selectedIds.length})</span>
             )}
@@ -218,7 +316,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
 
       {/* Updater Data Table */}
       <div className="flex-1 overflow-auto">
-        <table className="w-full text-left border-collapse min-w-[820px]">
+        <table className="w-full text-left border-collapse min-w-[900px]">
           <thead className="sticky top-0 z-10 bg-[var(--bg-topbar)] border-b border-[var(--border-subtle)] text-[12px] font-semibold text-[var(--text-muted)]">
             <tr>
               <th className="w-10 px-4 py-2.5">
@@ -235,8 +333,10 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                   { key: 'folder', label: 'Folder', align: 'left' },
                   { key: 'modName', label: 'Mod Name', align: 'left' },
                   { key: 'localVersion', label: t('updater.localVersion', 'Local Version'), align: 'left' },
-                  { key: 'steamVersion', label: t('updater.steamVersion', 'Steam Version'), align: 'left' },
-                  { key: 'sizeMb', label: t('updater.downloadSize', 'Download Size'), align: 'right' },
+                  // Steam publishes an update time, not a version, so this
+                  // column is a date and never the mod's own About.xml version.
+                  { key: 'steamVersion', label: t('updater.steamUpdated', 'Steam Updated'), align: 'left' },
+                  { key: 'sizeMb', label: t('updater.size', 'Size'), align: 'right' },
                   { key: 'updated', label: 'Updated', align: 'right' },
                 ] as const
               ).map((col) => (
@@ -256,13 +356,16 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                   </button>
                 </th>
               ))}
+              <th className="w-[104px] px-3 py-2.5 text-right whitespace-nowrap">
+                Actions
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border-subtle)] text-[13px]">
             {filteredMods.length === 0 ? (
               <tr>
                 <td
-                  colSpan={7}
+                  colSpan={8}
                   className="px-6 py-16 text-center text-[var(--text-muted)]"
                 >
                   No mods found in <span className="font-mono">{rimWorldFolder}</span>.
@@ -271,10 +374,30 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
             ) : (
               filteredMods.map((mod) => {
                 const isSelected = selectedIds.includes(mod.id);
+                const lockedAt = versionLocks[mod.packageId.trim().toLowerCase()];
+                // A mod that does not declare the running game line can still
+                // work, so this is a visible warning rather than a block.
+                const compat = gameLine
+                  ? modCompat(mod.supportedVersions, gameLine)
+                  : null;
+                const unsupportedOnThisGame =
+                  compat && (compat.level === 'behind' || compat.level === 'newer')
+                    ? compat
+                    : null;
                 return (
                   <tr
                     key={mod.id}
                     onClick={() => onToggleSelect(mod.id)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      setContextMenu({
+                        x: event.clientX,
+                        y: event.clientY,
+                        label: mod.modName,
+                        folder: mod.folder,
+                        workshopId: mod.workshopId,
+                      });
+                    }}
                     className={`cursor-pointer transition-colors ${
                       isSelected
                         ? 'bg-[var(--bg-selected)]'
@@ -293,20 +416,33 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                         className="w-3.5 h-3.5 accent-[var(--accent)] rounded cursor-pointer"
                       />
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-[12.5px] tabular-nums text-[var(--text-muted)]">
-                      {mod.folder}
+                    <td className="max-w-[200px] px-4 py-2.5">
+                      <div
+                        className="truncate font-mono text-[12.5px] tabular-nums text-[var(--text-muted)]"
+                        title={mod.folder}
+                      >
+                        {mod.folder}
+                      </div>
                     </td>
                     <td className="px-4 py-2.5">
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
-                          <span className="font-medium text-[var(--text-heading)]">
+                          <span className="break-words font-medium text-[var(--text-heading)]">
                             {mod.modName}
                           </span>
-                          <span className="ml-2 text-[12px] text-[var(--text-muted)]">
+                          <span className="ml-2 break-words text-[12px] text-[var(--text-muted)]">
                             · {mod.author}
                           </span>
                         </div>
-                        {mod.needsUpdate ? (
+                        {lockedAt ? (
+                          <span
+                            title={`Pinned to v${lockedAt} in Installed Mods - updates skip this mod`}
+                            className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--status-warn)] whitespace-nowrap shrink-0"
+                          >
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            Locked v{lockedAt}
+                          </span>
+                        ) : mod.needsUpdate ? (
                           <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--status-warn)] whitespace-nowrap shrink-0">
                             <TriangleAlert className="w-3.5 h-3.5" aria-hidden="true" />
                             {t('updater.updateAvailable', 'Update Available')}
@@ -318,6 +454,35 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                           </span>
                         )}
                       </div>
+                      {mod.brokenReason && (
+                        <span
+                          title={mod.brokenReason}
+                          className="mt-1 flex items-start gap-1 text-[11px] font-medium text-[var(--status-err)]"
+                        >
+                          <TriangleAlert
+                            className="w-3 h-3 shrink-0 mt-0.5"
+                            aria-hidden="true"
+                          />
+                          <span className="break-words">
+                            Broken: {mod.brokenReason}
+                          </span>
+                        </span>
+                      )}
+                      {unsupportedOnThisGame && (
+                        <span
+                          title={unsupportedOnThisGame.warning}
+                          className="mt-1 inline-flex items-start gap-1 text-[11px] font-medium text-[var(--status-warn)]"
+                        >
+                          <TriangleAlert
+                            className="w-3 h-3 shrink-0 mt-0.5"
+                            aria-hidden="true"
+                          />
+                          <span className="break-words">
+                            Not built for RimWorld {gameLine} · declares{' '}
+                            {unsupportedOnThisGame.declared.join(', ')}
+                          </span>
+                        </span>
+                      )}
                     </td>
                     <td
                       className={`px-4 py-2.5 font-mono text-[12.5px] tabular-nums ${
@@ -326,7 +491,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                           : 'text-[var(--text-secondary)]'
                       }`}
                     >
-                      {mod.localVersion}
+                      {mod.localVersion || '—'}
                     </td>
                     <td
                       className={`px-4 py-2.5 font-mono text-[12.5px] tabular-nums ${
@@ -335,13 +500,72 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                           : 'text-[var(--text-secondary)]'
                       }`}
                     >
-                      {mod.steamVersion}
+                      <span
+                        title={
+                          mod.steamVersion
+                            ? `Last updated on the Steam Workshop: ${mod.steamVersion}`
+                            : 'No Steam Workshop update date for this mod yet.'
+                        }
+                      >
+                        {mod.steamVersion || '—'}
+                      </span>
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono text-[12.5px] tabular-nums text-[var(--text-secondary)]">
-                      {mod.downloadSize}
+                      {mod.downloadSize || '—'}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono text-[12px] tabular-nums text-[var(--text-muted)]">
                       {mod.updated}
+                    </td>
+                    <td
+                      className="px-3 py-2.5 text-right whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {confirmDeleteId === mod.id ? (
+                        <span className="inline-flex items-center gap-1">
+                          <span
+                            className="mr-1 max-w-[190px] text-right text-[10.5px] leading-snug text-[var(--status-warn)]"
+                            title="The folder is deleted from disk and its packageId is removed from ModsConfig.xml"
+                          >
+                            Delete /{mod.folder} from disk + load order?
+                          </span>
+                          <button
+                            type="button"
+                            disabled={deletingId === mod.id}
+                            onClick={() => void handleConfirmDelete(mod)}
+                            title={`Delete ${mod.folder} from disk and remove its ModsConfig.xml entry`}
+                            className="px-2 py-1 rounded bg-[var(--danger)] hover:opacity-90 disabled:opacity-50 text-[11.5px] font-semibold text-white"
+                          >
+                            {deletingId === mod.id ? 'Deleting…' : 'Delete'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingId === mod.id}
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2 py-1 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)] disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(mod.id)}
+                          title={`Delete ${mod.folder} from disk`}
+                          aria-label={`Delete ${mod.modName}`}
+                          className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void desktopApi.openModFolder(mod.folder)}
+                        title={`Open ${mod.folder} in Explorer`}
+                        aria-label={`Open ${mod.modName} folder`}
+                        className="ml-1 p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
                     </td>
                   </tr>
                 );
@@ -402,6 +626,53 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
           </span>
         </div>
       </footer>
+
+      {confirmUpdateAllOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="update-all-title"
+            className="w-full max-w-md rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-2xl"
+          >
+            <h3
+              id="update-all-title"
+              className="break-words text-[14.5px] font-semibold text-[var(--text-heading)]"
+            >
+              Update all {updatableIds.length} mod
+              {updatableIds.length === 1 ? '' : 's'} with an available update?
+            </h3>
+            <p className="mt-1.5 text-[12.5px] text-[var(--text-muted)]">
+              No mods are selected, so RIMU will update every mod that has a
+              newer version. Mods pinned to a version stay as they are.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmUpdateAllOpen(false)}
+                className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmUpdateAll}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                Update {updatableIds.length}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ModContextMenu
+        target={contextMenu}
+        onClose={() => setContextMenu(null)}
+        onOpenFolder={(folder) => void desktopApi.openModFolder(folder)}
+        onOpenWorkshop={onOpenWorkshopInRimu}
+      />
     </div>
   );
 };

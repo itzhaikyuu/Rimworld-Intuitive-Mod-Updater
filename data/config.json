@@ -1,8 +1,0 @@
-{
-  "modsFolderPath": "/app/applet/workspace/RimWorld/Mods",
-  "steamCmdPath": "/app/applet/tools/steamcmd/steamcmd.exe",
-  "theme": "dark",
-  "githubToken": "",
-  "backupUpdatedMods": true,
-  "autoDownloadDependencies": true
-}

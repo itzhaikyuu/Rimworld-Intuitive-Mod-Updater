@@ -6,6 +6,9 @@ import type {
 const STEAM_FILE_DETAILS_API =
   'https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/';
 
+const STEAM_COLLECTION_DETAILS_API =
+  'https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/';
+
 const FALLBACK_DEP_MAP: Record<string, string[]> = {
   '2009463077': [],
   '818773962': ['2009463077'],
@@ -26,7 +29,7 @@ export function extractWorkshopIdFromUrl(rawUrl: string): string | null {
     return trimmed;
   }
   const match = trimmed.match(
-    /steamcommunity\.com\/(?:sharedfiles|workshop)\/filedetails\/?\?(?:[^#]*&)?id=(\d+)/i
+    /steamcommunity\.com\/(?:sharedfiles|workshop)\/filedetails\/?\?(?:[^#]*&)?id=(\d{5,12})\b/i
   );
   if (match) {
     return match[1];
@@ -230,6 +233,226 @@ export async function resolveWorkshopDependencyTree(
     orderedDependencyIds,
     detailsById,
   };
+}
+
+/**
+ * Pulls the member ids out of a collection page. Used when Steam's collection
+ * API is unavailable; only links inside `collectionItemDetails` blocks count, so
+ * unrelated links on the page are never mistaken for mods.
+ */
+export function parseCollectionChildIds(html: string): string[] {
+  // Each member starts with this marker; the first item link after it is that
+  // member's own page. Splitting avoids nested <div>s ending a match early.
+  const parts = html.split(/<div class="collectionItemDetails">/i).slice(1);
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const part of parts) {
+    const match = part.match(/filedetails\/\?id=(\d{5,12})/i);
+    if (!match) continue;
+    const id = match[1];
+    if (seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * Reads a Workshop collection: its title and every member item.
+ *
+ * A collection is not downloadable through SteamCMD *as a collection*, so the
+ * app expands it into the individual mods before queueing anything.
+ */
+/** Cheap API-only lookup: no page fetch, so it is safe to call for every mod. */
+export async function fetchCollectionChildIdsViaApi(
+  collectionId: string
+): Promise<string[]> {
+  const cleanId = collectionId.trim();
+  if (!/^\d{5,12}$/.test(cleanId)) return [];
+
+  const body = new URLSearchParams({
+    collectioncount: '1',
+    'publishedfileids[0]': cleanId,
+  });
+  const res = await fetch(STEAM_COLLECTION_DETAILS_API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) return [];
+
+  const json = (await res.json()) as {
+    response?: {
+      collectiondetails?: Array<{
+        publishedfileid?: string;
+        children?: Array<{ publishedfileid?: string }>;
+      }>;
+    };
+  };
+  const childIds: string[] = [];
+  for (const child of json.response?.collectiondetails?.[0]?.children ?? []) {
+    const id = String(child.publishedfileid ?? '').trim();
+    if (/^\d{5,12}$/.test(id) && !childIds.includes(id)) childIds.push(id);
+  }
+  return childIds;
+}
+
+/** Session cache so a dependency shared by many members is fetched once. */
+const detailsCache = new Map<string, WorkshopItemDetails>();
+
+async function cachedDetails(id: string): Promise<WorkshopItemDetails> {
+  const hit = detailsCache.get(id);
+  if (hit) return hit;
+  const details = await fetchWorkshopItemDetails(id);
+  detailsCache.set(id, details);
+  return details;
+}
+
+async function eachWithConcurrency<T>(
+  items: T[],
+  limit: number,
+  work: (item: T) => Promise<void>
+): Promise<void> {
+  let next = 0;
+  const workers = Array.from(
+    { length: Math.min(limit, items.length) },
+    async () => {
+      while (next < items.length) {
+        const item = items[next];
+        next += 1;
+        await work(item);
+      }
+    }
+  );
+  await Promise.all(workers);
+}
+
+/**
+ * Dependencies before the mods that need them, members first in Steam's order.
+ * A mod whose own requirements are unknown is treated as a leaf.
+ */
+export function dependencyFirstOrder(
+  memberIds: string[],
+  requiredBy: Map<string, string[]>
+): string[] {
+  const MAX_ITEMS = 400;
+  const MAX_DEPTH = 3;
+  const seen = new Set<string>();
+  const order: string[] = [];
+
+  const visit = (id: string, depth: number) => {
+    if (!id || seen.has(id) || depth > MAX_DEPTH) return;
+    if (order.length >= MAX_ITEMS) return;
+    seen.add(id);
+    for (const dep of requiredBy.get(id) ?? []) {
+      visit(dep, depth + 1);
+    }
+    order.push(id);
+  };
+
+  for (const id of memberIds) visit(id, 0);
+  return order;
+}
+
+export interface WorkshopCollectionPlan {
+  collectionId: string;
+  title: string;
+  /** The collection's own items, in Steam's order. */
+  memberIds: string[];
+  /** Members plus their missing dependencies, dependencies first. */
+  orderedIds: string[];
+  names: Record<string, string>;
+}
+
+/**
+ * Expands a Workshop collection: its members, their dependencies and titles.
+ *
+ * SteamCMD cannot download a collection, and a collection's members do not
+ * always list everything they need, so the requirements are resolved here and
+ * ordered ahead of the mods that ask for them. Returns an empty plan for an
+ * ordinary mod (one cheap API call).
+ */
+export async function planWorkshopCollection(
+  collectionId: string
+): Promise<WorkshopCollectionPlan> {
+  const cleanId = collectionId.trim();
+  const empty: WorkshopCollectionPlan = {
+    collectionId: cleanId,
+    title: '',
+    memberIds: [],
+    orderedIds: [],
+    names: {},
+  };
+  if (!/^\d{5,12}$/.test(cleanId)) return empty;
+
+  let memberIds = await fetchCollectionChildIdsViaApi(cleanId).catch(
+    () => [] as string[]
+  );
+  if (memberIds.length === 0) {
+    // Older or private collections: fall back to the page's member blocks.
+    try {
+      const res = await fetch(
+        `https://steamcommunity.com/sharedfiles/filedetails/?id=${cleanId}`,
+        {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+      if (res.ok) memberIds = parseCollectionChildIds(await res.text());
+    } catch {
+      // No members available; the caller falls back to a single-mod download.
+    }
+  }
+  if (memberIds.length === 0) return empty;
+
+  let title = '';
+  await eachWithConcurrency(memberIds, 5, async (id) => {
+    try {
+      await cachedDetails(id);
+    } catch {
+      // A member that cannot be read is still queued by id.
+    }
+  });
+  title = detailsCache.get(cleanId)?.title ?? '';
+  if (!title) {
+    title = await cachedDetails(cleanId).then((d) => d.title).catch(() => '');
+  }
+
+  const requiredBy = () => {
+    const map = new Map<string, string[]>();
+    for (const [id, details] of detailsCache) {
+      map.set(id, details.requiredWorkshopIds);
+    }
+    return map;
+  };
+
+  // Two passes: fetch the dependencies the first pass discovers, then order
+  // again with their own requirements known.
+  let orderedIds = dependencyFirstOrder(memberIds, requiredBy());
+  const unknown = orderedIds.filter((id) => !detailsCache.has(id));
+  if (unknown.length > 0) {
+    await eachWithConcurrency(unknown, 5, async (id) => {
+      try {
+        await cachedDetails(id);
+      } catch {
+        // Missing metadata does not block the download.
+      }
+    });
+    orderedIds = dependencyFirstOrder(memberIds, requiredBy());
+  }
+
+  const names: Record<string, string> = {};
+  for (const id of orderedIds) {
+    const name = detailsCache.get(id)?.title;
+    if (name) names[id] = name;
+  }
+
+  return { collectionId: cleanId, title, memberIds, orderedIds, names };
 }
 
 export interface WorkshopUpdateInfo {

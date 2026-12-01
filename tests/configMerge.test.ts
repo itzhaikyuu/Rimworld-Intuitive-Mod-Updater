@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mergeStoredConfig } from '../electron/configMerge';
+import type { StoredAppConfig } from '../electron/config';
+
+function makeDefaults(): StoredAppConfig {
+  return {
+    modsFolderPath: 'C:\\Games\\RimWorld\\Mods',
+    modsConfigPath: '',
+    rimWorldExePath: '',
+    steamCmdPath: 'C:\\steamcmd\\steamcmd.exe',
+    theme: 'dark',
+    githubToken: '',
+    backupUpdatedMods: true,
+    autoDownloadDependencies: true,
+    instanceMode: false,
+    activeInstanceId: '',
+    instancesFolder: 'C:\\Users\\me\\Documents\\RIMU\\Instances',
+    instanceBackend: 'auto',
+    autoProvisionInstances: true,
+    hasCompletedSetup: false,
+    showCollabProjects: false,
+    language: 'en',
+  };
+}
+
+test('mergeStoredConfig preserves valid user settings', () => {
+  const merged = mergeStoredConfig(
+    {
+      modsFolderPath: 'D:\\RimWorld\\Mods',
+      modsConfigPath: ' D:\\Config\\ModsConfig.xml ',
+      steamCmdPath: 'D:\\steamcmd\\steamcmd.exe',
+      theme: 'fallout-pipboy',
+      githubToken: ' ghp_example ',
+      backupUpdatedMods: false,
+      autoDownloadDependencies: false,
+      instanceMode: true,
+      activeInstanceId: 'my-instance',
+      instancesFolder: 'E:\\Instances',
+      instanceBackend: 'rimpy',
+      autoProvisionInstances: false,
+      hasCompletedSetup: true,
+      showCollabProjects: true,
+      language: 'ja',
+    },
+    makeDefaults()
+  );
+
+  assert.equal(merged.modsFolderPath, 'D:\\RimWorld\\Mods');
+  assert.equal(merged.modsConfigPath, 'D:\\Config\\ModsConfig.xml');
+  assert.equal(merged.theme, 'fallout-pipboy');
+  assert.equal(merged.githubToken, ' ghp_example ');
+  assert.equal(merged.backupUpdatedMods, false);
+  assert.equal(merged.autoDownloadDependencies, false);
+  assert.equal(merged.instanceMode, true);
+  assert.equal(merged.activeInstanceId, 'my-instance');
+  assert.equal(merged.instanceBackend, 'rimpy');
+  assert.equal(merged.autoProvisionInstances, false);
+  assert.equal(merged.hasCompletedSetup, true);
+  assert.equal(merged.showCollabProjects, true);
+  assert.equal(merged.language, 'ja');
+});
+
+test('mergeStoredConfig falls back for invalid or missing values', () => {
+  const merged = mergeStoredConfig(
+    {
+      modsFolderPath: '   ',
+      theme: 'not-a-theme',
+      instanceBackend: 'not-a-backend',
+      language: 'klingon',
+      backupUpdatedMods: 'yes',
+      githubToken: 42,
+      modsConfigPath: null,
+      activeInstanceId: 7,
+    },
+    makeDefaults()
+  );
+
+  assert.equal(merged.modsFolderPath, 'C:\\Games\\RimWorld\\Mods');
+  assert.equal(merged.theme, 'dark');
+  assert.equal(merged.instanceBackend, 'auto');
+  assert.equal(merged.language, 'en');
+  assert.equal(merged.backupUpdatedMods, true);
+  assert.equal(merged.githubToken, '');
+  assert.equal(merged.modsConfigPath, '');
+  assert.equal(merged.activeInstanceId, '');
+});
+
+test('mergeStoredConfig tolerates non-object JSON payloads', () => {
+  for (const parsed of [null, undefined, [], 'nope', 12]) {
+    const merged = mergeStoredConfig(parsed, makeDefaults());
+    assert.equal(merged.modsFolderPath, 'C:\\Games\\RimWorld\\Mods');
+    assert.equal(merged.theme, 'dark');
+    assert.equal(merged.instanceBackend, 'auto');
+  }
+});
+
+test('keeps RimPy sync on for configs from when RimPy managed instances', () => {
+  const merged = mergeStoredConfig({ instanceBackend: 'rimpy' }, makeDefaults());
+  assert.equal(merged.syncRimPyConfig, true);
+});
+
+test('RimPy sync follows the saved flag otherwise', () => {
+  assert.equal(
+    mergeStoredConfig({ syncRimPyConfig: true }, makeDefaults()).syncRimPyConfig,
+    true
+  );
+  assert.equal(
+    mergeStoredConfig(
+      { instanceBackend: 'rimsort', syncRimPyConfig: false },
+      makeDefaults()
+    ).syncRimPyConfig,
+    false
+  );
+  // A fresh config has no reason to touch RimPy's files.
+  assert.equal(
+    mergeStoredConfig({}, makeDefaults()).syncRimPyConfig,
+    false
+  );
+});

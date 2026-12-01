@@ -6,16 +6,33 @@ export type MainTab =
   | 'escp'
   | 'instances';
 
-export type ThemeId =
-  | 'dark'
-  | 'light'
-  | 'fallout-pipboy'
-  | 'fallout-vaulttec'
-  | 'fallout-mojave'
-  | 'skyrim-nord'
-  | 'skyrim-daedric'
-  | 'rimworld-rim'
-  | 'rimworld-archotech';
+/**
+ * The only list of theme ids. The ThemeId type is derived from it, so adding a
+ * theme means adding one entry here and nothing else: config validation, the
+ * settings grid and the startup theme cache all read from this array.
+ */
+export const THEME_IDS = [
+  'dark',
+  'light',
+  'custom',
+  'fallout-pipboy',
+  'fallout-vaulttec',
+  'fallout-mojave',
+  'skyrim-nord',
+  'skyrim-daedric',
+  'rimworld-rim',
+  'rimworld-archotech',
+] as const;
+
+export type ThemeId = (typeof THEME_IDS)[number];
+
+/** Narrows unknown input (config file, request body, localStorage) to a theme. */
+export function isThemeId(value: unknown): value is ThemeId {
+  return (
+    typeof value === 'string' &&
+    (THEME_IDS as readonly string[]).includes(value)
+  );
+}
 
 export interface GameInstance {
   id: string;
@@ -31,6 +48,8 @@ export type InstanceBackendMode = 'auto' | 'rimsort' | 'rimpy' | 'standalone';
 
 export interface RimPyDetectionStatus {
   present: boolean;
+  /** The program itself is installed; false when only its settings remain. */
+  installed: boolean;
   initialized: boolean;
   dataDir: string;
   configIniPath: string;
@@ -73,6 +92,13 @@ export interface ProvisionInstanceInput {
   activateInstanceMode?: boolean;
 }
 
+/** Result of an explicit "find my RimWorld install" detection. */
+export interface GameInstallDetection {
+  gameFolder: string;
+  modsFolderPath: string;
+  exePath: string;
+}
+
 export interface ProvisionInstanceResult {
   instance: GameInstance;
   instances: GameInstance[];
@@ -93,6 +119,7 @@ export interface ProvisionInstanceResult {
 export interface AppConfig {
   modsFolderPath: string;
   modsConfigPath: string;
+  rimWorldExePath: string;
   steamCmdPath: string;
   theme: ThemeId;
   backupUpdatedMods: boolean;
@@ -103,15 +130,23 @@ export interface AppConfig {
   activeInstanceId: string;
   instancesFolder: string;
   instanceBackend: InstanceBackendMode;
+  /** Write the active instance's paths into RimPy's config.ini. */
+  syncRimPyConfig: boolean;
   autoProvisionInstances: boolean;
   hasCompletedSetup?: boolean;
   showCollabProjects?: boolean;
+  /** True once the one-time "import your RimSort setup?" question is answered. */
+  sorterImportPromptSeen?: boolean;
   language?: 'en' | 'zh' | 'ru' | 'es' | 'de' | 'ja';
+  /** packageId (lowercase) -> pinned version; pinned mods are never updated. */
+  modVersionLocks?: Record<string, string>;
+  hideOlderVersionWarnings?: boolean;
 }
 
 export interface ConfigUpdatePatch {
   modsFolderPath?: string;
   modsConfigPath?: string;
+  rimWorldExePath?: string;
   steamCmdPath?: string;
   theme?: ThemeId;
   githubToken?: string;
@@ -122,10 +157,15 @@ export interface ConfigUpdatePatch {
   activeInstanceId?: string;
   instancesFolder?: string;
   instanceBackend?: InstanceBackendMode;
+  syncRimPyConfig?: boolean;
   autoProvisionInstances?: boolean;
   hasCompletedSetup?: boolean;
   showCollabProjects?: boolean;
+  /** True once the one-time "import your RimSort setup?" question is answered. */
+  sorterImportPromptSeen?: boolean;
   language?: 'en' | 'zh' | 'ru' | 'es' | 'de' | 'ja';
+  modVersionLocks?: Record<string, string>;
+  hideOlderVersionWarnings?: boolean;
 }
 
 export interface QueueLogEntry {
@@ -140,6 +180,9 @@ export type QueueStatus = 'Queued' | 'Downloading' | 'Extracted' | 'Error';
 export interface UpdaterMod {
   id: string;
   folder: string;
+  workshopId?: string;
+  /** About.xml mtime, which tracks Steam content better than folder mtime. */
+  aboutUpdatedMs?: number;
   modName: string;
   author: string;
   localVersion: string;
@@ -150,6 +193,8 @@ export interface UpdaterMod {
   needsUpdate: boolean;
   packageId: string;
   supportedVersions: string[];
+  /** Set when the folder cannot load as a mod (e.g. no About/About.xml). */
+  brokenReason?: string;
 }
 
 export interface WorkshopMod {
@@ -195,11 +240,17 @@ export interface QueueItem {
   speedMbps?: string;
   errorMessage?: string;
   targetFolder: string;
+  /** Auto-queued missing dependency; may be skipped when already installed. */
+  isDependency?: boolean;
   addedAt: string;
   author?: string;
   version?: string;
   description?: string;
   gameVersions?: string[];
+  /** Bytes SteamCMD reports as done for this item so far. */
+  downloadedBytes?: number;
+  /** Bytes SteamCMD reports as the item's download size. */
+  totalBytes?: number;
 }
 
 export interface AboutDependency {
@@ -212,6 +263,7 @@ export interface AboutDependency {
 export interface DownloadedMod {
   id: string;
   folder: string;
+  workshopId?: string;
   packageId: string;
   name: string;
   author: string;
@@ -220,13 +272,24 @@ export interface DownloadedMod {
   sizeLabel: string;
   installedAt: string;
   enabled: boolean;
-  source: 'Workshop' | 'Local Archive' | 'FCP Release' | 'Disk Scan';
+  source:
+    | 'Workshop'
+    | 'Local Archive'
+    | 'FCP Release'
+    | 'Disk Scan'
+    | 'DLC'
+    | 'Base Game';
   dependencies: string[];
   description: string;
+  isDlc?: boolean;
+  isCore?: boolean;
+  /** Set when the folder cannot load as a mod (e.g. no About/About.xml). */
+  brokenReason?: string;
 }
 
 export interface DiskScannedMod {
   folder: string;
+  workshopId?: string;
   name: string;
   author: string;
   packageId: string;
@@ -240,6 +303,10 @@ export interface DiskScannedMod {
   hasGit: boolean;
   enabled: boolean;
   dependencies: string[];
+  isDlc?: boolean;
+  isCore?: boolean;
+  aboutUpdatedMs?: number;
+  brokenReason?: string;
 }
 
 export interface FcpInstalledMod {
@@ -287,6 +354,17 @@ export interface WorkshopDependencyResolution {
   detailsById: Record<string, WorkshopItemDetails>;
 }
 
+/** Health of Steam's community site, as seen from this PC. */
+export interface SteamServiceStatus {
+  level: 'ok' | 'issues' | 'down' | 'unknown';
+  httpStatus: number | null;
+  checkedAt: string;
+  /** One short line for the banner. */
+  message: string;
+  /** Technical detail, e.g. the HTTP status or the network error. */
+  detail: string;
+}
+
 export interface SteamCmdSetupEvent {
   type: 'status' | 'log' | 'done';
   phase?: 'checking' | 'downloading' | 'extracting' | 'ready' | 'error';
@@ -306,6 +384,9 @@ export interface SteamCmdDownloadProgressEvent {
   statusText?: string;
   logLine?: string;
   level?: 'info' | 'warn';
+  /** From SteamCMD's "progress: 34.5 (12MB / 35MB)" line, when present. */
+  downloadedBytes?: number;
+  totalBytes?: number;
 }
 
 export interface SteamCmdDownloadResult {
@@ -314,6 +395,8 @@ export interface SteamCmdDownloadResult {
   installedPath?: string;
   modName?: string;
   aboutDependencies?: AboutDependency[];
+  /** True when the mod was already installed and no download was needed. */
+  skipped?: boolean;
   error?: string;
 }
 
@@ -322,6 +405,96 @@ export interface FcpGitStreamEvent {
   line?: string;
   ok?: boolean;
   message?: string;
+}
+
+/** Local-only system memory reading used to shed browser tabs. */
+export interface MemoryPressureEvent {
+  level: 'high' | 'cleared';
+  totalMb: number;
+  availableMb: number;
+  appMb: number;
+}
+
+export interface GithubRepoInfo {
+  owner: string;
+  repo: string;
+  fullName: string;
+  description: string;
+  defaultBranch: string;
+  htmlUrl: string;
+  sizeKb: number;
+  updatedAt: string;
+  archived: boolean;
+}
+
+export interface GithubRepoLookupResult {
+  ok: boolean;
+  repo?: GithubRepoInfo;
+  error?: string;
+}
+
+export interface GithubModEntry {
+  folder: string;
+  owner: string;
+  repo: string;
+  branch: string;
+  url: string;
+  installedAt: string;
+  exists: boolean;
+  hasGit: boolean;
+}
+
+export interface ModInstallResult {
+  ok: boolean;
+  folder?: string;
+  packageId?: string;
+  name?: string;
+  replaced?: boolean;
+  /** An existing folder would be overwritten; ask before continuing. */
+  needsReplace?: boolean;
+  error?: string;
+}
+
+export type DiagnosticStatus = 'ok' | 'warn' | 'fail';
+
+export interface DiagnosticCheck {
+  id: string;
+  label: string;
+  status: DiagnosticStatus;
+  detail: string;
+  hint?: string;
+}
+
+export interface DiagnosticsReport {
+  generatedAt: string;
+  summary: { ok: number; warn: number; fail: number };
+  checks: DiagnosticCheck[];
+  paths: {
+    modsFolder: string;
+    modsConfig: string;
+    gameExe: string;
+    userData: string;
+    backups: string;
+    instancesFolder: string;
+    playerLog: string;
+    pathsFile: string;
+  };
+  counts: {
+    mods: number;
+    active: number;
+    activeMissingOnDisk: number;
+    duplicatePackageIds: number;
+    withoutAbout: number;
+  };
+  env: {
+    appVersion: string;
+    platform: string;
+    arch: string;
+    installKind: 'portable' | 'setup';
+    electron: string;
+    node: string;
+  };
+  stagingFolders: string[];
 }
 
 export interface FcpCheckUpdatesResult {

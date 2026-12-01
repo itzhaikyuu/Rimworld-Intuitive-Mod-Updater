@@ -10,22 +10,25 @@
 
 :root,
 [data-theme="dark"] {
-  --bg-canvas: #0b0f14;
-  --bg-topbar: #10151d;
-  --bg-surface: #121821;
-  --bg-surface-elevated: #18202c;
-  --bg-surface-hover: #1b2432;
-  --bg-inset: #0b0f14;
-  --bg-selected: rgba(229, 154, 56, 0.12);
-  --border-subtle: #253040;
-  --border-strong: #324155;
+  /* Near-black, with just enough lift in the surfaces to keep panels readable. */
+  --bg-canvas: #040506;
+  --bg-topbar: #050708;
+  --bg-surface: #07090b;
+  --bg-surface-elevated: #0c1013;
+  --bg-surface-hover: #12171b;
+  --bg-inset: #020304;
+  --bg-selected: rgba(185, 83, 10, 0.18);
+  --border-subtle: #14191d;
+  --border-strong: #222a31;
   --text-primary: #e6edf3;
   --text-heading: #f0f4f8;
   --text-secondary: #b1bac4;
   --text-muted: #7c8da3;
-  --accent: #e59a38;
-  --accent-hover: #f0ad4e;
-  --accent-fg: #0b0f14;
+  /* Burnt orange. Sits at ~4.9:1 against white label text on a filled button,
+     and reads as a warm highlight rather than a status colour on near-black. */
+  --accent: #b9530a;
+  --accent-hover: #cd5f0f;
+  --accent-fg: #ffffff;
   --accent-secondary: #6cb6ff;
   --status-ok: #3fb950;
   --status-warn: #e59a38;
@@ -247,6 +250,83 @@ main,
   --status-warn: #f59e0b;
   --status-info: #fbbf24;
   --status-err: #f87171;
+}
+
+/* Accent text (selected option labels). Derived from the active theme rather than
+   fixed, so it stays readable in light, dark and the character themes alike:
+   mixing toward the theme's heading color darkens it on light themes and
+   lightens it on dark ones. */
+:root {
+  --accent-bright: color-mix(in srgb, var(--accent) 78%, var(--text-heading));
+}
+
+/* ---------------------------------------------------------------------------
+   Appearance options (Settings -> Appearance).
+
+   Radii and spacing are Tailwind theme variables, and every `rounded-md` or
+   `px-4` in the app resolves through them. Flipping a data attribute on <html>
+   therefore rescales the whole UI without touching a single component.
+--------------------------------------------------------------------------- */
+[data-corners='sharp'] {
+  --radius-sm: 0rem;
+  --radius-md: 0rem;
+  --radius-lg: 0rem;
+  --radius-xl: 0rem;
+  --radius-2xl: 0rem;
+  --radius-3xl: 0rem;
+}
+
+[data-corners='round'] {
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.25rem;
+  --radius-2xl: 1.75rem;
+  --radius-3xl: 2.25rem;
+}
+
+/* Minimal: hairlines and flat fills instead of outlines, and rounder corners
+   unless the user picked sharp explicitly. */
+[data-style='minimal'] {
+  --border-subtle: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  --border-strong: color-mix(in srgb, var(--text-primary) 13%, transparent);
+}
+
+[data-style='minimal'][data-corners='soft'] {
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.125rem;
+  --radius-2xl: 1.5rem;
+}
+
+[data-style='minimal'] .shadow-lg,
+[data-style='minimal'] .shadow-xl,
+[data-style='minimal'] .shadow-2xl {
+  box-shadow: none;
+}
+
+/* Interface typeface. Every stack ends in a generic family, so each option
+   works offline and on any OS even when the webfont did not load. */
+[data-font='jakarta'] {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+[data-font='public'] {
+  --font-display: "Public Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+[data-font='system'] {
+  --font-display: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+[data-font='serif'] {
+  --font-display: Georgia, "Times New Roman", ui-serif, serif;
+}
+
+/* Tailwind spacing is one multiplier, so compact shrinks every padding, gap
+   and margin in the same proportion. */
+[data-density='compact'] {
+  --spacing: 0.21rem;
 }
 
 @layer base {

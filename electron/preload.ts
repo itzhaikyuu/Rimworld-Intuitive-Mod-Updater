@@ -14,19 +14,56 @@ const electronAPI: ElectronAPI = {
   saveConfig: (patch: ConfigUpdatePatch) =>
     ipcRenderer.invoke('config:save', patch),
 
-  selectDirectory: () => ipcRenderer.invoke('dialog:selectDirectory'),
+  selectDirectory: (defaultPath?: string) =>
+    ipcRenderer.invoke('dialog:selectDirectory', defaultPath),
   selectSteamCmdFile: () => ipcRenderer.invoke('dialog:selectSteamCmdFile'),
-  selectModsConfigFile: () => ipcRenderer.invoke('dialog:selectModsConfigFile'),
+  selectModsConfigFile: (defaultPath?: string) =>
+    ipcRenderer.invoke('dialog:selectModsConfigFile', defaultPath),
+  selectRimWorldExe: () => ipcRenderer.invoke('dialog:selectRimWorldExe'),
+  launchGame: (args: string[]) => ipcRenderer.invoke('game:launch', args),
+  onGameModSync: (
+    cb: (event: {
+      phase: 'scanning' | 'copying' | 'done';
+      copied: number;
+      total: number;
+      current: string;
+    }) => void
+  ) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: {
+        phase: 'scanning' | 'copying' | 'done';
+        copied: number;
+        total: number;
+        current: string;
+      }
+    ) => cb(payload);
+    ipcRenderer.on('game:mod-sync', listener);
+    return () => ipcRenderer.removeListener('game:mod-sync', listener);
+  },
   resolveModsFolder: (selectedPath: string) =>
     ipcRenderer.invoke('mods:resolveFolder', selectedPath),
   openFolder: (target?: string) => ipcRenderer.invoke('mods:openFolder', target),
+  openModFolder: (folderName: string) =>
+    ipcRenderer.invoke('mods:openModFolder', folderName),
   browseFs: (dir?: string) => ipcRenderer.invoke('fs:browse', dir),
 
   scanMods: () => ipcRenderer.invoke('mods:scan'),
   deleteModFolder: (folder: string) =>
     ipcRenderer.invoke('mods:delete', folder),
+  setModEnabled: (packageId: string, enabled: boolean) =>
+    ipcRenderer.invoke('mods:setEnabled', { packageId, enabled }),
+  enableDownloadedMods: (input: {
+    workshopIds: string[];
+    modsFolderPath?: string;
+    modsConfigPath?: string;
+  }) => ipcRenderer.invoke('mods:enableDownloaded', input),
+  getActiveModIds: () => ipcRenderer.invoke('mods:activeModIds'),
+  sortModsLoadOrder: () => ipcRenderer.invoke('mods:sortLoadOrder'),
   parseModAbout: (folder: string) =>
     ipcRenderer.invoke('mods:parseAbout', folder),
+
+  checkSteamStatus: () => ipcRenderer.invoke('steam:status'),
 
   getSteamCmdStatus: () => ipcRenderer.invoke('steamcmd:status'),
   startSteamCmdAutoSetup: () => ipcRenderer.invoke('steamcmd:autoSetup'),
@@ -79,6 +116,50 @@ const electronAPI: ElectronAPI = {
   },
   copyText: (text: string) => ipcRenderer.invoke('clipboard:writeText', text),
 
+  onMemoryPressure: (cb) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: Parameters<typeof cb>[0]
+    ) => cb(payload);
+    ipcRenderer.on('app:memory-pressure', listener);
+    return () => ipcRenderer.removeListener('app:memory-pressure', listener);
+  },
+
+  lookupGithubMod: (input: string) =>
+    ipcRenderer.invoke('github:lookupRepo', input),
+  installGithubMod: (input: string) =>
+    ipcRenderer.invoke('github:installMod', input),
+  updateGithubMod: (folder: string) =>
+    ipcRenderer.invoke('github:updateMod', folder),
+  listGithubMods: () => ipcRenderer.invoke('github:listMods'),
+  onGithubModEvent: (cb) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: Parameters<typeof cb>[0]
+    ) => cb(payload);
+    ipcRenderer.on('github:mod-event', listener);
+    return () => ipcRenderer.removeListener('github:mod-event', listener);
+  },
+
+  pickModArchive: () => ipcRenderer.invoke('localMods:pickArchive'),
+  installLocalModArchive: (filePath: string, options?: { replaceExisting?: boolean }) =>
+    ipcRenderer.invoke('localMods:installArchive', filePath, options),
+  installLocalModFolder: (folderPath: string, options?: { replaceExisting?: boolean }) =>
+    ipcRenderer.invoke('localMods:installFolder', folderPath, options),
+  runDiagnostics: () => ipcRenderer.invoke('diagnostics:run'),
+  cleanStagingFolders: () => ipcRenderer.invoke('diagnostics:cleanStaging'),
+  openDiagnosticPath: (target: string) =>
+    ipcRenderer.invoke('diagnostics:openPath', target),
+
+  onLocalModEvent: (cb) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: Parameters<typeof cb>[0]
+    ) => cb(payload);
+    ipcRenderer.on('localMods:mod-event', listener);
+    return () => ipcRenderer.removeListener('localMods:mod-event', listener);
+  },
+
   getFcpRepos: () => ipcRenderer.invoke('fcp:getRepos'),
   checkFcpUpdates: (repos?: string[]) =>
     ipcRenderer.invoke('fcp:checkUpdates', repos),
@@ -110,15 +191,95 @@ const electronAPI: ElectronAPI = {
   listInstances: () => ipcRenderer.invoke('instances:list'),
   createInstance: (input) => ipcRenderer.invoke('instances:create', input),
   updateInstance: (input) => ipcRenderer.invoke('instances:update', input),
-  deleteInstance: (id: string) => ipcRenderer.invoke('instances:delete', id),
+  deleteInstance: (id: string, options?: { deleteFolder?: boolean }) =>
+    ipcRenderer.invoke('instances:delete', { id, options }),
   setActiveInstance: (id: string) =>
     ipcRenderer.invoke('instances:setActive', id),
+  backupInstance: (id: string) =>
+    ipcRenderer.invoke('instances:backup', id),
+  onInstanceTransferProgress: (cb) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: Parameters<typeof cb>[0]
+    ) => cb(payload);
+    ipcRenderer.on('instances:transfer-progress', listener);
+    return () =>
+      ipcRenderer.removeListener('instances:transfer-progress', listener);
+  },
+  listInstanceMods: (id?: string) =>
+    ipcRenderer.invoke('instances:listMods', id),
+  copyModsToInstance: (payload) =>
+    ipcRenderer.invoke('instances:copyMods', payload),
+  cloneInstance: (id: string, name?: string) =>
+    ipcRenderer.invoke('instances:clone', { id, name }),
+  listInstanceBackups: () => ipcRenderer.invoke('instances:listBackups'),
+  restoreInstanceBackup: (payload?: {
+    archivePath?: string;
+    instanceId?: string;
+  }) => ipcRenderer.invoke('instances:restoreBackup', payload),
+  openInstanceBackupsFolder: () =>
+    ipcRenderer.invoke('instances:openBackups'),
+  readGameLog: () => ipcRenderer.invoke('logs:readGameLog'),
   detectRimSort: () => ipcRenderer.invoke('rimsort:detect'),
   closeRimSort: () => ipcRenderer.invoke('rimsort:close'),
   launchRimSort: (executablePath?: string | null) =>
     ipcRenderer.invoke('rimsort:launch', executablePath),
   provisionInstance: (input) =>
     ipcRenderer.invoke('instances:provision', input),
+  getScenariosRestored: () =>
+    ipcRenderer.invoke('instances:scenariosRestored'),
+  getLegacyMigrationInfo: () => ipcRenderer.invoke('app:legacyMigration'),
+  detectSorterImport: () => ipcRenderer.invoke('app:sorterImportDetect'),
+  countModsInFolder: (dir: string) =>
+    ipcRenderer.invoke('app:countModsInFolder', dir),
+  checkRimWorldExePath: (target: string) =>
+    ipcRenderer.invoke('app:checkRimWorldExePath', target),
+  getModFolderSizes: () => ipcRenderer.invoke('mods:folderSizes'),
+  deleteSorterInstances: (paths: string[]) =>
+    ipcRenderer.invoke('app:sorterDeleteInstances', paths),
+  exportInstanceModpack: (instanceId: string) =>
+    ipcRenderer.invoke('modpacks:exportInstance', instanceId),
+  pickModpackFile: () => ipcRenderer.invoke('modpacks:pickFile'),
+  getInstalledGameVersion: () => ipcRenderer.invoke('app:gameVersion'),
+  planWorkshopCollection: (workshopId: string) =>
+    ipcRenderer.invoke('workshop:planCollection', workshopId),
+  installModpack: (input: {
+    importId: string;
+    filePath: string;
+    importCurrentSetup?: boolean;
+  }) => ipcRenderer.invoke('modpacks:install', input),
+  cancelModpackInstall: (importId: string) =>
+    ipcRenderer.invoke('modpacks:cancel', importId),
+  copyHeldBackMods: (input: {
+    instanceId: string;
+    sourceFolder: string;
+    folders: string[];
+  }) => ipcRenderer.invoke('modpacks:copyHeldBack', input),
+  onModpackProgress: (cb) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: Parameters<typeof cb>[0]
+    ) => cb(payload);
+    ipcRenderer.on('modpacks:progress', listener);
+    return () => ipcRenderer.removeListener('modpacks:progress', listener);
+  },
+  detectGameInstall: () => ipcRenderer.invoke('app:detectGameInstall'),
+  importSorterSetup: (names: string[]) =>
+    ipcRenderer.invoke('app:sorterImportRun', names),
+  onSorterImportProgress: (cb: (event: { percent: number; label: string }) => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: { percent: number; label: string }
+    ) => cb(payload);
+    ipcRenderer.on('sorter:importProgress', listener);
+    return () => ipcRenderer.removeListener('sorter:importProgress', listener);
+  },
+  listUnusedGameMods: () => ipcRenderer.invoke('instances:listUnusedMods'),
+  removeUnusedGameMods: (paths: string[]) =>
+    ipcRenderer.invoke('instances:removeUnusedMods', paths),
+  getSettingsConflict: () => ipcRenderer.invoke('settings:conflict'),
+  resolveSettingsConflict: (choice: 'source' | 'target') =>
+    ipcRenderer.invoke('settings:resolveConflict', choice),
   syncInstanceToRimSort: (id: string) =>
     ipcRenderer.invoke('instances:syncRimSort', id),
   onRimSortSettingsSynced: (cb) => {
@@ -134,11 +295,11 @@ const electronAPI: ElectronAPI = {
   syncInstanceToRimPy: (id: string) =>
     ipcRenderer.invoke('instances:syncRimPy', id),
   checkAppUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
+  getAppVersion: () => ipcRenderer.invoke('app:getVersion'),
   installAppUpdate: (downloadUrl: string) =>
     ipcRenderer.invoke('app:installUpdate', downloadUrl),
   migrateSingleInstall: (input?: {
     name?: string;
-    existingInstanceId?: string;
     backend?: 'auto' | 'rimsort' | 'rimpy' | 'standalone';
   }) => ipcRenderer.invoke('instances:migrateSingleInstall', input),
   onMigrateProgress: (cb) => {

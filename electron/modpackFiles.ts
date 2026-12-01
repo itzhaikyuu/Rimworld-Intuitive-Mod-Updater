@@ -1,0 +1,534 @@
+import { app, dialog } from 'electron';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { findInstalledWorkshopMod, isConfinedChild } from './aboutXml';
+import { readConfig } from './config';
+import { loadInstancesFromFolder } from './instances';
+import {
+  buildModsConfigXml,
+  migrateSingleInstallToInstance,
+  provisionInstance,
+} from './instanceProvisioner';
+import { listActiveModIds, writeModActiveToModsConfig } from './modsConfigXml';
+import {
+  MODPACK_EXTENSION,
+  buildModpack,
+  gameLineOf,
+  modpackFileName,
+  orderForInstalled,
+  parseModpack,
+  serializeModpack,
+  type Modpack,
+} from './modpack';
+import {
+  findModFolderByPackageId,
+  readModAboutXml,
+  scanModsFolder,
+} from './mods';
+import {
+  copyAction,
+  copyVerdict,
+  newestDeclaredLine,
+} from '../src/utils/modpackCopyCompat';
+import { downloadWorkshopModWithSteamCmd } from './steamcmd';
+
+/**
+ * Reading and writing `.rimu-modpack` files.
+ *
+ * Export describes an instance: the Workshop items it uses and their load
+ * order. Import creates a fresh instance and pulls those items through the same
+ * SteamCMD download the rest of the app uses, then writes the pack's load order.
+ * Neither direction moves or deletes an existing folder.
+ */
+
+export interface ModpackExportResult {
+  ok: boolean;
+  path?: string;
+  mods?: number;
+  canceled?: boolean;
+  error?: string;
+}
+
+export async function exportInstanceModpack(
+  instanceId: string
+): Promise<ModpackExportResult> {
+  const cfg = await readConfig();
+  const instances = await loadInstancesFromFolder(cfg.instancesFolder);
+  const instance = instances.find((item) => item.id === instanceId);
+  if (!instance) return { ok: false, error: 'Instance not found.' };
+
+  let scanned;
+  try {
+    scanned = await scanModsFolder(
+      instance.modsFolderPath,
+      instance.modsConfigPath
+    );
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Could not read this instance's Mods folder: ${(err as Error).message}`,
+    };
+  }
+
+  const mods = scanned
+    .filter((mod) => !mod.isDlc && !mod.folder.startsWith('.'))
+    .map((mod) => ({
+      workshopId: mod.workshopId ?? '',
+      packageId: mod.packageId,
+      name: mod.name,
+    }));
+  if (mods.length === 0) {
+    return {
+      ok: false,
+      error: 'This instance has no mods to export yet. Download or copy mods into it first.',
+    };
+  }
+
+  let loadOrder: string[] = [];
+  let gameVersion = '';
+  if (instance.modsConfigPath && fs.existsSync(instance.modsConfigPath)) {
+    try {
+      const xml = await fsp.readFile(instance.modsConfigPath, 'utf-8');
+      loadOrder = listActiveModIds(xml);
+      gameVersion = xml.match(/<version>([^<]+)<\/version>/i)?.[1]?.trim() ?? '';
+    } catch {
+      // Fall back to whatever the scan says is enabled.
+    }
+  }
+  if (loadOrder.length === 0) {
+    loadOrder = scanned.filter((mod) => mod.enabled).map((mod) => mod.packageId);
+  }
+
+  const pack = buildModpack({
+    name: instance.name,
+    gameVersion,
+    description: instance.description,
+    mods,
+    loadOrder,
+  });
+
+  const target = await dialog.showSaveDialog({
+    title: 'Export modpack',
+    defaultPath: path.join(
+      app.getPath('documents'),
+      modpackFileName(instance.name, '')
+    ),
+    filters: [
+      { name: 'RIMU modpack', extensions: [MODPACK_EXTENSION.slice(1)] },
+      { name: 'JSON', extensions: ['json'] },
+    ],
+  });
+  if (target.canceled || !target.filePath) return { ok: false, canceled: true };
+
+  try {
+    await fsp.writeFile(target.filePath, serializeModpack(pack), 'utf-8');
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+  return { ok: true, path: target.filePath, mods: pack.mods.length };
+}
+
+export interface ModpackPreview {
+  ok: boolean;
+  path?: string;
+  pack?: Modpack;
+  canceled?: boolean;
+  error?: string;
+}
+
+export async function pickModpackFile(): Promise<ModpackPreview> {
+  const picked = await dialog.showOpenDialog({
+    title: 'Open modpack',
+    properties: ['openFile'],
+    filters: [
+      { name: 'RIMU modpack', extensions: [MODPACK_EXTENSION.slice(1)] },
+      { name: 'JSON', extensions: ['json'] },
+    ],
+  });
+  const filePath = picked.filePaths[0];
+  if (picked.canceled || !filePath) return { ok: false, canceled: true };
+
+  try {
+    const text = await fsp.readFile(filePath, 'utf-8');
+    return { ok: true, path: filePath, pack: parseModpack(text) };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+}
+
+export interface ModpackInstallProgress {
+  importId: string;
+  phase: 'preparing' | 'downloading' | 'finishing';
+  index: number;
+  total: number;
+  percent: number;
+  modName?: string;
+  log?: string;
+}
+
+/** The copy of a pack mod that already exists in `folder`, if there is one. */
+async function findCopySource(
+  folder: string,
+  mod: { workshopId: string; packageId: string }
+): Promise<{ folder: string } | null> {
+  const byWorkshop = await findInstalledWorkshopMod(
+    folder,
+    mod.workshopId
+  ).catch(() => null);
+  if (byWorkshop) return { folder: byWorkshop.folder };
+  if (!mod.packageId) return null;
+  const byPackage = await findModFolderByPackageId(
+    folder,
+    mod.packageId
+  ).catch(() => null);
+  return byPackage ? { folder: byPackage } : null;
+}
+
+/**
+ * Copies the mods a modpack import held back because they are out of date.
+ *
+ * Only runs after the user has been warned: the pack's instance already exists,
+ * so this adds the folders and switches them on in its load order.
+ */
+export async function copyHeldBackMods(params: {
+  instanceId: string;
+  sourceFolder: string;
+  folders: string[];
+}): Promise<{
+  copied: number;
+  failed: { folder: string; error: string }[];
+}> {
+  const cfg = await readConfig();
+  const instances = await loadInstancesFromFolder(cfg.instancesFolder);
+  const instance = instances.find((item) => item.id === params.instanceId);
+  if (!instance) {
+    throw new Error('That instance no longer exists.');
+  }
+
+  const sourceFolder = params.sourceFolder.trim();
+  const failed: { folder: string; error: string }[] = [];
+  let copied = 0;
+
+  for (const rawFolder of params.folders) {
+    const folder = String(rawFolder).trim();
+    const from = isConfinedChild(sourceFolder, folder);
+    if (!from || !fs.existsSync(from)) {
+      failed.push({ folder, error: 'No longer present in that folder.' });
+      continue;
+    }
+    try {
+      await fsp.cp(from, path.join(instance.modsFolderPath, folder), {
+        recursive: true,
+        force: false,
+        errorOnExist: false,
+      });
+      copied += 1;
+      const about = await readModAboutXml(
+        path.join(instance.modsFolderPath, folder),
+        folder
+      ).catch(() => null);
+      if (about?.packageId && instance.modsConfigPath) {
+        await writeModActiveToModsConfig(
+          instance.modsConfigPath,
+          about.packageId,
+          true
+        ).catch(() => {});
+      }
+    } catch (err) {
+      failed.push({ folder, error: (err as Error).message });
+    }
+  }
+
+  return { copied, failed };
+}
+
+export interface ModpackInstallResult {
+  ok: boolean;
+  instanceId?: string;
+  instanceName?: string;
+  installed?: number;
+  skipped?: number;
+  /** Mods copied from the chosen existing folder instead of downloaded. */
+  copied?: number;
+  /** Copies held back because they are too old for the pack's game line. */
+  outOfDate?: {
+    name: string;
+    folder: string;
+    packageId: string;
+    declared: string;
+  }[];
+  failed?: { name: string; error: string }[];
+  cancelled?: boolean;
+  /** Something worth mentioning (e.g. the old setup could not be kept). */
+  warning?: string;
+  /** Name of the instance created from the previous single install. */
+  importedSetupName?: string;
+  error?: string;
+}
+
+export async function installModpack(params: {
+  importId: string;
+  filePath: string;
+  /** Keep the current single-install mods as their own instance first. */
+  importCurrentSetup?: boolean;
+  /**
+   * An existing Mods folder (an instance, or the single install) to copy mods
+   * from, so only the ones the user does not already have are downloaded.
+   */
+  copyFromModsFolder?: string;
+  isCancelled: () => boolean;
+  onProgress: (event: ModpackInstallProgress) => void;
+}): Promise<ModpackInstallResult> {
+  const { importId, filePath, isCancelled, onProgress } = params;
+  const copyFrom = params.copyFromModsFolder?.trim() || '';
+
+  let pack: Modpack;
+  try {
+    pack = parseModpack(await fsp.readFile(filePath, 'utf-8'));
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+
+  onProgress({
+    importId,
+    phase: 'preparing',
+    index: 0,
+    total: pack.mods.length,
+    percent: 0,
+    log: `Creating instance "${pack.name}"...`,
+  });
+
+  const gameLine = gameLineOf(pack.gameVersion);
+  const instanceName = `${pack.name}${pack.version ? ` v${pack.version}` : ''}`.slice(
+    0,
+    120
+  );
+
+  // Importing a modpack switches RIMU to instance mode. If the user is still on
+  // a single install, their current mods are copied into an instance of their
+  // own first, so nothing they already had is replaced by the pack.
+  let warning: string | undefined;
+  let importedSetupName: string | undefined;
+  if (params.importCurrentSetup) {
+    const cfg = await readConfig();
+    if (!cfg.instanceMode && cfg.modsFolderPath) {
+      let currentModFolders = 0;
+      try {
+        currentModFolders = (await fsp.readdir(cfg.modsFolderPath, { withFileTypes: true }))
+          .filter((entry) => entry.isDirectory()).length;
+      } catch {
+        currentModFolders = 0;
+      }
+      if (currentModFolders > 0) {
+        onProgress({
+          importId,
+          phase: 'preparing',
+          index: 0,
+          total: pack.mods.length,
+          percent: 0,
+          log: 'Copying your current mods into their own instance...',
+        });
+        try {
+          const migrated = await migrateSingleInstallToInstance({
+            name: 'My current mods',
+            backend: 'standalone',
+          });
+          importedSetupName = migrated.instance.name;
+        } catch (err) {
+          warning = `Your current mods could not be copied into an instance (${
+            (err as Error).message
+          }). They are still in ${cfg.modsFolderPath}.`;
+        }
+      }
+    }
+  }
+
+  let provisioned;
+  try {
+    provisioned = await provisionInstance({
+      name: instanceName,
+      description:
+        pack.description ||
+        `Modpack${gameLine ? ` for RimWorld ${gameLine}` : ''}${
+          pack.author ? ` by ${pack.author}` : ''
+        }`,
+      copySourceMods: false,
+      backend: 'standalone',
+      setActive: true,
+      activateInstanceMode: true,
+    });
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+
+  const downloadList = pack.mods.filter((mod) => Boolean(mod.workshopId));
+  const failed: { name: string; error: string }[] = [];
+  /** Copies held back because they are too old for the pack. */
+  const outOfDate: {
+    name: string;
+    folder: string;
+    packageId: string;
+    declared: string;
+  }[] = [];
+  let installed = 0;
+  let skipped = 0;
+  let copied = 0;
+  let cancelled = false;
+
+  for (const [index, mod] of downloadList.entries()) {
+    if (isCancelled()) {
+      cancelled = true;
+      break;
+    }
+    const label = mod.name || mod.packageId;
+    onProgress({
+      importId,
+      phase: 'downloading',
+      index: index + 1,
+      total: downloadList.length,
+      percent: Math.round((index / downloadList.length) * 100),
+      modName: label,
+      log: `Downloading ${label} (${mod.workshopId})...`,
+    });
+
+    const alreadyThere = await findInstalledWorkshopMod(
+      provisioned.modsDir,
+      mod.workshopId
+    ).catch(() => null);
+    if (alreadyThere) {
+      skipped += 1;
+      continue;
+    }
+
+    // One decision table for "this pack mod, and a copy maybe sitting in the
+    // folder the user picked": copy it, hold it for the end, or download it.
+    const source = copyFrom ? await findCopySource(copyFrom, mod) : null;
+    const sourceAbout = source
+      ? await readModAboutXml(
+          path.join(copyFrom, source.folder),
+          source.folder
+        ).catch(() => null)
+      : null;
+    const verdict = source
+      ? copyVerdict(sourceAbout?.supportedVersions ?? [], pack.gameVersion)
+      : 'missing';
+    const action = copyAction(Boolean(source), verdict);
+
+    const reportCopyLog = (log: string) =>
+      onProgress({
+        importId,
+        phase: 'downloading',
+        index: index + 1,
+        total: downloadList.length,
+        percent: Math.round((index / downloadList.length) * 100),
+        modName: label,
+        log,
+      });
+
+    if (action === 'hold' && source) {
+      outOfDate.push({
+        name: label,
+        folder: source.folder,
+        packageId: mod.packageId ?? '',
+        declared: newestDeclaredLine(sourceAbout?.supportedVersions ?? []),
+      });
+      reportCopyLog(
+        `${label} is out of date for this pack, so it is set aside until the end.`
+      );
+      continue;
+    }
+
+    if (action === 'copy' && source) {
+      try {
+        await fsp.cp(
+          path.join(copyFrom, source.folder),
+          path.join(provisioned.modsDir, source.folder),
+          { recursive: true, force: false, errorOnExist: false }
+        );
+        copied += 1;
+        reportCopyLog(`Copied ${label} from ${copyFrom} (no download needed).`);
+        continue;
+      } catch {
+        // A copy that cannot be made falls back to downloading it.
+      }
+    } else if (verdict === 'newer') {
+      reportCopyLog(
+        `${label} in ${copyFrom} is built for a newer RimWorld version, so a fresh copy is downloaded.`
+      );
+    }
+
+    const result = await downloadWorkshopModWithSteamCmd({
+      queueItemId: `modpack-${importId}-${mod.workshopId}`,
+      workshopId: mod.workshopId,
+      targetFolder: provisioned.modsDir,
+      backupUpdatedMods: false,
+      onProgress: () => {
+        // The per-mod percentage is reported through the SteamCMD stream
+        // elsewhere; the pack view only needs to know which mod is running.
+      },
+    }).catch((err: Error) => ({
+      ok: false,
+      workshopId: mod.workshopId,
+      error: err.message,
+    }));
+
+    if (result.ok) {
+      installed += 1;
+    } else {
+      failed.push({ name: label, error: result.error ?? 'Download failed.' });
+    }
+  }
+
+  onProgress({
+    importId,
+    phase: 'finishing',
+    index: downloadList.length,
+    total: downloadList.length,
+    percent: 100,
+    log: 'Writing the load order...',
+  });
+
+  try {
+    const scanned = await scanModsFolder(
+      provisioned.modsDir,
+      provisioned.modsConfigPath
+    );
+    const installedIds = scanned
+      .filter((mod) => !mod.isDlc)
+      .map((mod) => mod.packageId);
+    const order = orderForInstalled(
+      pack.loadOrder.length > 0
+        ? pack.loadOrder
+        : pack.mods.map((mod) => mod.packageId),
+      installedIds
+    );
+    const xml = buildModsConfigXml({
+      version: provisioned.rimWorldVersion,
+      packageIds: order,
+    });
+    await fsp.writeFile(provisioned.modsConfigPath, xml, 'utf-8');
+  } catch (err) {
+    return {
+      ok: false,
+      instanceId: provisioned.instance.id,
+      error: `Mods were downloaded, but the load order could not be written: ${
+        (err as Error).message
+      }`,
+    };
+  }
+
+  return {
+    ok: true,
+    instanceId: provisioned.instance.id,
+    instanceName: provisioned.instance.name,
+    installed,
+    skipped,
+    copied,
+    outOfDate,
+    failed,
+    cancelled,
+    warning,
+    importedSetupName,
+  };
+}

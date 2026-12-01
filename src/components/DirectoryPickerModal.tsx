@@ -72,7 +72,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-md p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Select RimWorld Mods Directory"
@@ -84,7 +84,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
               Select RimWorld or Mods Folder
             </h3>
             <p className="text-[12px] text-[var(--text-muted)]">
-              Selecting a folder containing RimWorldWin64.exe automatically
+              Selecting a folder containing the RimWorld executable automatically
               resolves to its Mods subdirectory.
             </p>
           </div>
@@ -154,6 +154,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
             <div className="flex items-center gap-2 px-3 py-2 rounded bg-[var(--bg-selected)] border border-[var(--accent)]/40 text-[12px] text-[var(--text-primary)]">
               <Info className="w-4 h-4 text-[var(--accent)] shrink-0" />
               <span>
+                <strong className="font-semibold">RimWorld.exe</strong> or{' '}
                 <strong className="font-semibold">RimWorldWin64.exe</strong>{' '}
                 detected here. Selecting this folder will resolve to{' '}
                 <code className="font-mono text-[11.5px]">
@@ -191,7 +192,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
                   className="w-4 h-4 text-[var(--accent)] shrink-0"
                   aria-hidden="true"
                 />
-                <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                <span className="min-w-0 truncate text-[13px] font-medium text-[var(--text-primary)]">
                   {dir.name}
                 </span>
               </button>

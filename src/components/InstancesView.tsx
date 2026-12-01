@@ -1,10 +1,17 @@
 import React, { useState } from 'react';
 import {
+  Archive,
   CheckCircle2,
+  Copy,
+  FileDown,
   FolderOpen,
   Layers,
+  Loader2,
   Pencil,
   Plus,
+  PackageOpen,
+  PackagePlus,
+  RotateCcw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -13,9 +20,14 @@ import {
   RimSortDetectionStatus,
   RimSortRegistrationStatus,
 } from '../types/mods';
+import type {
+  InstanceBackupEntry,
+  InstanceTransferProgress,
+} from '../types/electron';
 import { desktopApi } from '../utils/desktopApi';
 import { useTranslation } from '../i18n';
 import { pickDirectory, pickModsConfigFile } from '../utils/folderPicker';
+import { UnusedModsModal } from './UnusedModsModal';
 
 interface InstancesViewProps {
   instancesFolder: string;
@@ -39,8 +51,23 @@ interface InstancesViewProps {
     modsConfigPath?: string;
     description?: string;
   }) => Promise<void>;
-  onDeleteInstance: (id: string) => Promise<void>;
+  onDeleteInstance: (
+    id: string,
+    options?: { deleteFolder?: boolean }
+  ) => Promise<void>;
   onSelectActiveInstance: (id: string) => Promise<void>;
+  onBackupInstance: (id: string) => Promise<void>;
+  onCloneInstance: (id: string) => Promise<void>;
+  onRestoreInstanceBackup: (payload?: {
+    archivePath?: string;
+    instanceId?: string;
+  }) => Promise<void>;
+  onOpenBackupsFolder: () => Promise<void>;
+  onCopyMods: (instance: GameInstance) => void;
+  /** Writes this instance as a shareable .rimu-modpack file. */
+  onExportModpack?: (instance: GameInstance) => void;
+  /** Asks for a .rimu-modpack file and installs it as a new instance. */
+  onImportModpack?: () => void;
 }
 
 interface InstanceFormState {
@@ -69,6 +96,13 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   onUpdateInstance,
   onDeleteInstance,
   onSelectActiveInstance,
+  onBackupInstance,
+  onCloneInstance,
+  onRestoreInstanceBackup,
+  onOpenBackupsFolder,
+  onCopyMods,
+  onExportModpack,
+  onImportModpack,
 }) => {
   const { t } = useTranslation();
   const [folderDraft, setFolderDraft] = useState(instancesFolder);
@@ -79,6 +113,117 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   const [form, setForm] = useState<InstanceFormState>(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteFolderToo, setDeleteFolderToo] = useState(false);
+  // "backup:<id>" / "clone:<id>" / "restore" while a long file operation runs.
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const loadBackups = async () => {
+    setBackupsLoading(true);
+    try {
+      setBackups(await desktopApi.listInstanceBackups());
+    } finally {
+      setBackupsLoading(false);
+    }
+  };
+
+  const openBackups = () => {
+    setBackupsOpen(true);
+    void loadBackups();
+  };
+
+  const restoreBackup = async (
+    entry: InstanceBackupEntry,
+    targetInstance?: GameInstance
+  ) => {
+    const name = targetInstance?.name ?? entry.instanceName;
+    const replaces = name
+      ? `This replaces the current mods and saves of "${name}".`
+      : 'That instance no longer exists, so a new instance is created from this backup.';
+    if (name && !window.confirm(`Restore "${entry.backupName}"?\n\n${replaces}`)) {
+      return;
+    }
+    setRestoringPath(entry.path);
+    try {
+      await onRestoreInstanceBackup({
+        archivePath: entry.path,
+        instanceId:
+          targetInstance?.id ?? entry.instanceId ?? undefined,
+      });
+      await loadBackups();
+    } finally {
+      setRestoringPath(null);
+    }
+  };
+
+  /** Backups taken from this instance: by id, or by name for older archives. */
+  const backupsForInstance = (instance: GameInstance) =>
+    backups.filter((entry) =>
+      entry.instanceId
+        ? entry.instanceId === instance.id
+        : entry.instanceName?.toLowerCase() === instance.name.toLowerCase()
+    );
+  const [cleanupOpen, setCleanupOpen] = useState(false);
+  // Backups are listed in the app: picking one from a file dialog meant you
+  // could not see what you had or which instance it belonged to.
+  const [backupsOpen, setBackupsOpen] = useState(false);
+  const [backups, setBackups] = useState<InstanceBackupEntry[]>([]);
+  const [backupsLoading, setBackupsLoading] = useState(false);
+  const [restoringPath, setRestoringPath] = useState<string | null>(null);
+  /** Instance row whose restore menu is open. */
+  const [restoreFor, setRestoreFor] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Live progress for backups/clones/restores (percent, or -1 while unknown).
+  const [transfer, setTransfer] = useState<InstanceTransferProgress | null>(null);
+  React.useEffect(() => {
+    let dispose: (() => void) | undefined;
+    let cancelled = false;
+    void desktopApi
+      .onInstanceTransferProgress((progress) => {
+        setTransfer(progress.phase === 'done' ? null : progress);
+      })
+      .then((off) => {
+        if (cancelled) off();
+        else dispose = off;
+      });
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
+  }, []);
+
+  const runBusy = async (key: string, action: () => Promise<void>) => {
+    if (busyAction) return;
+    setBusyAction(key);
+    setTransfer(null);
+    try {
+      await action();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setBusyAction(null);
+      setTransfer(null);
+    }
+  };
+
+  /** "Backup 42%" style label while a transfer reports progress. */
+  const busyLabel = (key: string, idle: string): string => {
+    if (busyAction !== key || !transfer) return idle;
+    return transfer.percent >= 0
+      ? `${idle} ${transfer.percent}%`
+      : `${idle}…`;
+  };
+
+  // Mirrors the main-process check: only a folder under .../Instances/<name>/Mods
+  // belongs solely to this instance. A shared mods folder is never deleted.
+  const instanceRootOf = (modsFolderPath: string): string =>
+    modsFolderPath.replace(/[\\/]Mods[\\/]?$/i, '') || modsFolderPath;
+  const isIsolatedInstance = (modsFolderPath: string): boolean => {
+    const segments = modsFolderPath.split(/[\\/]/).filter(Boolean);
+    const last = segments[segments.length - 1] ?? '';
+    const parentOfRoot = segments[segments.length - 3] ?? '';
+    return last.toLowerCase() === 'mods' && parentOfRoot.toLowerCase() === 'instances';
+  };
 
   React.useEffect(() => {
     setFolderDraft(instancesFolder);
@@ -104,7 +249,9 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   };
 
   const handleBrowseInstancesFolder = async () => {
-    const picked = await pickDirectory();
+    const picked = await pickDirectory(
+      folderDraft.trim() || instancesFolder || undefined
+    );
     if (!picked) return;
     setFolderDraft(picked);
     setSavingFolder(true);
@@ -183,72 +330,65 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
             </h1>
             <p className="text-[11.5px] text-[var(--text-muted)]">
               Select an active instance to link its Mods folder and ModsConfig.xml
-              across Updater, Downloader, Downloaded Mods, FCP, and ESCP.
+              across Updater, Downloader, Installed Mods, FCP, and ESCP.
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreateForm}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12.5px] font-semibold text-[var(--accent-fg)] transition-colors"
-        >
-          <Plus className="w-4 h-4" aria-hidden="true" />
-          {t('instances.newInstance', 'New Instance')}
-        </button>
-      </div>
-
-      {/* RimSort Detection Banner */}
-      {rimSortStatus && (
-        <div className="px-4 lg:px-6 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`px-2 py-0.5 rounded font-medium ${
-                rimSortStatus.present
-                  ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                  : 'bg-[var(--bg-inset)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
-              }`}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCleanupOpen(true)}
+            title="Move mods in the game folder that no instance loads into RIMU's removed-mods folder"
+            className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            Unused mods…
+          </button>
+          {onImportModpack && (
+            <button
+              type="button"
+              onClick={onImportModpack}
+              title="Install a .rimu-modpack file as a new instance"
+              className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
             >
-              {rimSortStatus.present
-                ? 'RimSort Detected'
-                : 'RimSort Not Found (Standalone Mode)'}
-            </span>
-            {rimSortStatus.present && (
-              <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                {rimSortStatus.dataDir}
-              </span>
+              <PackageOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              Import modpack…
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            onClick={openBackups}
+            title="Create a new instance from a .zip backup of an instance"
+            className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors disabled:opacity-50"
+          >
+            {busyAction === 'restore' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            {rimSortStatus.isRunning && (
-              <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">
-                RimSort is running — settings.json writes deferred until closed
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            {rimSortStatus.isRunning && (
-              <button
-                type="button"
-                onClick={async () => {
-                  await desktopApi.closeRimSort();
-                  if (onRefreshRimSort) await onRefreshRimSort();
-                }}
-                className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-[11.5px] font-medium text-amber-300"
-              >
-                {t('instances.closeRimSort', 'Close RimSort')}
-              </button>
-            )}
-            {onRefreshRimSort && (
-              <button
-                type="button"
-                onClick={() => void onRefreshRimSort()}
-                className="px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] text-[var(--text-primary)]"
-              >
-                {t('instances.refreshRimSort', 'Refresh RimSort Status')}
-              </button>
-            )}
-          </div>
+            {busyLabel('restore', 'Restore backup…')}
+          </button>
+          <button
+            type="button"
+            onClick={() => void runBusy('openBackups', onOpenBackupsFolder)}
+            title="Open the folder where instance backups are stored"
+            className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+          >
+            <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+            Backups
+          </button>
+          <button
+            type="button"
+            onClick={openCreateForm}
+            className="inline-flex items-center gap-1.5 rounded bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)]"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            {t('instances.newInstance', 'New Instance')}
+          </button>
         </div>
-      )}
+      </div>
 
       {/* Instances Save Folder Bar */}
       <div className="px-4 lg:px-6 py-3 bg-[var(--bg-inset)] border-b border-[var(--border-subtle)] flex flex-wrap items-center gap-2.5">
@@ -289,8 +429,98 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
         </button>
       </div>
 
+      {backupsOpen && (
+        <div className="mx-4 lg:mx-6 mt-4 p-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-[13.5px] font-semibold text-[var(--text-heading)]">
+              Instance backups
+            </h2>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void loadBackups()}
+                disabled={backupsLoading}
+                className="px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] text-[var(--text-primary)] disabled:opacity-50"
+              >
+                {backupsLoading ? 'Loading…' : 'Refresh'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void onOpenBackupsFolder()}
+                className="px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] text-[var(--text-primary)]"
+              >
+                Open folder
+              </button>
+              <button
+                type="button"
+                onClick={() => setBackupsOpen(false)}
+                aria-label="Close backups"
+                className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {backups.length === 0 && !backupsLoading ? (
+            <p className="text-[12px] text-[var(--text-muted)]">
+              No backups yet. Use “Back up” on an instance to create one, or
+              restore an archive from somewhere else.
+            </p>
+          ) : (
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {backups.map((entry) => (
+                <div
+                  key={entry.path}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2"
+                >
+                  <div className="min-w-0">
+                    <div className="break-all text-[12.5px] font-medium text-[var(--text-primary)]">
+                      {entry.backupName}
+                    </div>
+                    <div className="break-words text-[11px] text-[var(--text-muted)]">
+                      {new Date(entry.createdAt).toLocaleString()} ·{' '}
+                      {entry.sizeMb} MB ·{' '}
+                      {entry.instanceName
+                        ? `restores “${entry.instanceName}”`
+                        : 'its instance is gone, so this creates a new one'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={restoringPath !== null}
+                    onClick={() => void restoreBackup(entry)}
+                    className="inline-flex items-center gap-1.5 rounded bg-[var(--accent)] px-3 py-1 text-[11.5px] font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                  >
+                    {restoringPath === entry.path ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {entry.instanceName ? 'Restore' : 'Restore as new'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2">
+            <p className="break-words text-[11px] text-[var(--text-muted)]">
+              Restoring into an instance replaces its current mods and saves.
+            </p>
+            <button
+              type="button"
+              onClick={() => void onRestoreInstanceBackup()}
+              className="text-[11.5px] underline text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              Restore from a .zip file…
+            </button>
+          </div>
+        </div>
+      )}
+
       {errorMsg && (
-        <div className="mx-4 lg:mx-6 mt-3 px-3.5 py-2 rounded border border-[var(--danger)]/40 bg-[var(--danger-muted)] text-[12.5px] text-[var(--danger)]">
+        <div className="mx-4 lg:mx-6 mt-3 px-3.5 py-2 rounded border border-[var(--danger)]/40 bg-[var(--danger-muted)] break-words text-[12.5px] text-[var(--danger)]">
           {errorMsg}
         </div>
       )}
@@ -362,7 +592,9 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                 <button
                   type="button"
                   onClick={async () => {
-                    const picked = await pickDirectory();
+                    const picked = await pickDirectory(
+                      form.modsFolderPath.trim() || instancesFolder || undefined
+                    );
                     if (picked) {
                       setForm((prev) => ({ ...prev, modsFolderPath: picked }));
                     }
@@ -391,7 +623,9 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                 <button
                   type="button"
                   onClick={async () => {
-                    const picked = await pickModsConfigFile();
+                    const picked = await pickModsConfigFile(
+                      form.modsConfigPath.trim() || undefined
+                    );
                     if (picked) {
                       setForm((prev) => ({ ...prev, modsConfigPath: picked }));
                     }
@@ -451,10 +685,11 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {instances.map((inst) => {
               const isActive = inst.id === activeInstanceId;
+              const isolated = isIsolatedInstance(inst.modsFolderPath);
               return (
                 <div
                   key={inst.id}
-                  className={`p-4 rounded-lg border flex flex-col justify-between gap-3 transition-colors ${
+                  className={`p-4 min-w-0 rounded-lg border flex flex-col justify-between gap-3 transition-colors ${
                     isActive
                       ? 'border-[var(--accent)] bg-[var(--bg-surface-elevated)]'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
@@ -462,12 +697,12 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-display text-[14.5px] font-semibold text-[var(--text-heading)]">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span className="min-w-0 break-words font-display text-[14.5px] font-semibold text-[var(--text-heading)]">
                           {inst.name}
                         </span>
                         {isActive && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--accent)]/15 text-[var(--accent)] text-[11px] font-semibold">
+                          <span className="inline-flex shrink-0 items-center gap-1 px-2 py-0.5 rounded bg-[var(--accent)]/15 text-[var(--accent)] text-[11px] font-semibold">
                             <CheckCircle2
                               className="w-3 h-3"
                               aria-hidden="true"
@@ -479,7 +714,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                     </div>
 
                     {inst.description && (
-                      <p className="text-[12.5px] text-[var(--text-primary)]">
+                      <p className="break-words text-[12.5px] text-[var(--text-primary)]">
                         {inst.description}
                       </p>
                     )}
@@ -497,8 +732,62 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
-                    <div className="flex items-center gap-1.5">
+                                    {confirmDeleteId === inst.id && (
+                    <div className="space-y-2 rounded-md border border-[var(--status-err)]/40 bg-[var(--status-err)]/5 px-3 py-2.5">
+                      <p className="break-words text-[12px] font-semibold text-[var(--text-heading)]">
+                        Remove &ldquo;{inst.name}&rdquo; from RIMU?
+                      </p>
+                      <p className="text-[11.5px] leading-snug text-[var(--text-secondary)]">
+                        {isolated
+                          ? 'This unregisters the instance. Its folder stays on disk unless you tick the box below.'
+                          : 'This unregisters the instance. Its mods folder is shared, so nothing on disk changes.'}
+                      </p>
+                      {isolated && (
+                        <label className="flex items-start gap-2 text-[11.5px] leading-snug text-[var(--text-primary)]">
+                          <input
+                            type="checkbox"
+                            checked={deleteFolderToo}
+                            onChange={(e) => setDeleteFolderToo(e.target.checked)}
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--status-err)]"
+                          />
+                          <span>
+                            Also delete this folder and everything in it (mods,
+                            ModsConfig, saves). This cannot be undone.
+                            <code className="mt-0.5 block break-all font-mono text-[10.5px] text-[var(--status-err)]">
+                              {instanceRootOf(inst.modsFolderPath)}
+                            </code>
+                          </span>
+                        </label>
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const deleteFolder = isolated && deleteFolderToo;
+                            setConfirmDeleteId(null);
+                            setDeleteFolderToo(false);
+                            await onDeleteInstance(inst.id, { deleteFolder });
+                          }}
+                          className="rounded bg-[var(--status-err)] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:opacity-90"
+                        >
+                          Remove instance
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            setDeleteFolderToo(false);
+                          }}
+                          className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       {!isActive && (
                         <button
                           type="button"
@@ -545,7 +834,129 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onCopyMods(inst)}
+                        title="Copy selected mods from another instance into this one"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
+                      >
+                        <PackagePlus className="w-3 h-3" aria-hidden="true" />
+                        Copy mods
+                      </button>
+                      {onExportModpack && (
+                        <button
+                          type="button"
+                          onClick={() => onExportModpack(inst)}
+                          title="Save this instance's mod list and load order as a .rimu-modpack file"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
+                        >
+                          <FileDown className="w-3 h-3" aria-hidden="true" />
+                          Export modpack
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busyAction !== null}
+                        onClick={() =>
+                          void runBusy(`clone:${inst.id}`, () =>
+                            onCloneInstance(inst.id)
+                          )
+                        }
+                        title="Copy this instance (mods and config) into a new instance"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)] disabled:opacity-50"
+                      >
+                        {busyAction === `clone:${inst.id}` ? (
+                          <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Copy className="w-3 h-3" aria-hidden="true" />
+                        )}
+                        {busyLabel(`clone:${inst.id}`, 'Clone')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction !== null}
+                        onClick={() =>
+                          void runBusy(`backup:${inst.id}`, () =>
+                            onBackupInstance(inst.id)
+                          )
+                        }
+                        title="Save this instance as a .zip in the backups folder"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)] disabled:opacity-50"
+                      >
+                        {busyAction === `backup:${inst.id}` ? (
+                          <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Archive className="w-3 h-3" aria-hidden="true" />
+                        )}
+                        {busyLabel(`backup:${inst.id}`, 'Backup')}
+                      </button>
+                      <div className="relative">
+                        <button
+                          type="button"
+                          disabled={busyAction !== null}
+                          onClick={() => {
+                            const next =
+                              restoreFor === inst.id ? null : inst.id;
+                            setRestoreFor(next);
+                            if (next) void loadBackups();
+                          }}
+                          title="Restore this instance from one of its backups"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)] disabled:opacity-50"
+                        >
+                          {restoringPath ? (
+                            <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                          )}
+                          Restore
+                        </button>
+                        {restoreFor === inst.id && (
+                          <div className="absolute right-0 z-20 mt-1 w-72 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] p-1 shadow-xl">
+                            {backupsLoading ? (
+                              <p className="px-2 py-1.5 text-[11.5px] text-[var(--text-muted)]">
+                                Reading backups…
+                              </p>
+                            ) : backupsForInstance(inst).length === 0 ? (
+                              <p className="px-2 py-1.5 text-[11.5px] text-[var(--text-muted)]">
+                                No backups of this instance yet.
+                              </p>
+                            ) : (
+                              backupsForInstance(inst).map((entry) => (
+                                <button
+                                  key={entry.path}
+                                  type="button"
+                                  onClick={() => {
+                                    setRestoreFor(null);
+                                    void restoreBackup(entry, inst);
+                                  }}
+                                  className="block w-full rounded px-2 py-1.5 text-left hover:bg-[var(--bg-surface-hover)]"
+                                >
+                                  <span className="block text-[11.5px] font-medium text-[var(--text-primary)]">
+                                    {new Date(entry.createdAt).toLocaleString()}
+                                  </span>
+                                  <span className="block break-all text-[10.5px] text-[var(--text-muted)]">
+                                    {entry.sizeMb} MB · {entry.fileName}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                            <div className="mt-1 border-t border-[var(--border-subtle)] pt-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRestoreFor(null);
+                                  openBackups();
+                                }}
+                                className="block w-full rounded px-2 py-1 text-left text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                              >
+                                All backups…
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() => openEditForm(inst)}
@@ -554,15 +965,41 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                         <Pencil className="w-3 h-3" aria-hidden="true" />
                         Edit
                       </button>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => onDeleteInstance(inst.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--danger-muted)] hover:bg-[var(--danger)]/20 border border-[var(--danger)]/30 text-[12px] text-[var(--danger)]"
+                        onClick={() => {
+                          setDeleteFolderToo(false);
+                          setConfirmDeleteId(inst.id);
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-[var(--danger)]/30 bg-[var(--danger-muted)] px-2.5 py-1 text-[12px] text-[var(--danger)] hover:bg-[var(--danger)]/20"
                       >
                         <Trash2 className="w-3 h-3" aria-hidden="true" />
                         Remove
                       </button>
                     </div>
+
+                    {transfer &&
+                      (busyAction === `backup:${inst.id}` ||
+                        busyAction === `clone:${inst.id}`) && (
+                        <div className="mt-2">
+                          <div className="h-1 overflow-hidden rounded bg-[var(--bg-inset)]">
+                            <div
+                              className={`h-full bg-[var(--accent)] transition-[width] duration-200 ${
+                                transfer.percent < 0 ? 'w-1/3 animate-pulse' : ''
+                              }`}
+                              style={
+                                transfer.percent >= 0
+                                  ? { width: `${transfer.percent}%` }
+                                  : undefined
+                              }
+                            />
+                          </div>
+                          <p className="mt-0.5 text-[10.5px] text-[var(--text-muted)] tabular-nums">
+                            {transfer.detail}
+                          </p>
+                        </div>
+                      )}
                   </div>
                 </div>
               );
@@ -570,6 +1007,22 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           </div>
         )}
       </div>
+
+      {notice && (
+        <div className="px-4 lg:px-6 pb-3 lg:pb-4">
+          <p className="rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 text-[11.5px] text-[var(--text-secondary)]">
+            {notice}
+          </p>
+        </div>
+      )}
+
+      {cleanupOpen && (
+        <UnusedModsModal
+          isOpen
+          onClose={() => setCleanupOpen(false)}
+          onRemoved={setNotice}
+        />
+      )}
     </div>
   );
 };

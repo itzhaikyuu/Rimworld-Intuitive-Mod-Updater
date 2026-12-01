@@ -2,27 +2,35 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { isConfinedChild, readPublishedFileId } from './aboutXml';
+import { installModFolder } from './installMod';
+import { brokenModReason } from './modHealth';
 import { detectDefaultModsFolder, ensureDir, getUserDataDir } from './config';
+import { isRimWorldExeName } from './rimWorldExe';
+import { parseAboutXml, type ParsedAboutXml } from './aboutParse';
+import { detectGamePackages, findRimWorldGameFolder } from './dlc';
+import { writeModActiveToModsConfig } from './modsConfigXml';
+import {
+  computeLoadOrder,
+  parseAboutOrderRules,
+  replaceActiveModsInXml,
+  type AboutOrderRules,
+  type SortOptions,
+} from './loadOrder';
 
-export interface AboutDependency {
-  packageId: string;
-  displayName: string;
-  steamWorkshopUrl?: string;
-  workshopId?: string;
-}
+export { parseAboutXml } from './aboutParse';
 
-export interface ParsedAboutXml {
-  name: string;
-  author: string;
-  packageId: string;
-  version: string;
-  supportedVersions: string[];
-  description: string;
-  dependencies: AboutDependency[];
-}
+export {
+  findInstalledWorkshopMod,
+  isConfinedChild,
+  readPublishedFileId,
+} from './aboutXml';
+
+export type { AboutDependency, ParsedAboutXml } from './aboutParse';
 
 export interface DiskScannedMod {
   folder: string;
+  workshopId?: string;
   name: string;
   author: string;
   packageId: string;
@@ -36,6 +44,14 @@ export interface DiskScannedMod {
   hasGit: boolean;
   enabled: boolean;
   dependencies: string[];
+  /** Bundled game DLC (Royalty, Ideology, …). */
+  isDlc?: boolean;
+  /** RimWorld Core itself. */
+  isCore?: boolean;
+  /** About.xml mtime in ms, a better content timestamp than the folder mtime. */
+  aboutUpdatedMs?: number;
+  /** Set when the folder cannot load as a mod (e.g. no About/About.xml). */
+  brokenReason?: string;
 }
 
 export function getDefaultRimWorldModsConfigPath(): string {
@@ -98,95 +114,87 @@ export async function readActiveModPackageIds(
   }
 }
 
-export function isConfinedChild(baseDir: string, childName: string): string | null {
-  if (!childName || childName.includes('/') || childName.includes('\\')) {
-    return null;
-  }
-  const normalizedBase = path.resolve(baseDir);
-  const resolved = path.resolve(normalizedBase, childName);
-  if (!resolved.startsWith(normalizedBase + path.sep)) {
-    return null;
-  }
-  return resolved;
-}
 
-function extractXmlTag(xml: string, tag: string): string {
-  const match = xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i'));
-  return match ? match[1].trim() : '';
-}
-
-function extractSupportedVersions(xml: string): string[] {
-  const blockMatch = xml.match(/<supportedVersions>([\s\S]*?)<\/supportedVersions>/i);
-  if (!blockMatch) return ['1.5'];
-  const items = Array.from(blockMatch[1].matchAll(/<li>(.*?)<\/li>/gi)).map((m) =>
-    m[1].trim()
-  );
-  return items.length > 0 ? items : ['1.5'];
-}
-
-function parseDependencyBlocks(xmlBlock: string): AboutDependency[] {
-  const deps: AboutDependency[] = [];
-  const liMatches = xmlBlock.matchAll(/<li>([\s\S]*?)<\/li>/gi);
-  for (const match of liMatches) {
-    const inner = match[1];
-    const packageId = extractXmlTag(inner, 'packageId');
-    const displayName = extractXmlTag(inner, 'displayName') || packageId;
-    const steamWorkshopUrl = extractXmlTag(inner, 'steamWorkshopUrl') || undefined;
-    const downloadUrl = extractXmlTag(inner, 'downloadUrl') || undefined;
-    const urlForId = steamWorkshopUrl || downloadUrl || '';
-    const idMatch = urlForId.match(/[?&]id=(\d+)/);
-    if (packageId || displayName) {
-      deps.push({
-        packageId: packageId || displayName,
-        displayName: displayName || packageId,
-        steamWorkshopUrl: steamWorkshopUrl || downloadUrl,
-        workshopId: idMatch ? idMatch[1] : undefined,
-      });
-    }
-  }
-  return deps;
-}
-
-export function parseAboutXml(xml: string, fallbackName: string): ParsedAboutXml {
-  const name = extractXmlTag(xml, 'name') || fallbackName;
-  const author = extractXmlTag(xml, 'author') || 'Unknown Author';
-  const packageId =
-    extractXmlTag(xml, 'packageId') ||
-    `local.${fallbackName.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
-  const version = extractXmlTag(xml, 'modVersion') || '1.0.0';
-  const supportedVersions = extractSupportedVersions(xml);
-  const description = extractXmlTag(xml, 'description') || '';
-
-  const depMap = new Map<string, AboutDependency>();
-
-  const modDepsMatch = xml.match(/<modDependencies>([\s\S]*?)<\/modDependencies>/i);
-  if (modDepsMatch) {
-    for (const dep of parseDependencyBlocks(modDepsMatch[1])) {
-      depMap.set(dep.packageId.toLowerCase(), dep);
-    }
-  }
-
-  const byVerMatch = xml.match(
-    /<modDependenciesByVersion>([\s\S]*?)<\/modDependenciesByVersion>/i
-  );
-  if (byVerMatch) {
-    for (const dep of parseDependencyBlocks(byVerMatch[1])) {
-      const key = dep.packageId.toLowerCase();
-      if (!depMap.has(key)) {
-        depMap.set(key, dep);
-      }
-    }
-  }
-
-  return {
-    name,
-    author,
+/**
+ * Persists an enable/disable toggle to the instance's ModsConfig.xml. RimSort
+ * reads that same file, so the change shows up there instead of only in RIMU.
+ */
+export async function setModActive(
+  configuredPath: string | undefined,
+  packageId: string,
+  enabled: boolean
+): Promise<{ path: string; changed: boolean }> {
+  return writeModActiveToModsConfig(
+    resolveModsConfigPath(configuredPath),
     packageId,
-    version,
-    supportedVersions,
-    description,
-    dependencies: Array.from(depMap.values()),
-  };
+    enabled
+  );
+}
+
+export interface SortModsResult {
+  path: string;
+  order: string[];
+  unplaced: string[];
+  warnings: string[];
+}
+
+/**
+ * Sorts the active mod list with RimSort's algorithm and writes the result to
+ * ModsConfig.xml. External rules and version settings come from RimSort, so
+ * this produces the same order RimSort would for the same data.
+ */
+export async function sortModsLoadOrder(params: {
+  modsFolderPath: string;
+  configuredModsConfigPath?: string;
+  options?: SortOptions;
+}): Promise<SortModsResult> {
+  const modsConfigPath = resolveModsConfigPath(params.configuredModsConfigPath);
+  if (!fs.existsSync(modsConfigPath)) {
+    throw new Error(`ModsConfig.xml not found at ${modsConfigPath}.`);
+  }
+
+  const xml = await fsp.readFile(modsConfigPath, 'utf-8');
+  const active = await readActiveModPackageIds(modsConfigPath);
+  const entries = await fsp.readdir(params.modsFolderPath, {
+    withFileTypes: true,
+  });
+
+  const mods: AboutOrderRules[] = [];
+  await Promise.all(
+    entries
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map(async (entry) => {
+        const aboutPath = path.join(
+          params.modsFolderPath,
+          entry.name,
+          'About',
+          'About.xml'
+        );
+        if (!fs.existsSync(aboutPath)) return;
+        try {
+          const aboutXml = await fsp.readFile(aboutPath, 'utf-8');
+          mods.push(
+            parseAboutOrderRules(aboutXml, entry.name, params.options)
+          );
+        } catch {
+          // A single unreadable About.xml should not fail the whole sort.
+        }
+      })
+  );
+
+  const result = computeLoadOrder(
+    [...active.activePackageIds],
+    mods,
+    params.options
+  );
+  const nextXml = replaceActiveModsInXml(xml, result.order);
+  if (nextXml !== xml) {
+    const tempPath = `${modsConfigPath}.rimu-sort.tmp`;
+    await fsp.writeFile(tempPath, nextXml, 'utf-8');
+    await fsp.rename(tempPath, modsConfigPath);
+  }
+
+  return { ...result, path: modsConfigPath };
 }
 
 export async function readModAboutXml(modDir: string, fallbackName: string): Promise<ParsedAboutXml | null> {
@@ -228,7 +236,8 @@ function formatBytes(bytes: number): { label: string; mb: number } {
 
 export async function scanModsFolder(
   modsFolderPath: string,
-  configuredModsConfigPath?: string
+  configuredModsConfigPath?: string,
+  gameHints?: { exePath?: string; fallbackModsFolderPath?: string }
 ): Promise<DiskScannedMod[]> {
   await ensureDir(modsFolderPath);
   const [{ activePackageIds }, entries] = await Promise.all([
@@ -247,19 +256,24 @@ export async function scanModsFolder(
       let author = 'Unknown Author';
       let packageId = `local.${entry.name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
       let version = '1.0.0';
-      let supportedVersions = ['1.5'];
+      let declaresPackageId = false;
+      // No guessed default: a mod that declares nothing gets no version badge.
+      let supportedVersions: string[] = [];
       let description = `Local mod folder inside ${modsFolderPath}`;
       let dependencies: string[] = [];
 
-      const [parsed, st] = await Promise.all([
+      const [parsed, st, workshopId, aboutStat] = await Promise.all([
         readModAboutXml(modDir, entry.name),
         fsp.stat(modDir),
+        readPublishedFileId(modDir),
+        fsp.stat(path.join(modDir, 'About', 'About.xml')).catch(() => null),
       ]);
 
       if (parsed) {
         name = parsed.name;
         author = parsed.author;
         packageId = parsed.packageId;
+        declaresPackageId = parsed.declaresPackageId;
         version = parsed.version;
         supportedVersions = parsed.supportedVersions;
         description = parsed.description || description;
@@ -274,6 +288,7 @@ export async function scanModsFolder(
 
       return {
         folder: entry.name,
+        workshopId,
         name,
         author,
         packageId,
@@ -287,9 +302,46 @@ export async function scanModsFolder(
         hasGit: fs.existsSync(path.join(modDir, '.git')),
         enabled,
         dependencies,
+        aboutUpdatedMs: aboutStat?.mtimeMs,
+        brokenReason: brokenModReason({
+          hasAboutXml: parsed !== null,
+          declaresPackageId,
+        }),
       };
     })
   );
+
+  // Core and the DLCs live in the game's Data folder, not in the Mods folder.
+  const knownPackageIds = new Set(
+    scanned.map((mod) => mod.packageId.trim().toLowerCase())
+  );
+  const gamePackages = await detectGamePackages(
+    findRimWorldGameFolder(
+      gameHints?.exePath,
+      gameHints?.fallbackModsFolderPath ?? modsFolderPath
+    )
+  );
+  for (const pkg of gamePackages) {
+    if (knownPackageIds.has(pkg.packageId)) continue;
+    scanned.push({
+      folder: pkg.folder,
+      name: pkg.name,
+      author: pkg.author,
+      packageId: pkg.packageId,
+      version: pkg.version,
+      supportedVersions: pkg.supportedVersions,
+      description: 'Bundled with RimWorld (game Data folder).',
+      sizeLabel: '—',
+      sizeMb: 0,
+      updated: '',
+      isFcp: false,
+      hasGit: false,
+      enabled: activePackageIds.has(pkg.packageId),
+      dependencies: [],
+      isDlc: !pkg.isCore,
+      isCore: pkg.isCore,
+    });
+  }
 
   return scanned;
 }
@@ -329,7 +381,7 @@ export async function browseDirectory(
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const hasRimWorldExe = entries.some(
-    (e) => e.isFile() && e.name.toLowerCase() === 'rimworldwin64.exe'
+    (e) => e.isFile() && isRimWorldExeName(e.name)
   );
 
   const parent = path.dirname(requested);
@@ -346,32 +398,60 @@ export async function browseDirectory(
   };
 }
 
+/**
+ * Installs a prepared mod folder into the mods folder. The copy-and-swap lives
+ * in `installModFolder` (pure filesystem, unit-tested); this wrapper only adds
+ * RIMU's backup location.
+ */
+/**
+ * Finds an already-installed mod folder by packageId.
+ *
+ * Downloading an update must land in the folder the mod already lives in, even
+ * when the folder was renamed ("HugsLib") or still carries its numeric Workshop
+ * id — otherwise every update leaves a second copy behind.
+ */
+export async function findModFolderByPackageId(
+  modsFolderPath: string,
+  packageId: string
+): Promise<string | null> {
+  const wanted = packageId.trim().toLowerCase();
+  if (!wanted) return null;
+  let entries: fs.Dirent[];
+  try {
+    entries = await fsp.readdir(modsFolderPath, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    try {
+      const xml = await fsp.readFile(
+        path.join(modsFolderPath, entry.name, 'About', 'About.xml'),
+        'utf-8'
+      );
+      const parsed = parseAboutXml(xml, entry.name);
+      if ((parsed.packageId ?? '').trim().toLowerCase() === wanted) {
+        return entry.name;
+      }
+    } catch {
+      // No About.xml: not a loadable mod.
+    }
+  }
+  return null;
+}
+
 export async function installStagingModToModsFolder(params: {
   stagingModDir: string;
   modsFolderPath: string;
   modId: string;
   backupUpdatedMods: boolean;
 }): Promise<{ destDir: string; backedUpPath?: string }> {
-  const { stagingModDir, modsFolderPath, modId, backupUpdatedMods } = params;
-  const destDir = isConfinedChild(modsFolderPath, modId);
-  if (!destDir) {
-    throw new Error(`Invalid destination mod ID: ${modId}`);
-  }
-
-  await ensureDir(modsFolderPath);
-
-  let backedUpPath: string | undefined;
-  if (fs.existsSync(destDir)) {
-    if (backupUpdatedMods) {
-      const backupRoot = path.join(getUserDataDir(), 'backups');
-      await ensureDir(backupRoot);
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      backedUpPath = path.join(backupRoot, `${modId}-${stamp}`);
-      await fsp.cp(destDir, backedUpPath, { recursive: true, force: true });
-    }
-    await fsp.rm(destDir, { recursive: true, force: true });
-  }
-
-  await fsp.cp(stagingModDir, destDir, { recursive: true, force: true });
-  return { destDir, backedUpPath };
+  return installModFolder({
+    stagingModDir: params.stagingModDir,
+    modsFolderPath: params.modsFolderPath,
+    modId: params.modId,
+    backupRoot: params.backupUpdatedMods
+      ? path.join(getUserDataDir(), 'backups')
+      : '',
+  });
 }

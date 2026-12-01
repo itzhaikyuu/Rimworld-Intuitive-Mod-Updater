@@ -13,6 +13,11 @@ import {
   X,
 } from 'lucide-react';
 import { QueueItem, QueueLogEntry, QueueStatus } from '../types/mods';
+import {
+  formatBytes,
+  itemTotalBytes,
+  summarizeDownloads,
+} from '../utils/downloadBytes';
 
 interface DownloadQueueDrawerProps {
   isOpen: boolean;
@@ -69,6 +74,9 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
     Error: queue.filter((i) => i.status === 'Error').length,
   };
 
+  const batch = summarizeDownloads(queue);
+  const activeItem = queue.find((item) => item.status === 'Downloading');
+
   const renderStatusLabel = (status: QueueStatus) => {
     switch (status) {
       case 'Downloading':
@@ -117,7 +125,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Download Queue"
@@ -263,6 +271,42 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
           </div>
         </div>
 
+        {/* Running batch: overall bar, size so far and total size */}
+        {batch.activeCount > 0 && (
+          <div className="px-5 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[11.5px]">
+              <span className="font-medium text-[var(--text-heading)]">
+                {activeItem
+                  ? `Downloading ${activeItem.name}`
+                  : 'Waiting to start'}
+                <span className="text-[var(--text-muted)] font-normal">
+                  {' '}
+                  · {batch.activeCount} mod
+                  {batch.activeCount === 1 ? '' : 's'} in this batch
+                </span>
+              </span>
+              <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                {formatBytes(batch.downloadedBytes)} /{' '}
+                {formatBytes(batch.totalBytes)}
+                {batch.totalBytes > 0 ? ` · ${batch.percent}%` : ''}
+              </span>
+            </div>
+            <div className="mt-2 h-2 rounded-full bg-[var(--bg-surface-elevated)] overflow-hidden">
+              <div
+                className="h-full bg-[var(--status-info)] transition-all duration-200"
+                style={{ width: `${Math.max(2, batch.percent)}%` }}
+              />
+            </div>
+            {batch.unknownSizeCount > 0 && (
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                Steam has not reported a size for {batch.unknownSizeCount} mod
+                {batch.unknownSizeCount === 1 ? '' : 's'} yet, so the total can
+                still grow.
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Queue Items List */}
         <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]">
           {filteredQueue.length === 0 ? (
@@ -272,7 +316,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
               </p>
               <p className="text-[12.5px] text-[var(--text-muted)] mt-1">
                 Queue mods from Downloader or Updater to extract them into{' '}
-                <span className="font-mono">{targetFolder}</span>.
+                <span className="font-mono break-all">{targetFolder}</span>.
               </p>
             </div>
           ) : (
@@ -284,7 +328,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-[13.5px] font-semibold text-[var(--text-heading)] truncate">
+                      <span className="min-w-0 truncate text-[13.5px] font-semibold text-[var(--text-heading)]">
                         {item.name}
                       </span>
                     </div>
@@ -294,6 +338,16 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                       <span>{item.source}</span>
                       <span aria-hidden="true">·</span>
                       <span>{item.sizeLabel}</span>
+                      {item.status === 'Downloading' &&
+                        itemTotalBytes(item) > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {formatBytes(item.downloadedBytes ?? 0)} /{' '}
+                              {formatBytes(itemTotalBytes(item))}
+                            </span>
+                          </>
+                        )}
                       {item.status === 'Downloading' && item.speedMbps && (
                         <>
                           <span aria-hidden="true">·</span>

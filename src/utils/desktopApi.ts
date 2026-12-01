@@ -4,15 +4,30 @@ import type {
   DiskScannedMod,
   FcpCheckUpdatesResult,
   FcpReposResult,
+  GameInstallDetection,
   ProvisionInstanceInput,
   RimPyDetectionStatus,
   RimSortDetectionStatus,
+  SteamServiceStatus,
   WorkshopDependencyResolution,
   WorkshopItemDetails,
 } from '../types/mods';
 import type {
+  ElectronAPI,
   FsBrowseResponse,
+  InstanceTransferProgress,
   ResolvedModsFolderResponse,
+  SettingsConflictInfo,
+  SettingsConflictResult,
+  SorterImportDetection,
+  ModpackExportResult,
+  ModpackInstallProgress,
+  ModpackInstallResult,
+  ModpackPreview,
+  SorterDeleteResult,
+  SorterImportResult,
+  UnusedModsRemoval,
+  UnusedModsScan,
 } from '../types/electron';
 
 export function extractWorkshopId(input: string): string | null {
@@ -22,7 +37,7 @@ export function extractWorkshopId(input: string): string | null {
     return trimmed;
   }
   const match = trimmed.match(
-    /steamcommunity\.com\/(?:sharedfiles|workshop)\/filedetails\/?\?(?:[^#]*&)?id=(\d+)/i
+    /steamcommunity\.com\/(?:sharedfiles|workshop)\/filedetails\/?\?(?:[^#]*&)?id=(\d{5,12})\b/i
   );
   if (match) {
     return match[1];
@@ -59,9 +74,20 @@ export const desktopApi = {
     return data;
   },
 
-  async selectDirectory(): Promise<string | null> {
+  /**
+   * Steam's community site health. Only the desktop build can probe it, so the
+   * browser preview reports nothing instead of inventing a status.
+   */
+  async checkSteamStatus(): Promise<SteamServiceStatus | null> {
+    if (window.electronAPI?.checkSteamStatus) {
+      return window.electronAPI.checkSteamStatus();
+    }
+    return null;
+  },
+
+  async selectDirectory(defaultPath?: string): Promise<string | null> {
     if (window.electronAPI) {
-      return window.electronAPI.selectDirectory();
+      return window.electronAPI.selectDirectory(defaultPath);
     }
     return null;
   },
@@ -73,16 +99,51 @@ export const desktopApi = {
     return null;
   },
 
+  async selectRimWorldExe(): Promise<string | null> {
+    if (window.electronAPI?.selectRimWorldExe) {
+      return window.electronAPI.selectRimWorldExe();
+    }
+    return null;
+  },
+
+  async launchGame(args: string[]): Promise<{
+    ok: boolean;
+    exePath: string;
+    args: string[];
+    modsCopied?: number;
+    modsFailed?: number;
+    modsRemoved?: number;
+  }> {
+    if (!window.electronAPI?.launchGame) {
+      throw new Error('Launching RimWorld requires Electron desktop mode.');
+    }
+    return window.electronAPI.launchGame(args);
+  },
+
+  /** Progress while mods are copied into the game's Mods folder pre-launch. */
+  onGameModSync(
+    cb: (event: {
+      phase: 'scanning' | 'copying' | 'done';
+      copied: number;
+      total: number;
+      current: string;
+    }) => void
+  ): () => void {
+    if (!window.electronAPI?.onGameModSync) return () => {};
+    return window.electronAPI.onGameModSync(cb);
+  },
+
   async resolveModsFolder(
-    selectedPath: string
+    selectedPath: string,
+    options?: { persist?: boolean }
   ): Promise<ResolvedModsFolderResponse> {
     if (window.electronAPI) {
-      return window.electronAPI.resolveModsFolder(selectedPath);
+      return window.electronAPI.resolveModsFolder(selectedPath, options);
     }
     const res = await fetch('/api/mods-folder/resolve', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ selectedPath }),
+      body: JSON.stringify({ selectedPath, persist: options?.persist !== false }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Invalid directory selected.');
@@ -97,6 +158,18 @@ export const desktopApi = {
     return res.json();
   },
 
+  /** Opens one mod's folder inside the active Mods folder. */
+  async openModFolder(folderName: string) {
+    if (window.electronAPI?.openModFolder) {
+      return window.electronAPI.openModFolder(folderName);
+    }
+    return {
+      ok: false,
+      path: '',
+      message: 'Only the desktop app can open mod folders.',
+    };
+  },
+
   async browseFs(dir?: string): Promise<FsBrowseResponse> {
     if (window.electronAPI) {
       return window.electronAPI.browseFs(dir);
@@ -109,13 +182,73 @@ export const desktopApi = {
     return data;
   },
 
-  async scanMods(): Promise<{ modsFolderPath: string; mods: DiskScannedMod[] }> {
+  async scanMods(): Promise<{
+    modsFolderPath: string;
+    gameVersion?: string;
+    mods: DiskScannedMod[];
+  }> {
     if (window.electronAPI) {
       return window.electronAPI.scanMods();
     }
     const res = await fetch('/api/mods/scan');
     if (!res.ok) throw new Error('Failed to scan mods folder');
     return res.json();
+  },
+
+  async enableDownloadedMods(input: {
+    workshopIds: string[];
+    modsFolderPath?: string;
+    modsConfigPath?: string;
+  }): Promise<{
+    enabled: string[];
+    failed: { workshopId: string; reason: string }[];
+    configMissing: boolean;
+  }> {
+    if (!window.electronAPI?.enableDownloadedMods) {
+      return {
+        enabled: [],
+        failed: (input.workshopIds ?? []).map((workshopId) => ({
+          workshopId,
+          reason: 'Desktop mode required',
+        })),
+        configMissing: false,
+      };
+    }
+    return window.electronAPI.enableDownloadedMods(input);
+  },
+
+  async setModEnabled(
+    packageId: string,
+    enabled: boolean
+  ): Promise<{ path: string; changed: boolean }> {
+    if (window.electronAPI?.setModEnabled) {
+      return window.electronAPI.setModEnabled(packageId, enabled);
+    }
+    throw new Error('Toggling mods requires Electron desktop mode.');
+  },
+
+  async getActiveModIds(): Promise<{
+    path: string;
+    found: boolean;
+    ids: string[];
+    signature: string;
+  }> {
+    if (window.electronAPI?.getActiveModIds) {
+      return window.electronAPI.getActiveModIds();
+    }
+    return { path: '', found: false, ids: [], signature: '' };
+  },
+
+  async sortModsLoadOrder(): Promise<{
+    path: string;
+    order: string[];
+    unplaced: string[];
+    warnings: string[];
+  }> {
+    if (!window.electronAPI?.sortModsLoadOrder) {
+      throw new Error('Sorting requires Electron desktop mode.');
+    }
+    return window.electronAPI.sortModsLoadOrder();
   },
 
   async deleteModFolder(folder: string): Promise<{ ok: boolean; removed: string }> {
@@ -235,11 +368,98 @@ export const desktopApi = {
     return window.electronAPI.updateInstance(input);
   },
 
-  async deleteInstance(id: string) {
+  async deleteInstance(id: string, options?: { deleteFolder?: boolean }) {
     if (!window.electronAPI) {
       throw new Error('Instances require Electron desktop mode.');
     }
-    return window.electronAPI.deleteInstance(id);
+    return window.electronAPI.deleteInstance(id, options);
+  },
+
+  async backupInstance(id: string) {
+    if (!window.electronAPI) {
+      throw new Error('Instance backups require Electron desktop mode.');
+    }
+    return window.electronAPI.backupInstance(id);
+  },
+
+  async onInstanceTransferProgress(
+    cb: (progress: InstanceTransferProgress) => void
+  ): Promise<() => void> {
+    const api: ElectronAPI | undefined = window.electronAPI;
+    return api?.onInstanceTransferProgress(cb) ?? (() => {});
+  },
+
+  async listInstanceMods(id?: string) {
+    if (!window.electronAPI) {
+      return {
+        ok: false,
+        mods: [],
+        error: 'Copying mods between instances requires Electron desktop mode.',
+      };
+    }
+    return window.electronAPI.listInstanceMods(id);
+  },
+
+  async copyModsToInstance(payload: {
+    targetInstanceId: string;
+    sourceInstanceId?: string;
+    folders: string[];
+    enableInConfig?: boolean;
+  }) {
+    if (!window.electronAPI) {
+      return {
+        ok: false,
+        copied: [],
+        skipped: [],
+        failed: [],
+        activated: [],
+        error: 'Copying mods between instances requires Electron desktop mode.',
+      };
+    }
+    return window.electronAPI.copyModsToInstance(payload);
+  },
+
+  async cloneInstance(id: string, name?: string) {
+    if (!window.electronAPI) {
+      throw new Error('Instance cloning requires Electron desktop mode.');
+    }
+    return window.electronAPI.cloneInstance(id, name);
+  },
+
+  async listInstanceBackups() {
+    if (!window.electronAPI) return [];
+    return window.electronAPI.listInstanceBackups();
+  },
+
+  async restoreInstanceBackup(payload?: {
+    archivePath?: string;
+    instanceId?: string;
+  }) {
+    if (!window.electronAPI) {
+      throw new Error('Restoring instances requires Electron desktop mode.');
+    }
+    return window.electronAPI.restoreInstanceBackup(payload);
+  },
+
+  async openInstanceBackupsFolder() {
+    if (!window.electronAPI) {
+      throw new Error('Instance backups require Electron desktop mode.');
+    }
+    return window.electronAPI.openInstanceBackupsFolder();
+  },
+
+  async readGameLog() {
+    if (!window.electronAPI) {
+      return {
+        path: '',
+        exists: false,
+        sizeBytes: 0,
+        modifiedAt: '',
+        lines: [] as string[],
+        truncated: false,
+      };
+    }
+    return window.electronAPI.readGameLog();
   },
 
   async setActiveInstance(id: string) {
@@ -305,6 +525,7 @@ export const desktopApi = {
     if (!window.electronAPI) {
       return {
         present: false,
+        installed: false,
         initialized: false,
         dataDir: '',
         configIniPath: '',
@@ -331,9 +552,244 @@ export const desktopApi = {
         releaseName: '',
         downloadUrl: null,
         releaseUrl: '',
+        releaseNotes: '',
+        releasePublishedAt: '',
       };
     }
     return window.electronAPI.checkAppUpdate();
+  },
+
+  async getAppVersion(): Promise<string | null> {
+    if (window.electronAPI?.getAppVersion) {
+      return window.electronAPI.getAppVersion();
+    }
+    return null;
+  },
+
+  async getScenariosRestored(): Promise<{ instances: number; files: number }> {
+    if (window.electronAPI?.getScenariosRestored) {
+      return window.electronAPI.getScenariosRestored();
+    }
+    return { instances: 0, files: 0 };
+  },
+
+  async getLegacyMigrationInfo(): Promise<{
+    migratedFolders: number;
+    repairedPaths: number;
+  }> {
+    if (window.electronAPI?.getLegacyMigrationInfo) {
+      return window.electronAPI.getLegacyMigrationInfo();
+    }
+    return { migratedFolders: 0, repairedPaths: 0 };
+  },
+
+  /** RimSort/RimPy setups that could be copied into a RIMU instance. */
+  async detectSorterImport(): Promise<SorterImportDetection> {
+    if (window.electronAPI?.detectSorterImport) {
+      return window.electronAPI.detectSorterImport();
+    }
+          return {
+        rimSortPresent: false,
+        rimPyPresent: false,
+        candidates: [],
+        alreadyImported: 0,
+        oldInstances: [],
+        rimPyNote: '',
+      };
+  },
+
+  /** On-disk size of each mod folder, for rows Steam has no size for. */
+  async getModFolderSizes(): Promise<
+    Record<string, { label: string; mb: number }>
+  > {
+    if (window.electronAPI?.getModFolderSizes) {
+      return window.electronAPI.getModFolderSizes();
+    }
+    return {};
+  },
+
+  /** Finds a RimWorld install, including non-Steam (registry/GOG) ones. */
+  async detectGameInstall(): Promise<GameInstallDetection | null> {
+    if (window.electronAPI?.detectGameInstall) {
+      return window.electronAPI.detectGameInstall();
+    }
+    return null;
+  },
+
+  /** How many mod folders sit at the top of a path, for the setup warning. */
+  async countModsInFolder(
+    dir: string
+  ): Promise<{ ok: boolean; count: number; error?: string }> {
+    if (window.electronAPI?.countModsInFolder) {
+      return window.electronAPI.countModsInFolder(dir);
+    }
+    return { ok: false, count: 0, error: 'Only the desktop app can read folders.' };
+  },
+
+  /** Whether a path points at a file, used to catch a typo before setup ends. */
+  async checkRimWorldExePath(
+    target: string
+  ): Promise<{ ok: boolean; exists?: boolean; isFile?: boolean; message?: string }> {
+    if (window.electronAPI?.checkRimWorldExePath) {
+      return window.electronAPI.checkRimWorldExePath(target);
+    }
+    return { ok: false, message: 'Only the desktop app can read files.' };
+  },
+
+  async importSorterSetup(names: string[]): Promise<SorterImportResult> {
+    if (window.electronAPI?.importSorterSetup) {
+      return window.electronAPI.importSorterSetup(names);
+    }
+    return {
+      imported: [],
+      failed: names.map((name) => ({
+        name,
+        mods: 0,
+        error: 'Only the desktop app can import another sorter\u2019s setup.',
+      })),
+    };
+  },
+
+  /** Mods in the game Mods folder that no instance loads. */
+  async listUnusedGameMods(): Promise<UnusedModsScan> {
+    if (window.electronAPI?.listUnusedGameMods) {
+      return window.electronAPI.listUnusedGameMods();
+    }
+    throw new Error('Only the desktop app can scan the game Mods folder.');
+  },
+
+  /** Moves the given unused mod folders aside; nothing is deleted. */
+  async removeUnusedGameMods(paths: string[]): Promise<UnusedModsRemoval> {
+    if (window.electronAPI?.removeUnusedGameMods) {
+      return window.electronAPI.removeUnusedGameMods(paths);
+    }
+    throw new Error('Only the desktop app can move mod folders.');
+  },
+
+  /** Per-mod progress while copying another sorter's setup into RIMU. */
+  onSorterImportProgress(
+    cb: (event: { percent: number; label: string }) => void
+  ): () => void {
+    return window.electronAPI?.onSorterImportProgress?.(cb) ?? (() => {});
+  },
+
+  /** Writes an instance as a `.rimu-modpack` file (Workshop ids + load order). */
+  async exportInstanceModpack(
+    instanceId: string
+  ): Promise<ModpackExportResult> {
+    if (!window.electronAPI?.exportInstanceModpack) {
+      return { ok: false, error: 'Only the desktop app can export modpacks.' };
+    }
+    return window.electronAPI.exportInstanceModpack(instanceId);
+  },
+
+  /** Asks for a modpack file and reads it without installing anything. */
+  async pickModpackFile(): Promise<ModpackPreview> {
+    if (!window.electronAPI?.pickModpackFile) {
+      return { ok: false, error: 'Only the desktop app can import modpacks.' };
+    }
+    return window.electronAPI.pickModpackFile();
+  },
+
+  /** "1.6.4109 rev435" for the installed game, or '' when unknown. */
+  async getInstalledGameVersion(): Promise<string> {
+    if (!window.electronAPI?.getInstalledGameVersion) return '';
+    try {
+      return await window.electronAPI.getInstalledGameVersion();
+    } catch {
+      return '';
+    }
+  },
+
+  /** Collection members plus missing dependencies, dependencies first. */
+  async planWorkshopCollection(workshopId: string): Promise<{
+    collectionId: string;
+    title: string;
+    memberIds: string[];
+    orderedIds: string[];
+    names: Record<string, string>;
+  }> {
+    const empty = {
+      collectionId: workshopId,
+      title: '',
+      memberIds: [] as string[],
+      orderedIds: [] as string[],
+      names: {} as Record<string, string>,
+    };
+    if (!window.electronAPI?.planWorkshopCollection) return empty;
+    return window.electronAPI.planWorkshopCollection(workshopId);
+  },
+
+  async installModpack(input: {
+    importId: string;
+    filePath: string;
+    importCurrentSetup?: boolean;
+    copyFromModsFolder?: string;
+  }): Promise<ModpackInstallResult> {
+    if (!window.electronAPI?.installModpack) {
+      return { ok: false, error: 'Only the desktop app can install modpacks.' };
+    }
+    return window.electronAPI.installModpack(input);
+  },
+
+  /** Copies the out-of-date mods a modpack import held back. */
+  async copyHeldBackMods(input: {
+    instanceId: string;
+    sourceFolder: string;
+    folders: string[];
+  }): Promise<{ copied: number; failed: { folder: string; error: string }[] }> {
+    if (!window.electronAPI?.copyHeldBackMods) {
+      return {
+        copied: 0,
+        failed: input.folders.map((folder) => ({
+          folder,
+          error: 'Only the desktop app can copy mod folders.',
+        })),
+      };
+    }
+    return window.electronAPI.copyHeldBackMods(input);
+  },
+
+  async cancelModpackInstall(importId: string): Promise<{ ok: boolean }> {
+    if (!window.electronAPI?.cancelModpackInstall) return { ok: false };
+    return window.electronAPI.cancelModpackInstall(importId);
+  },
+
+  onModpackProgress(
+    cb: (event: ModpackInstallProgress) => void
+  ): () => void {
+    return window.electronAPI?.onModpackProgress?.(cb) ?? (() => {});
+  },
+
+  /** Deletes old RimSort instance folders after the user confirms it. */
+  async deleteSorterInstances(paths: string[]): Promise<SorterDeleteResult> {
+    if (window.electronAPI?.deleteSorterInstances) {
+      return window.electronAPI.deleteSorterInstances(paths);
+    }
+    return {
+      deleted: [],
+      failed: paths.map((p) => ({
+        path: p,
+        error: 'Only the desktop app can delete folders.',
+      })),
+    };
+  },
+
+  /** Both settings folders hold their own config; the app asks which to keep. */
+  async getSettingsConflict(): Promise<SettingsConflictInfo> {
+    if (window.electronAPI?.getSettingsConflict) {
+      return window.electronAPI.getSettingsConflict();
+    }
+    return { active: false };
+  },
+
+  async resolveSettingsConflict(
+    choice: 'source' | 'target'
+  ): Promise<SettingsConflictResult> {
+    if (window.electronAPI?.resolveSettingsConflict) {
+      return window.electronAPI.resolveSettingsConflict(choice);
+    }
+    return { ok: false, error: 'Only the desktop app can change settings folders.' };
   },
 
   async installAppUpdate(downloadUrl: string) {
@@ -345,7 +801,6 @@ export const desktopApi = {
 
   async migrateSingleInstall(input?: {
     name?: string;
-    existingInstanceId?: string;
     backend?: 'auto' | 'rimsort' | 'rimpy' | 'standalone';
   }) {
     if (!window.electronAPI) {

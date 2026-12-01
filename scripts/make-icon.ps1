@@ -1,7 +1,13 @@
+# Regenerates build/icon.png and build/icon.ico from a source image.
+# Usage: powershell -File scripts/make-icon.ps1 [-Source <image>]
+param(
+  [string]$Source = (Join-Path $PSScriptRoot '..\build\icon-source.jpg')
+)
+
 Add-Type -AssemblyName System.Drawing
 
-$srcPath = 'C:\Users\Administrator\.gemini\antigravity\brain\f3919d84-4bbd-48dc-925a-7ef2a41271f3\.user_uploaded\media_1795989750293_8debdf31.jpg'
-$buildDir = 'c:\Users\Administrator\Downloads\rimworld-mod-updater\build'
+$srcPath = (Resolve-Path $Source).Path
+$buildDir = Join-Path $PSScriptRoot '..\build'
 
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
 

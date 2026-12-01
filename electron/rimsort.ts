@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { parseSaveDataFolder } from './sorterPaths';
 
 const execFileAsync = promisify(execFile);
 
@@ -70,8 +71,11 @@ function getStandardRimSortExecutableCandidates(
       path.join(localAppData, 'RimSort', 'RimSort.exe'),
       path.join(programFiles, 'RimSort', 'RimSort.exe'),
       path.join(programFilesX86, 'RimSort', 'RimSort.exe'),
-      'C:\\RimSort\\RimSort.exe',
-      'D:\\RimSort\\RimSort.exe'
+      path.join(
+        `${process.env.SystemDrive || 'C:'}${path.sep}`,
+        'RimSort',
+        'RimSort.exe'
+      )
     );
   } else if (platform === 'darwin') {
     candidates.push(
@@ -130,10 +134,57 @@ export async function isRimSortRunning(
   }
 }
 
+
+/**
+ * RimSort keeps its instances under its data dir by default, but a user can
+ * move them anywhere. When every instance in settings.json sits in the same
+ * folder, that folder is the instances dir — so RIMU reports and provisions
+ * where RimSort actually is instead of assuming the default.
+ */
+export async function resolveRimSortInstancesDir(
+  dataDir: string = getRimSortDataDir(),
+  settingsJsonPath: string = path.join(dataDir, 'settings.json')
+): Promise<string> {
+  const fallback = path.join(dataDir, 'instances');
+  try {
+    const raw = await fsp.readFile(settingsJsonPath, 'utf-8');
+    const parsed = JSON.parse(raw) as {
+      instances?: Record<string, { local_folder?: unknown }>;
+    };
+    const folders = Object.values(parsed?.instances ?? {})
+      .map((entry) =>
+        typeof entry?.local_folder === 'string' ? entry.local_folder.trim() : ''
+      )
+      .filter(Boolean);
+    if (folders.length === 0) return fallback;
+
+    // Each folder is an instance's Mods folder, so the instance itself is one
+    // level up. When every instance shares a parent, that parent is the folder
+    // RimSort provisions into.
+    const instanceDirs = folders.map((folder) => {
+      const normalized = path.normalize(folder);
+      return path.basename(normalized).toLowerCase() === 'mods'
+        ? path.dirname(normalized)
+        : normalized;
+    });
+    const parents = new Set(
+      instanceDirs.map((dir) => path.dirname(dir).toLowerCase())
+    );
+    if (parents.size !== 1) return fallback;
+
+    const dir = path.dirname(instanceDirs[0]);
+    if (!dir || dir === path.parse(dir).root) return fallback;
+    if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) return dir;
+  } catch {
+    // A missing or malformed settings.json means RimSort has not run yet.
+  }
+  return fallback;
+}
+
 export async function detectRimSort(): Promise<RimSortDetectionResult> {
   const dataDir = getRimSortDataDir();
   const settingsJsonPath = path.join(dataDir, 'settings.json');
-  const instancesDir = path.join(dataDir, 'instances');
+  const instancesDir = await resolveRimSortInstancesDir(dataDir, settingsJsonPath);
 
   let hasSettings = false;
   let hasInstancesDir = false;
@@ -372,9 +423,15 @@ export async function registerInstanceInRimSortSettings(params: {
 
 export interface RimSortInstanceEntry {
   name: string;
+  /** RimSort stores the Mods folder here, not the instance root. */
   localFolder: string;
   configFolder: string;
+  gameFolder: string;
+  /** From `run_args=... -savedatafolder=<path>`; empty when RimSort has none. */
+  saveDataFolder: string;
 }
+
+export { parseSaveDataFolder } from './sorterPaths';
 
 export interface RimSortSettingsSnapshot {
   currentInstance: string;
@@ -405,8 +462,9 @@ export async function readRimSortInstancesSnapshot(
 
     const instances: RimSortInstanceEntry[] = [];
     if (parsed.instances && typeof parsed.instances === 'object') {
-      for (const [key, val] of Object.entries(parsed.instances)) {
-        if (!val || typeof val !== 'object') continue;
+      for (const [key, raw] of Object.entries(parsed.instances)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const val = raw as Record<string, unknown>;
         const name =
           typeof val.name === 'string' && val.name.trim()
             ? val.name.trim()
@@ -417,8 +475,16 @@ export async function readRimSortInstancesSnapshot(
           typeof val.config_folder === 'string'
             ? val.config_folder.trim()
             : '';
+        const gameFolder =
+          typeof val.game_folder === 'string' ? val.game_folder.trim() : '';
         if (name && localFolder) {
-          instances.push({ name, localFolder, configFolder });
+          instances.push({
+            name,
+            localFolder,
+            configFolder,
+            gameFolder,
+            saveDataFolder: parseSaveDataFolder(val.run_args),
+          });
         }
       }
     }

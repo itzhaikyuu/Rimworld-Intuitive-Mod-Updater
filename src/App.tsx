@@ -7,21 +7,43 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { DirectoryPickerModal } from './components/DirectoryPickerModal';
 import { DownloadQueueDrawer } from './components/DownloadQueueDrawer';
 import { DownloadedModsView } from './components/DownloadedModsView';
+import { LaunchModal } from './components/LaunchModal';
 import { DownloaderView } from './components/DownloaderView';
 import { FcpGitView } from './components/FcpGitView';
 import { FirstRunSetupModal } from './components/FirstRunSetupModal';
 import { InstancesView } from './components/InstancesView';
+import { ModInstallModal } from './components/ModInstallModal';
 import { ModsFolderBar } from './components/ModsFolderBar';
+import { PatchNotesPanel } from './components/PatchNotesPanel';
+import { TroubleshootingModal } from './components/TroubleshootingModal';
+import { LogViewerModal } from './components/LogViewerModal';
+import { CopyModsModal } from './components/CopyModsModal';
+import { SettingsConflictModal } from './components/SettingsConflictModal';
+import { SorterImportModal } from './components/SorterImportModal';
+import {
+  EMPTY_COLORS,
+  applyCustomColors,
+  applyCustomTheme,
+  readColorsForTheme,
+  writeCustomColors,
+} from './utils/customColors';
+import type {
+  CopyInstanceModsResult,
+  ModpackInstallProgress,
+  ModpackInstallResult,
+  SettingsConflictInfo,
+} from './types/electron';
+import {
+  ModpackModal,
+  type ModpackPreviewState,
+} from './components/ModpackModal';
 import { SettingsModal, SteamCmdPhase } from './components/SettingsModal';
+import { APPEARANCE_EVENT } from './utils/appearance';
+import { SideNav } from './components/SideNav';
 import { TopNav } from './components/TopNav';
 import { I18nProvider } from './i18n';
 import { UpdaterView } from './components/UpdaterView';
-import {
-  DEFAULT_RIMWORLD_PATH,
-  DEFAULT_WORKSHOP_HOME,
-  INITIAL_UPDATER_MODS,
-  WORKSHOP_CATALOG,
-} from './data/mockData';
+import { DEFAULT_WORKSHOP_HOME, WORKSHOP_CATALOG } from './data/mockData';
 import { type CollabProjectApi, useCollabProject } from './hooks/useCollabProject';
 import type {
   AppConfig,
@@ -38,7 +60,24 @@ import type {
   UpdaterMod,
 } from './types/mods';
 import { desktopApi, extractWorkshopId } from './utils/desktopApi';
+import {
+  collectInstalledWorkshopKeys,
+  findMissingDependencyIds,
+} from './utils/dependencies';
+import { reduceWarmTabsForMemoryPressure } from './utils/browserPrefs';
 import { tryNativeDirectoryPicker } from './utils/folderPicker';
+import { initialQueueState, queueReducer } from './utils/queue';
+import {
+  readCachedTheme,
+  readUiPrefs,
+  writeCachedTheme,
+  writeUiPrefs,
+} from './utils/uiPrefs';
+import {
+  readStoredTabs,
+  restoreBrowserTab,
+  writeStoredTabs,
+} from './utils/browserTabsStore';
 
 function createHomeTab(index: number, initialUrl?: string): BrowserTab {
   const url = initialUrl?.trim() || DEFAULT_WORKSHOP_HOME;
@@ -57,231 +96,53 @@ function nowTimeString(): string {
   return new Date().toTimeString().slice(0, 8);
 }
 
-interface QueueState {
-  items: QueueItem[];
-  activeDownloadId: string | null;
-}
 
-type QueueAction =
-  | { type: 'ENQUEUE'; items: QueueItem[]; paused: boolean }
-  | { type: 'START_NEXT'; paused: boolean }
-  | { type: 'START_ITEM'; id: string }
-  | {
-      type: 'UPDATE_PROGRESS';
-      id: string;
-      progress: number;
-      statusText?: string;
-    }
-  | {
-      type: 'COMPLETE_ITEM';
-      id: string;
-      modName?: string;
-      paused: boolean;
-    }
-  | {
-      type: 'FAIL_ITEM';
-      id: string;
-      errorMessage: string;
-      paused: boolean;
-    }
-  | { type: 'RETRY_ITEM'; id: string; paused: boolean }
-  | { type: 'RETRY_ALL_ERRORS'; paused: boolean }
-  | { type: 'REMOVE_ITEM'; id: string }
-  | { type: 'CLEAR_COMPLETED' }
-  | { type: 'SET_TARGET_FOLDER'; path: string };
-
-function promoteNextQueued(
-  items: QueueItem[],
-  currentActiveId: string | null,
-  paused: boolean
-): QueueState {
-  if (paused || currentActiveId !== null) {
-    return { items, activeDownloadId: currentActiveId };
-  }
-  const nextQueued = items.find((item) => item.status === 'Queued');
-  if (!nextQueued) {
-    return { items, activeDownloadId: null };
-  }
-  return {
-    activeDownloadId: nextQueued.id,
-    items: items.map((item) =>
-      item.id === nextQueued.id
-        ? {
-            ...item,
-            status: 'Downloading',
-            progress: 5,
-            speedMbps: 'Starting SteamCMD...',
-            errorMessage: undefined,
-          }
-        : item
-    ),
-  };
-}
-
-function queueReducer(state: QueueState, action: QueueAction): QueueState {
-  switch (action.type) {
-    case 'ENQUEUE': {
-      if (action.items.length === 0) return state;
-      const appended = action.items.map((raw) => ({
-        ...raw,
-        status: 'Queued' as const,
-        progress: 0,
-        speedMbps: undefined,
-      }));
-      return promoteNextQueued(
-        [...state.items, ...appended],
-        state.activeDownloadId,
-        action.paused
-      );
-    }
-
-    case 'START_NEXT': {
-      return promoteNextQueued(state.items, state.activeDownloadId, action.paused);
-    }
-
-    case 'START_ITEM': {
-      if (state.activeDownloadId !== null) return state;
-      const target = state.items.find(
-        (i) => i.id === action.id && i.status === 'Queued'
-      );
-      if (!target) return state;
-      return {
-        activeDownloadId: target.id,
-        items: state.items.map((item) =>
-          item.id === target.id
-            ? {
-                ...item,
-                status: 'Downloading',
-                progress: 5,
-                speedMbps: 'Starting SteamCMD...',
-                errorMessage: undefined,
-              }
-            : item
-        ),
-      };
-    }
-
-    case 'UPDATE_PROGRESS': {
-      return {
-        ...state,
-        items: state.items.map((item) =>
-          item.id === action.id && item.status === 'Downloading'
-            ? {
-                ...item,
-                progress: Math.max(item.progress, action.progress),
-                speedMbps: action.statusText ?? item.speedMbps,
-              }
-            : item
-        ),
-      };
-    }
-
-    case 'COMPLETE_ITEM': {
-      const completed = state.items.map((item) =>
-        item.id === action.id
-          ? {
-              ...item,
-              name: action.modName || item.name,
-              progress: 100,
-              status: 'Extracted' as const,
-              speedMbps: undefined,
-              errorMessage: undefined,
-            }
-          : item
-      );
-      const nextActive =
-        state.activeDownloadId === action.id ? null : state.activeDownloadId;
-      return promoteNextQueued(completed, nextActive, action.paused);
-    }
-
-    case 'FAIL_ITEM': {
-      const failed = state.items.map((item) =>
-        item.id === action.id
-          ? {
-              ...item,
-              status: 'Error' as const,
-              speedMbps: undefined,
-              errorMessage: action.errorMessage,
-            }
-          : item
-      );
-      const nextActive =
-        state.activeDownloadId === action.id ? null : state.activeDownloadId;
-      return promoteNextQueued(failed, nextActive, action.paused);
-    }
-
-    case 'RETRY_ITEM': {
-      const updated = state.items.map((item) =>
-        item.id === action.id
-          ? {
-              ...item,
-              status: 'Queued' as const,
-              progress: 0,
-              speedMbps: undefined,
-              errorMessage: undefined,
-            }
-          : item
-      );
-      return promoteNextQueued(updated, state.activeDownloadId, action.paused);
-    }
-
-    case 'RETRY_ALL_ERRORS': {
-      const updated = state.items.map((item) =>
-        item.status === 'Error'
-          ? {
-              ...item,
-              status: 'Queued' as const,
-              progress: 0,
-              speedMbps: undefined,
-              errorMessage: undefined,
-            }
-          : item
-      );
-      return promoteNextQueued(updated, state.activeDownloadId, action.paused);
-    }
-
-    case 'REMOVE_ITEM': {
-      const remaining = state.items.filter((item) => item.id !== action.id);
-      const nextActive =
-        state.activeDownloadId === action.id ? null : state.activeDownloadId;
-      return promoteNextQueued(remaining, nextActive, false);
-    }
-
-    case 'CLEAR_COMPLETED': {
-      return {
-        ...state,
-        items: state.items.filter((item) => item.status !== 'Extracted'),
-      };
-    }
-
-    case 'SET_TARGET_FOLDER': {
-      return {
-        ...state,
-        items: state.items.map((item) =>
-          item.status === 'Queued'
-            ? { ...item, targetFolder: action.path }
-            : item
-        ),
-      };
-    }
-  }
-}
+const APP_LAYOUT_INITIAL = readUiPrefs().appearanceLayout;
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('updater');
+  // The remembered tab is applied once the config is loaded, so a saved
+  // "Instances" tab is not restored while instance mode is still unknown.
+  const uiPrefsRestoredRef = useRef(false);
   const [queueOpen, setQueueOpen] = useState(false);
   const [queuePaused, setQueuePaused] = useState(false);
+  // Opt-in: add downloads to the queue without starting them. Off by default,
+  // and remembered, so a queued-only workflow survives a restart.
+  const [queueOnlyMode, setQueueOnlyMode] = useState(
+    () => readUiPrefs().queueWithoutStarting
+  );
+  const queueOnlyRef = useRef(queueOnlyMode);
+  queueOnlyRef.current = queueOnlyMode;
+
+  useEffect(() => {
+    writeUiPrefs({ queueWithoutStarting: queueOnlyMode });
+  }, [queueOnlyMode]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [launchOpen, setLaunchOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [resolutionNote, setResolutionNote] = useState<string | null>(null);
 
+  // Remember where the user left off once startup has restored the tab: a
+  // write before that would overwrite the saved tab with the default.
+  useEffect(() => {
+    if (!uiPrefsRestoredRef.current) return;
+    writeUiPrefs({ mainTab: activeTab });
+  }, [activeTab]);
+
   const [config, setConfig] = useState<AppConfig>({
-    modsFolderPath: DEFAULT_RIMWORLD_PATH,
+    modsFolderPath: '',
     modsConfigPath: '',
-    steamCmdPath: 'C:\\steamcmd\\steamcmd.exe',
-    theme: 'dark',
+    rimWorldExePath: '',
+    // Empty until the saved config arrives: RIMU finds or installs SteamCMD
+    // itself instead of assuming a path on one drive.
+    steamCmdPath: '',
+    // Seed from the theme the pre-paint script applied: with plain 'dark' here
+    // the mount effect would repaint the default theme and then the loaded
+    // config would switch it back, which is the startup flicker.
+    theme: readCachedTheme() ?? 'dark',
     backupUpdatedMods: true,
     autoDownloadDependencies: true,
+    syncRimPyConfig: false,
     hasGithubToken: false,
     githubTokenMasked: '',
     instanceMode: false,
@@ -296,7 +157,6 @@ export default function App() {
     useState<RimSortDetectionStatus | null>(null);
   const [rimPyStatus, setRimPyStatus] =
     useState<RimPyDetectionStatus | null>(null);
-  const [modManagerChoiceOpen, setModManagerChoiceOpen] = useState(false);
   const [firstRunOpen, setFirstRunOpen] = useState(false);
   const [appUpdateInfo, setAppUpdateInfo] = useState<{
     latestVersion: string;
@@ -313,6 +173,60 @@ export default function App() {
     pageWorkshopId: string | null;
   } | null>(null);
 
+  // Patch notes + extra mod sources
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [releaseInfo, setReleaseInfo] = useState<{
+    version: string;
+    notes: string;
+    publishedAt: string;
+    url: string;
+  } | null>(null);
+  const [patchNotesOpen, setPatchNotesOpen] = useState(false);
+  const [patchNotesLoading, setPatchNotesLoading] = useState(false);
+  const [patchNotesError, setPatchNotesError] = useState<string | null>(null);
+  const [installOpen, setInstallOpen] = useState(false);
+  const [troubleshootingOpen, setTroubleshootingOpen] = useState(false);
+  const [logViewerOpen, setLogViewerOpen] = useState(false);
+  const [copyModsTarget, setCopyModsTarget] = useState<GameInstance | null>(null);
+  // Two settings folders holding separate configs: asked here, in the app.
+  const [settingsConflict, setSettingsConflict] =
+    useState<SettingsConflictInfo | null>(null);
+  // One-time offer to copy a RimSort setup into RIMU. Asked once, at most.
+  const [sorterImportOpen, setSorterImportOpen] = useState(false);
+
+  // Modpack files: confirm, install progress, result.
+  const [modpackPreview, setModpackPreview] =
+    useState<ModpackPreviewState | null>(null);
+  const [modpackProgress, setModpackProgress] =
+    useState<ModpackInstallProgress | null>(null);
+  const [modpackResult, setModpackResult] =
+    useState<ModpackInstallResult | null>(null);
+  const [modpackInstalling, setModpackInstalling] = useState(false);
+  const [copyingHeldBack, setCopyingHeldBack] = useState(false);
+  const [modpackGameLine, setModpackGameLine] = useState('');
+  /** Mods folder the modpack import copies existing mods from ('' = none). */
+  const [modpackCopyFrom, setModpackCopyFrom] = useState('');
+  // Only meaningful outside instance mode: keep the current single install as
+  // its own instance before the pack takes over.
+  const [modpackImportCurrentSetup, setModpackImportCurrentSetup] =
+    useState(true);
+  const modpackImportIdRef = useRef('');
+
+  useEffect(() => {
+    if (!window.electronAPI?.getSettingsConflict) return;
+    let cancelled = false;
+    window.electronAPI
+      .getSettingsConflict()
+      .then((info) => {
+        if (!cancelled) setSettingsConflict(info);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const [installTab, setInstallTab] = useState<'github' | 'file'>('github');
+
   const activeInstance = config.instanceMode
     ? instances.find((i) => i.id === activeInstanceId) ?? instances[0] ?? null
     : null;
@@ -321,10 +235,31 @@ export default function App() {
       ? activeInstance.modsFolderPath
       : config.modsFolderPath;
 
-  const [queueState, dispatchQueue] = useReducer(queueReducer, {
-    items: [],
-    activeDownloadId: null,
-  });
+  // Folders a modpack import can copy existing mods from: every instance, plus
+  // the single install when RIMU is not in instance mode.
+  const modpackCopySources = [
+    ...instances.map((instance) => ({
+      label: `Instance: ${instance.name}`,
+      folder: instance.modsFolderPath,
+    })),
+    ...(!config.instanceMode && config.modsFolderPath
+      ? [
+          {
+            label: 'My game folder (current Mods folder)',
+            folder: config.modsFolderPath,
+          },
+        ]
+      : []),
+  ].filter(
+    (source, index, all) =>
+      Boolean(source.folder) &&
+      all.findIndex((other) => other.folder === source.folder) === index
+  );
+
+  const [queueState, dispatchQueue] = useReducer(
+    queueReducer,
+    initialQueueState
+  );
   const queue = queueState.items;
   const activeDownloadId = queueState.activeDownloadId;
   const queueRef = useRef<QueueItem[]>(queue);
@@ -332,6 +267,7 @@ export default function App() {
 
   const runningDownloadIdRef = useRef<string | null>(null);
   const workshopBatchIdsRef = useRef<Set<string>>(new Set());
+  const downloadWasActiveRef = useRef(false);
   const lastWorkshopRootTitleRef = useRef<string>('');
   const queuePausedRef = useRef<boolean>(queuePaused);
   queuePausedRef.current = queuePaused;
@@ -356,18 +292,36 @@ export default function App() {
   // Updater & Downloaded Mods state driven by modsFolderPath scan
   const [updaterMods, setUpdaterMods] = useState<UpdaterMod[]>([]);
   const [downloadedMods, setDownloadedMods] = useState<DownloadedMod[]>([]);
+  // Read from RimWorld's Version.txt during the scan; '' when unknown.
+  const [gameVersion, setGameVersion] = useState('');
+  const [activeModOrder, setActiveModOrder] = useState<string[]>([]);
   const [selectedUpdaterIds, setSelectedUpdaterIds] = useState<string[]>([]);
   const [statusMessage, setStatusMessage] = useState('Waiting...');
   const [isUpdating, setIsUpdating] = useState(false);
 
-  // Downloader multi-tab browser state
-  const tabCounterRef = useRef(1);
-  const [browserTabs, setBrowserTabs] = useState<BrowserTab[]>(() => [
-    createHomeTab(1),
-  ]);
-  const [activeBrowserTabId, setActiveBrowserTabId] = useState<string>(
-    () => browserTabs[0]?.id ?? ''
-  );
+  // Downloader multi-tab browser state. The open tabs are remembered between
+  // launches; restored tabs only load when selected or kept warm by the
+  // "Loaded" setting, so remembering many tabs costs no extra renderers.
+  const restoredBrowserTabsRef = useRef(readStoredTabs());
+  const tabCounterRef = useRef(restoredBrowserTabsRef.current.tabs.length + 1);
+  const [browserTabs, setBrowserTabs] = useState<BrowserTab[]>(() => {
+    const stored = restoredBrowserTabsRef.current.tabs;
+    if (stored.length === 0) return [createHomeTab(1)];
+    return stored.map(restoreBrowserTab);
+  });
+  const [activeBrowserTabId, setActiveBrowserTabId] = useState<string>(() => {
+    const stored = restoredBrowserTabsRef.current;
+    return stored.activeId || stored.tabs[0]?.id || createHomeTab(1).id;
+  });
+
+  // Remember the tab strip as it changes (titles and navigations included).
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => writeStoredTabs(browserTabs, activeBrowserTabId),
+      400
+    );
+    return () => window.clearTimeout(timer);
+  }, [browserTabs, activeBrowserTabId]);
 
   // SteamCMD auto-detect & install state
   const [steamCmdPhase, setSteamCmdPhase] = useState<SteamCmdPhase>('idle');
@@ -389,27 +343,155 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toastText]);
 
-  // Apply theme CSS variable attribute to root element
+  // The browser view owns the webviews; lower the setting here too so it still
+  // drops when the user is on another tab. Nothing is persisted besides the
+  // "Loaded" preference itself.
+  useEffect(() => {
+    const unsubscribe = window.electronAPI?.onMemoryPressure?.((event) => {
+      if (event.level !== 'high') return;
+      const lowered = reduceWarmTabsForMemoryPressure();
+      showToast(
+        `High memory usage detected — unloaded background tabs (Loaded set to ${lowered}).`
+      );
+    });
+    return () => unsubscribe?.();
+  }, [showToast]);
+
+  useEffect(() => {
+    let active = true;
+    void desktopApi
+      .getAppVersion()
+      .then((version) => {
+        if (active && version) setAppVersion(version);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Patch notes are fetched the first time the panel is opened.
+  useEffect(() => {
+    if (!patchNotesOpen || releaseInfo) return;
+    let active = true;
+    setPatchNotesLoading(true);
+    setPatchNotesError(null);
+    void desktopApi
+      .checkAppUpdate()
+      .then((res) => {
+        if (!active) return;
+        setReleaseInfo({
+          version: res.latestVersion || res.currentVersion,
+          notes: res.releaseNotes || '',
+          publishedAt: res.releasePublishedAt || '',
+          url: res.releaseUrl || '',
+        });
+        // Learning here that an update exists is what reveals the install
+        // button, so a failed startup check does not hide it for good.
+        if (res.updateAvailable && res.downloadUrl) {
+          setAppUpdateInfo({
+            latestVersion: res.latestVersion,
+            downloadUrl: res.downloadUrl,
+            releaseUrl: res.releaseUrl,
+          });
+        }
+      })
+      .catch(() => {
+        if (active) setPatchNotesError('Could not load patch notes.');
+      })
+      .finally(() => {
+        if (active) setPatchNotesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [patchNotesOpen, releaseInfo]);
+
+  // Shared by the update banner and the patch notes panel: download the
+  // matching release asset, verify it, run it, and let it relaunch RIMU.
+  const handleInstallAppUpdate = useCallback(async () => {
+    const downloadUrl = appUpdateInfo?.downloadUrl;
+    if (!downloadUrl || installingAppUpdate) return;
+    setInstallingAppUpdate(true);
+    showToast('Downloading update and restarting...');
+    const res = await desktopApi.installAppUpdate(downloadUrl);
+    if (!res.ok) {
+      setInstallingAppUpdate(false);
+      showToast(res.error || 'Failed to install update.');
+    }
+  }, [appUpdateInfo?.downloadUrl, installingAppUpdate, showToast]);
+
+  // Where the main navigation lives. Kept in state so the shell can render the
+  // top bar or the sidebar without remounting the views inside it.
+  const [appLayout, setAppLayout] = useState(APP_LAYOUT_INITIAL);
+
+  useEffect(() => {
+    const sync = () => setAppLayout(readUiPrefs().appearanceLayout);
+    window.addEventListener(APPEARANCE_EVENT, sync);
+    return () => window.removeEventListener(APPEARANCE_EVENT, sync);
+  }, []);
+
+  // Apply theme CSS variable attribute to root element. "custom" is a theme of
+  // its own: its colors only apply while it is selected, and picking a preset
+  // clears them so presets always look exactly as designed.
   useEffect(() => {
     const root = document.documentElement;
     root.setAttribute('data-theme', config.theme);
-    if (config.theme === 'light') {
-      root.classList.remove('dark');
+    const colors = readColorsForTheme(config.theme);
+    if (colors.accent || colors.background) {
+      applyCustomTheme(colors);
     } else {
-      root.classList.add('dark');
+      applyCustomColors(EMPTY_COLORS);
+      root.classList.toggle('dark', config.theme !== 'light');
     }
+    // The pre-paint script reads the flat key, so it has to describe the theme
+    // that is now active rather than whichever one was edited last.
+    writeCustomColors(colors);
+    // Cache it so the inline script in index.html can paint this theme on the
+    // next start, before React and the saved config have loaded.
+    writeCachedTheme(config.theme);
   }, [config.theme]);
+
+  // Mirror ModsConfig.xml's active list into state: both the enabled flag and
+  // the load-order position the Installed Mods tab renders.
+  const applyActiveModIds = useCallback((ids: string[]) => {
+    setActiveModOrder((prev) => {
+      const next = ids.map((id) => id.toLowerCase());
+      const unchanged =
+        prev.length === next.length && prev.every((id, i) => id === next[i]);
+      return unchanged ? prev : next;
+    });
+    const active = new Set(ids.map((id) => id.toLowerCase()));
+    setDownloadedMods((prev) => {
+      let changed = false;
+      const next = prev.map((mod) => {
+        const enabled = active.has(mod.packageId.trim().toLowerCase());
+        if (enabled === mod.enabled) return mod;
+        changed = true;
+        return { ...mod, enabled };
+      });
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const refreshActiveModIds = useCallback(async () => {
+    const res = await desktopApi.getActiveModIds();
+    if (res.found) applyActiveModIds(res.ids);
+    return res;
+  }, [applyActiveModIds]);
 
   // Scan modsFolderPath on disk and sync Updater + Downloaded Mods
   const scanModsFolder = useCallback(async () => {
     try {
       const data = await desktopApi.scanMods();
       const diskMods = data.mods ?? [];
+      setGameVersion(data.gameVersion ?? '');
 
       setDownloadedMods(
         diskMods.map((dm) => ({
           id: `disk-${dm.folder}`,
           folder: dm.folder,
+          workshopId: dm.workshopId,
           packageId: dm.packageId,
           name: dm.name,
           author: dm.author,
@@ -418,53 +500,88 @@ export default function App() {
           sizeLabel: dm.sizeLabel,
           installedAt: dm.updated.slice(0, 10),
           enabled: Boolean(dm.enabled),
-          source: dm.isFcp ? 'FCP Release' : 'Disk Scan',
+          source: dm.isCore
+            ? 'Base Game'
+            : dm.isDlc
+              ? 'DLC'
+              : dm.isFcp
+                ? 'FCP Release'
+                : 'Disk Scan',
           dependencies: dm.dependencies ?? [],
           description: dm.description,
+          isDlc: Boolean(dm.isDlc),
+          isCore: Boolean(dm.isCore),
+          brokenReason: dm.brokenReason,
         }))
       );
 
-      const catalogByFolder = new Map(
-        WORKSHOP_CATALOG.map((w) => [w.workshopId, w])
-      );
-      const initialByFolder = new Map(
-        INITIAL_UPDATER_MODS.map((u) => [u.folder, u])
-      );
-
-      const diskUpdaterRows: UpdaterMod[] = diskMods.map((dm) => {
-        const ws = catalogByFolder.get(dm.folder);
-        const seed = initialByFolder.get(dm.folder);
-        const steamVersion = dm.version;
-        const needsUpdate = false;
-        return {
+      const diskUpdaterRows: UpdaterMod[] = diskMods
+        .filter((dm) => !dm.isDlc && !dm.isCore)
+        .map((dm) => ({
           id: `upd-${dm.folder}`,
           folder: dm.folder,
           modName: dm.name,
           author: dm.author,
           localVersion: dm.version,
-          steamVersion,
-          downloadSize: ws?.fileSize ?? seed?.downloadSize ?? dm.sizeLabel,
-          sizeMb: ws?.sizeMb ?? seed?.sizeMb ?? dm.sizeMb,
+          // Steam's published-file metadata fills these in below. Until then a
+          // row shows nothing rather than repeating the About.xml version as
+          // if Steam published that same string.
+          steamVersion: '',
+          downloadSize: '',
+          sizeMb: 0,
           updated: dm.updated,
-          needsUpdate,
+          needsUpdate: false,
           packageId: dm.packageId,
           supportedVersions: dm.supportedVersions,
-        };
-      });
+          workshopId: dm.workshopId,
+          aboutUpdatedMs: dm.aboutUpdatedMs,
+          brokenReason: dm.brokenReason,
+        }));
 
       setUpdaterMods(diskUpdaterRows);
 
-      const numericIds = diskMods
-        .map((dm) => dm.folder)
-        .filter((folder) => /^\d{5,12}$/.test(folder));
-      if (numericIds.length > 0 && window.electronAPI) {
+      // Sizes are measured off the scan path, so the table is usable first and
+      // rows without a Steam size fill in when the disk walk finishes.
+      void desktopApi
+        .getModFolderSizes()
+        .then((sizes) => {
+          if (!sizes || Object.keys(sizes).length === 0) return;
+          setUpdaterMods((prev) =>
+            prev.map((row) => {
+              const size = sizes[row.folder];
+              if (!size?.mb || row.downloadSize) return row;
+              return { ...row, downloadSize: size.label, sizeMb: size.mb };
+            })
+          );
+        })
+        .catch(() => {
+          // A failed walk only leaves the size column empty.
+        });
+
+      const workshopIds = Array.from(
+        new Set(
+          diskMods
+            .filter((dm) => !dm.isDlc && !dm.isCore)
+            .map((dm) =>
+              dm.workshopId && /^\d{5,12}$/.test(dm.workshopId)
+                ? dm.workshopId
+                : /^\d{5,12}$/.test(dm.folder)
+                  ? dm.folder
+                  : undefined
+            )
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+      if (workshopIds.length > 0 && window.electronAPI) {
         void desktopApi
-          .checkWorkshopUpdates(numericIds)
+          .checkWorkshopUpdates(workshopIds)
           .then((steamInfo) => {
             if (!steamInfo || Object.keys(steamInfo).length === 0) return;
             setUpdaterMods((prev) =>
               prev.map((row) => {
-                const info = steamInfo[row.folder];
+                const info = row.workshopId
+                  ? steamInfo[row.workshopId]
+                  : steamInfo[row.folder];
                 if (!info) return row;
                 const steamDate =
                   info.timeUpdated > 0
@@ -472,7 +589,9 @@ export default function App() {
                         .toISOString()
                         .slice(0, 10)
                     : row.steamVersion;
-                const localMs = Date.parse(row.updated.replace(' ', 'T') + 'Z');
+                const localMs =
+                  row.aboutUpdatedMs ??
+                  Date.parse(row.updated.replace(' ', 'T') + 'Z');
                 const steamMs = info.timeUpdated * 1000;
                 const needsUpdate =
                   info.timeUpdated > 0 &&
@@ -676,6 +795,16 @@ export default function App() {
     scanModsFolder
   );
 
+  const refreshRimPyStatus = useCallback(async () => {
+    try {
+      const status = await desktopApi.detectRimPy();
+      setRimPyStatus(status);
+      return status;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const refreshRimSortStatus = useCallback(async () => {
     try {
       const status = await desktopApi.detectRimSort();
@@ -685,6 +814,11 @@ export default function App() {
       return null;
     }
   }, []);
+
+  // The Mods folder the last scan was run against. Switching instance changes
+  // it, and Updater/Installed Mods must never keep showing the previous
+  // instance's rows until someone presses Refresh.
+  const lastScannedFolderRef = useRef('');
 
   const refreshInstancesAndMods = useCallback(
     async (explicitFolder?: string) => {
@@ -700,6 +834,9 @@ export default function App() {
         type: 'SET_TARGET_FOLDER',
         path: nextFolder ?? effectiveModsFolderPath,
       });
+      lastScannedFolderRef.current = (
+        nextFolder ?? effectiveModsFolderPath
+      ).toLowerCase();
       await scanModsFolder();
       void fcpProject.loadReposAndCheck(true, nextFolder);
       void escpProject.loadReposAndCheck(true, nextFolder);
@@ -711,6 +848,20 @@ export default function App() {
       escpProject.loadReposAndCheck,
     ]
   );
+
+  // Rescan whenever the active Mods folder changes from anywhere — the
+  // instance dropdown, the Instances tab, Settings, or a RimSort sync.
+  useEffect(() => {
+    if (!effectiveModsFolderPath) return;
+    const key = effectiveModsFolderPath.toLowerCase();
+    if (lastScannedFolderRef.current === key) return;
+    // The first value is covered by the startup scan below.
+    const isFirstKnownFolder = lastScannedFolderRef.current === '';
+    lastScannedFolderRef.current = key;
+    if (isFirstKnownFolder) return;
+    void scanModsFolder();
+    void refreshActiveModIds().catch(() => {});
+  }, [effectiveModsFolderPath, scanModsFolder, refreshActiveModIds]);
 
   // Load persisted config on startup, scan Mods folder, and trigger non-blocking SteamCMD + FCP + ESCP auto-checks
   useEffect(() => {
@@ -724,6 +875,11 @@ export default function App() {
           desktopApi.detectRimPy(),
         ]);
         if (!active) return;
+        const savedTab = readUiPrefs().mainTab;
+        setActiveTab(
+          savedTab === 'instances' && !loaded.instanceMode ? 'updater' : savedTab
+        );
+        uiPrefsRestoredRef.current = true;
         setConfig(loaded);
         setInstances(instState.instances);
         setActiveInstanceId(instState.activeInstanceId);
@@ -731,12 +887,6 @@ export default function App() {
         setRimPyStatus(rpStatus);
         if (loaded.hasCompletedSetup === false) {
           setFirstRunOpen(true);
-        } else if (
-          rsStatus.present &&
-          rpStatus.present &&
-          loaded.instanceBackend === 'auto'
-        ) {
-          setModManagerChoiceOpen(true);
         }
         const startupModsFolder =
           loaded.instanceMode && instState.activeInstance
@@ -754,7 +904,14 @@ export default function App() {
           void desktopApi
             .checkAppUpdate()
             .then((upd) => {
-              if (active && upd.updateAvailable) {
+              if (!active) return;
+              setReleaseInfo({
+                version: upd.latestVersion || upd.currentVersion,
+                notes: upd.releaseNotes || '',
+                publishedAt: upd.releasePublishedAt || '',
+                url: upd.releaseUrl || '',
+              });
+              if (upd.updateAvailable) {
                 setAppUpdateInfo({
                   latestVersion: upd.latestVersion,
                   downloadUrl: upd.downloadUrl,
@@ -766,6 +923,7 @@ export default function App() {
         }
       } catch {
         // ignore startup fetch error
+        uiPrefsRestoredRef.current = true;
       }
     })();
     return () => {
@@ -785,6 +943,12 @@ export default function App() {
   ]);
 
   // Persist config updates
+  // Either answer ends the one-time question for good; Settings can reopen it.
+  const handleDismissSorterImport = () => {
+    setSorterImportOpen(false);
+    void handleSaveConfig({ sorterImportPromptSeen: true }).catch(() => {});
+  };
+
   const handleSaveConfig = async (patch: ConfigUpdatePatch) => {
     const data = await desktopApi.saveConfig(patch);
     setConfig(data as AppConfig);
@@ -793,7 +957,9 @@ export default function App() {
     }
     if (
       patch.instanceMode !== undefined ||
-      patch.instancesFolder !== undefined
+      patch.instancesFolder !== undefined ||
+      // Another manager means another set of instances and saves.
+      patch.instanceBackend !== undefined
     ) {
       await refreshInstancesAndMods(
         data.instanceMode ? undefined : data.modsFolderPath
@@ -810,14 +976,34 @@ export default function App() {
 
   // Resolve and persist selected RimWorld or Mods folder
   const applyResolvedModsFolder = async (selectedPath: string) => {
+    // In instance mode the active instance owns its Mods folder, so changing
+    // this setting must update the instance rather than the global fallback.
+    if (config.instanceMode && activeInstance) {
+      const data = await desktopApi.resolveModsFolder(selectedPath, {
+        persist: false,
+      });
+      const res = await desktopApi.updateInstance({
+        id: activeInstance.id,
+        modsFolderPath: data.resolvedPath,
+      });
+      setInstances(res.instances);
+      const msg = data.autoResolvedFromExe
+        ? `RimWorld executable found — instance "${activeInstance.name}" now uses ${data.resolvedPath}`
+        : `Instance "${activeInstance.name}" now uses ${data.resolvedPath}`;
+      setResolutionNote(data.autoResolvedFromExe ? msg : null);
+      showToast(msg);
+      await refreshInstancesAndMods(data.resolvedPath);
+      return;
+    }
+
     const data = await desktopApi.resolveModsFolder(selectedPath);
     setConfig(data.config);
     dispatchQueue({ type: 'SET_TARGET_FOLDER', path: data.resolvedPath });
 
     if (data.autoResolvedFromExe) {
       const msg = data.createdModsDir
-        ? 'RimWorldWin64.exe found — created and selected Mods subfolder'
-        : 'RimWorldWin64.exe found — resolved to Mods subfolder';
+        ? 'RimWorld executable found — created and selected Mods subfolder'
+        : 'RimWorld executable found — resolved to Mods subfolder';
       setResolutionNote(msg);
       showToast(msg);
     } else {
@@ -914,14 +1100,214 @@ export default function App() {
     }
   };
 
-  const handleDeleteInstance = async (id: string) => {
+  const handleBackupInstance = async (id: string) => {
+    const res = await desktopApi.backupInstance(id);
+    if (!res.ok) {
+      showToast(res.error || 'The instance backup failed.');
+      return;
+    }
+    showToast(
+      `Backed up to ${res.backupPath}${
+        typeof res.sizeMb === 'number' && res.sizeMb >= 0.1
+          ? ` (${res.sizeMb} MB)`
+          : ''
+      }`
+    );
+  };
+
+  const handleCloneInstance = async (id: string) => {
+    const res = await desktopApi.cloneInstance(id);
+    if (!res.ok) {
+      showToast(res.error || 'The instance clone failed.');
+      return;
+    }
+    if (res.instances) setInstances(res.instances);
+    if (res.activeInstanceId) {
+      setActiveInstanceId(res.activeInstanceId);
+      setConfig((prev) => ({ ...prev, activeInstanceId: res.activeInstanceId! }));
+    }
+    await refreshInstancesAndMods();
+    showToast(`Cloned instance as "${res.instanceName}".`);
+  };
+
+  const handleRestoreInstanceBackup = async (payload?: {
+    archivePath?: string;
+    instanceId?: string;
+  }) => {
+    const res = await desktopApi.restoreInstanceBackup(payload);
+    if (res.canceled) return;
+    if (!res.ok) {
+      showToast(res.error || 'The instance restore failed.');
+      return;
+    }
+    if (res.instances) setInstances(res.instances);
+    if (res.activeInstanceId) {
+      setActiveInstanceId(res.activeInstanceId);
+      setConfig((prev) => ({ ...prev, activeInstanceId: res.activeInstanceId! }));
+    }
+    await refreshInstancesAndMods();
+    showToast(`Restored "${res.instanceName}" from the backup.`);
+  };
+
+  const handleModsCopied = async (
+    result: CopyInstanceModsResult,
+    target: GameInstance
+  ) => {
+    const parts = [
+      `Copied ${result.copied.length} mod${result.copied.length === 1 ? '' : 's'}`,
+    ];
+    if (result.skipped.length > 0) {
+      parts.push(`skipped ${result.skipped.length} already installed`);
+    }
+    if (result.failed.length > 0) {
+      parts.push(`${result.failed.length} failed`);
+    }
+    showToast(`${parts.join(' · ')} into "${target.name}".`);
+    if (target.id === activeInstanceId) {
+      await refreshInstancesAndMods();
+    }
+  };
+
+  const handleOpenBackupsFolder = async () => {
+    const res = await desktopApi.openInstanceBackupsFolder();
+    showToast(
+      res.ok
+        ? `Instance backups: ${res.path}`
+        : res.error || 'Could not open the backups folder.'
+    );
+  };
+
+  const handleDeleteInstance = async (
+    id: string,
+    options?: { deleteFolder?: boolean }
+  ) => {
     const target = instances.find((i) => i.id === id);
-    const res = await desktopApi.deleteInstance(id);
+    const res = await desktopApi.deleteInstance(id, options);
     setInstances(res.instances);
     setActiveInstanceId(res.activeInstanceId);
     setConfig((prev) => ({ ...prev, activeInstanceId: res.activeInstanceId }));
-    showToast(`Removed instance "${target?.name ?? id}"`);
+    const name = target?.name ?? id;
+    if (res.removedFolder && res.folderPath) {
+      showToast(`Removed instance "${name}" and deleted ${res.folderPath}`);
+    } else {
+      showToast(`Removed instance "${name}". Its folder was left on disk.`);
+    }
     await refreshInstancesAndMods();
+  };
+
+  // Writes an instance as a shareable .rimu-modpack (Workshop ids + load order).
+  const handleExportModpack = async (instance: GameInstance) => {
+    try {
+      const res = await desktopApi.exportInstanceModpack(instance.id);
+      if (res.canceled) return;
+      if (!res.ok) {
+        showToast(`Export failed: ${res.error ?? 'unknown error'}`);
+        return;
+      }
+      showToast(
+        `Exported ${res.mods} mod${res.mods === 1 ? '' : 's'} to ${res.path}`
+      );
+    } catch (err) {
+      showToast(`Export failed: ${(err as Error).message}`);
+    }
+  };
+
+  const handleImportModpack = async () => {
+    try {
+      const picked = await desktopApi.pickModpackFile();
+      if (picked.canceled) return;
+      if (!picked.ok || !picked.path || !picked.pack) {
+        showToast(picked.error ?? 'That file is not a modpack.');
+        return;
+      }
+      setModpackResult(null);
+      setModpackProgress(null);
+      setModpackPreview({ path: picked.path, pack: picked.pack });
+      setModpackImportCurrentSetup(true);
+      // A modpack import builds a brand-new instance with fresh downloads by
+      // default; copying from an existing folder is opt-in in the dialog.
+      setModpackCopyFrom('');
+      const version = await desktopApi.getInstalledGameVersion();
+      const match = version.match(/(\d+)\.(\d+)/);
+      setModpackGameLine(match ? `${match[1]}.${match[2]}` : '');
+    } catch (err) {
+      showToast(`Could not open the modpack: ${(err as Error).message}`);
+    }
+  };
+
+  const handleCopyHeldBackMods = async () => {
+    const held = modpackResult?.outOfDate ?? [];
+    if (!modpackResult?.instanceId || !modpackCopyFrom || held.length === 0) {
+      return;
+    }
+    setCopyingHeldBack(true);
+    try {
+      const res = await desktopApi.copyHeldBackMods({
+        instanceId: modpackResult.instanceId,
+        sourceFolder: modpackCopyFrom,
+        folders: held.map((mod) => mod.folder),
+      });
+      setModpackResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              copied: (prev.copied ?? 0) + res.copied,
+              outOfDate: [],
+            }
+          : prev
+      );
+      showToast(
+        res.copied > 0
+          ? `Copied ${res.copied} out-of-date mod${
+              res.copied === 1 ? '' : 's'
+            }. They may cause issues.`
+          : 'Nothing was copied.'
+      );
+      if (res.failed.length > 0) {
+        showToast(`${res.failed.length} could not be copied.`);
+      }
+      await refreshInstancesAndMods();
+    } catch (err) {
+      showToast((err as Error).message);
+    } finally {
+      setCopyingHeldBack(false);
+    }
+  };
+
+  const handleStartModpackInstall = async () => {
+    if (!modpackPreview) return;
+    const importId = `mp-${Date.now().toString(36)}`;
+    modpackImportIdRef.current = importId;
+    setModpackInstalling(true);
+    setModpackProgress(null);
+    const unsubscribe = desktopApi.onModpackProgress((event) => {
+      if (event.importId !== importId) return;
+      setModpackProgress(event);
+    });
+    try {
+      const result = await desktopApi.installModpack({
+        importId,
+        filePath: modpackPreview.path,
+        importCurrentSetup:
+          !config.instanceMode && modpackImportCurrentSetup,
+        copyFromModsFolder: modpackCopyFrom || undefined,
+      });
+      setModpackResult(result);
+      if (result.ok) {
+        showToast(
+          `${result.installed ?? 0} mods installed into “${
+            result.instanceName ?? 'modpack'
+          }”.`
+        );
+      }
+      await refreshInstancesAndMods();
+    } catch (err) {
+      setModpackResult({ ok: false, error: (err as Error).message });
+    } finally {
+      unsubscribe();
+      setModpackInstalling(false);
+      setModpackPreview(null);
+    }
   };
 
   const handleSelectActiveInstance = async (id: string) => {
@@ -929,7 +1315,7 @@ export default function App() {
     setActiveInstanceId(res.activeInstanceId);
     setConfig((prev) => ({ ...prev, activeInstanceId: res.activeInstanceId }));
     if (res.activeInstance) {
-      if (config.instanceBackend === 'rimpy') {
+      if (config.syncRimPyConfig) {
         try {
           const syncRes = await desktopApi.syncInstanceToRimPy(id);
           if (syncRes.warning) {
@@ -943,7 +1329,7 @@ export default function App() {
           showToast(`Active instance: ${res.activeInstance.name}`);
         }
       } else if (
-        config.instanceBackend !== 'standalone' &&
+        config.instanceBackend === 'rimsort' &&
         rimSortStatus?.present
       ) {
         try {
@@ -961,12 +1347,15 @@ export default function App() {
       } else {
         showToast(`Active instance: ${res.activeInstance.name}`);
       }
-      await refreshInstancesAndMods(res.activeInstance.modsFolderPath);
     }
+    // Always rescan, even if the switcher returned no instance record.
+    await refreshInstancesAndMods(res.activeInstance?.modsFolderPath);
   };
 
   const handleChangeModsFolder = async () => {
-    const nativeResult = await tryNativeDirectoryPicker();
+    const nativeResult = await tryNativeDirectoryPicker(
+      effectiveModsFolderPath
+    );
     if (nativeResult.handled) {
       if (nativeResult.path) {
         try {
@@ -989,6 +1378,42 @@ export default function App() {
     }
   };
 
+  // Startup repairs: scenarios for instances migrated before they were copied,
+  // and old `RimWorld Mod Updater` folder names moved to RIMU.
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      desktopApi
+        .getScenariosRestored()
+        .catch(() => ({ instances: 0, files: 0 })),
+      desktopApi
+        .getLegacyMigrationInfo()
+        .catch(() => ({ migratedFolders: 0, repairedPaths: 0 })),
+    ]).then(([info, legacy]) => {
+      if (cancelled) return;
+      const parts: string[] = [];
+      if (info.instances > 0) {
+        parts.push(
+          `Restored ${info.files} custom scenario file(s) for ${info.instances} migrated instance(s).`
+        );
+      }
+      if (legacy.migratedFolders > 0) {
+        parts.push(`Moved ${legacy.migratedFolders} old-name folder(s) to RIMU.`);
+      }
+      if (legacy.repairedPaths > 0) {
+        parts.push(
+          `Updated ${legacy.repairedPaths} saved path(s) to the new RIMU folder name.`
+        );
+      }
+      if (parts.length === 0) return;
+      showToast(parts.join(' '));
+      void refreshInstancesAndMods();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshInstancesAndMods, showToast]);
+
   // Subscribe to RimSort settings.json changes for two-way instance sync
   useEffect(() => {
     if (!window.electronAPI?.onRimSortSettingsSynced) return;
@@ -1010,6 +1435,46 @@ export default function App() {
     });
   }, [refreshInstancesAndMods, showToast]);
 
+  // RimSort and RimWorld can change ModsConfig.xml while RIMU is open. Polling a
+  // cheap signature keeps a mod re-enabled in RimSort from staying disabled here,
+  // without relying on filesystem events that may be missed.
+  const modsConfigSignatureRef = useRef('');
+  useEffect(() => {
+    if (!window.electronAPI?.getActiveModIds) return;
+    let cancelled = false;
+
+    const poll = async () => {
+      try {
+        const res = await desktopApi.getActiveModIds();
+        if (cancelled || !res.signature) return;
+        modsConfigSignatureRef.current = res.signature;
+        applyActiveModIds(res.ids);
+      } catch {
+        // ignore transient read errors; the next poll retries
+      }
+    };
+
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [applyActiveModIds]);
+
+  // Alt-tabbing back from RimSort or RimWorld should always show fresh state,
+  // even if a filesystem event for ModsConfig.xml was missed.
+  useEffect(() => {
+    const onFocus = () => {
+      void scanModsFolder();
+      void refreshActiveModIds().catch(() => {});
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [scanModsFolder, refreshActiveModIds]);
+
   // Subscribe to SteamCMD download progress IPC events
   useEffect(() => {
     if (!window.electronAPI) return;
@@ -1019,6 +1484,8 @@ export default function App() {
         id: ev.queueItemId,
         progress: ev.progress,
         statusText: ev.statusText,
+        downloadedBytes: ev.downloadedBytes,
+        totalBytes: ev.totalBytes,
       });
       if (ev.logLine) {
         const important =
@@ -1036,12 +1503,13 @@ export default function App() {
     });
   }, [appendQueueLog]);
 
-  // Resume sequential queue when unpaused
+  // Resume sequential queue when unpaused. In queue-only mode nothing starts on
+  // its own: the user starts items from the queue drawer.
   useEffect(() => {
-    if (!queuePaused && activeDownloadId === null) {
+    if (!queuePaused && !queueOnlyMode && activeDownloadId === null) {
       dispatchQueue({ type: 'START_NEXT', paused: false });
     }
-  }, [queuePaused, activeDownloadId]);
+  }, [queuePaused, queueOnlyMode, activeDownloadId]);
 
   // Strict sequential SteamCMD download worker: runs one active item at a time
   useEffect(() => {
@@ -1068,10 +1536,13 @@ export default function App() {
           workshopId: activeItem.workshopId,
           targetFolder: activeItem.targetFolder || effectiveModsFolderPath,
           backupUpdatedMods: config.backupUpdatedMods,
+          skipIfInstalled: Boolean(activeItem.isDependency),
         });
 
         if (result.ok) {
-          await scanModsFolder();
+          // The folder rescan happens once the whole queue drains (see the
+          // effect below): rescanning every mod after every item re-read the
+          // entire Mods folder once per download.
           dispatchQueue({
             type: 'COMPLETE_ITEM',
             id: activeItem.id,
@@ -1079,8 +1550,15 @@ export default function App() {
             paused: queuePausedRef.current,
           });
           const label = result.modName || activeItem.name;
-          setStatusMessage(`Downloaded & installed ${label}. Waiting...`);
-          showToast(`Installed ${label} (${activeItem.workshopId})`);
+          if (result.skipped) {
+            const skipMsg = `${label} (${activeItem.workshopId}) is already installed - skipped download.`;
+            appendQueueLog('info', skipMsg);
+            setStatusMessage(`Dependency ${label} already installed. Waiting...`);
+            showToast(`Skipped ${label} - already installed`);
+          } else {
+            setStatusMessage(`Downloaded & installed ${label}. Waiting...`);
+            showToast(`Installed ${label} (${activeItem.workshopId})`);
+          }
         } else {
           const errMsg = result.error || 'SteamCMD download failed.';
           appendQueueLog(
@@ -1122,7 +1600,100 @@ export default function App() {
     showToast,
   ]);
 
-  // Auto-provision RimWorld instance when a Workshop modpack download batch completes
+  // Refresh what is on disk once the queue goes idle. Scanning after every
+  // completed item re-read every installed mod's About.xml for each download; a
+  // batch of 20 mods in a 300-mod library meant thousands of redundant reads.
+  useEffect(() => {
+    const pending = queue.some(
+      (q) => q.status === 'Queued' || q.status === 'Downloading'
+    );
+    if (pending) {
+      downloadWasActiveRef.current = true;
+      return;
+    }
+    if (!downloadWasActiveRef.current) return;
+    downloadWasActiveRef.current = false;
+    void scanModsFolder().catch(() => {});
+    void refreshActiveModIds().catch(() => {});
+  }, [queue, scanModsFolder, refreshActiveModIds]);
+
+  /**
+   * Switches finished Workshop downloads on in a load order without rewriting
+   * the rest of it, so the user's sorted order survives. Nothing here may throw
+   * into the render pass: a failed load-order update is a log line, not a crash.
+   */
+  const enableFinishedDownloads = useCallback(
+    (
+      workshopIds: string[],
+      modsFolderPath: string,
+      modsConfigPath: string | undefined,
+      instanceName: string | null
+    ): void => {
+      const where = instanceName ? `"${instanceName}"` : 'your load order';
+      void (async () => {
+        try {
+          const res = await desktopApi.enableDownloadedMods({
+            workshopIds,
+            modsFolderPath,
+            ...(modsConfigPath ? { modsConfigPath } : {}),
+          });
+          const enabled = Array.isArray(res?.enabled) ? res.enabled : [];
+          const failed = Array.isArray(res?.failed) ? res.failed : [];
+          if (enabled.length > 0) {
+            // Switch on and sort: a new mod belongs where the rules put it, not
+            // tacked onto the bottom of a list the user may have sorted already.
+            let sorted = false;
+            try {
+              await desktopApi.sortModsLoadOrder();
+              sorted = true;
+            } catch (err) {
+              appendQueueLog(
+                'warn',
+                `The new mods were added, but sorting the load order failed: ${
+                  (err as Error)?.message ?? 'unknown error'
+                }`
+              );
+            }
+            await refreshActiveModIds().catch(() => {});
+            await scanModsFolder().catch(() => {});
+            showToast(
+              `Added ${enabled.length} downloaded mod${
+                enabled.length === 1 ? '' : 's'
+              } to ${where}${
+                sorted ? ' and sorted the load order' : ''
+              }.`
+            );
+          }
+          if (res?.configMissing) {
+            appendQueueLog(
+              'warn',
+              instanceName
+                ? `"${instanceName}" has no ModsConfig.xml yet. Start RimWorld once with this instance, then enable the new mods under Installed Mods.`
+                : 'RimWorld has no ModsConfig.xml yet. Start the game once, then enable the new mods under Installed Mods.'
+            );
+          } else if (failed.length > 0) {
+            const names = failed
+              .map((item) => item?.workshopId ?? 'unknown')
+              .join(', ');
+            appendQueueLog(
+              'warn',
+              `${failed.length} downloaded mod(s) could not be added to ${where}: ${names}.`
+            );
+          }
+        } catch (err) {
+          appendQueueLog(
+            'warn',
+            `Adding downloads to the load order failed: ${
+              (err as Error)?.message ?? 'unknown error'
+            }`
+          );
+        }
+      })();
+    },
+    [appendQueueLog, refreshActiveModIds, scanModsFolder, showToast]
+  );
+
+  // Switch finished Workshop downloads on in the active load order
   useEffect(() => {
     if (workshopBatchIdsRef.current.size === 0) return;
     const hasPending = queue.some(
@@ -1137,21 +1708,54 @@ export default function App() {
       (q) => batchIds.has(q.id) && q.status === 'Extracted'
     );
     if (extractedFromBatch.length === 0) return;
-    if (!config.autoProvisionInstances || !window.electronAPI) return;
+    if (!config.autoProvisionInstances) return;
+    if (!window.electronAPI) return;
 
+    const workshopIds = [
+      ...new Set(
+        extractedFromBatch
+          .map((item) => (item.workshopId ?? '').trim())
+          .filter(Boolean)
+      ),
+    ];
+    if (workshopIds.length === 0) return;
+
+    // Game Folder mode has no instance: the mods are already in the game's Mods
+    // folder, so switching them on and sorting its load order is the whole job.
+    if (!config.instanceMode) {
+      enableFinishedDownloads(
+        workshopIds,
+        effectiveModsFolderPath,
+        undefined,
+        null
+      );
+      return;
+    }
+
+    // Instance mode: the downloads landed in the active instance's own Mods
+    // folder, so switch them on in that instance's ModsConfig.xml. Re-provisioning
+    // here rebuilt the file from a folder scan, which replaced a sorted load
+    // order with scan order and silently dropped anything the scan missed.
+    if (activeInstance) {
+      enableFinishedDownloads(
+        workshopIds,
+        activeInstance.modsFolderPath,
+        activeInstance.modsConfigPath,
+        activeInstance.name
+      );
+      return;
+    }
+
+    // Instance mode with no active instance yet: this batch is the start of a
+    // new instance, so provision one from it.
     const targetName =
-      config.instanceMode && activeInstance
-        ? activeInstance.name
-        : lastWorkshopRootTitleRef.current ||
-          `Modpack-${new Date().toISOString().slice(0, 10)}`;
-    const updatingExistingInstance = Boolean(
-      config.instanceMode && activeInstance
-    );
+      lastWorkshopRootTitleRef.current ||
+      `Modpack-${new Date().toISOString().slice(0, 10)}`;
 
     void handleProvisionInstance({
       name: targetName,
       sourceModsFolder: effectiveModsFolderPath,
-      copySourceMods: !updatingExistingInstance,
+      copySourceMods: true,
       backend: config.instanceBackend,
       setActive: true,
       activateInstanceMode: true,
@@ -1168,6 +1772,7 @@ export default function App() {
     activeInstance,
     effectiveModsFolderPath,
     handleProvisionInstance,
+    enableFinishedDownloads,
     appendQueueLog,
     showToast,
   ]);
@@ -1200,14 +1805,51 @@ export default function App() {
       return;
     }
 
-    const modsToUpdate = updaterMods.filter((m) => targetIds.includes(m.id));
-    const workshopMods = modsToUpdate.filter((m) => /^\d{5,12}$/.test(m.folder));
+    const versionLocks = config.modVersionLocks ?? {};
+    const isLocked = (mod: UpdaterMod) =>
+      Boolean(versionLocks[mod.packageId.trim().toLowerCase()]);
+    const lockedSkipped = updaterMods.filter(
+      (m) => targetIds.includes(m.id) && isLocked(m)
+    );
+    const modsToUpdate = updaterMods.filter(
+      (m) => targetIds.includes(m.id) && !isLocked(m)
+    );
+
+    if (lockedSkipped.length > 0) {
+      showToast(
+        `Skipped ${lockedSkipped.length} mod(s) locked to a version: ${lockedSkipped
+          .map((m) => m.modName)
+          .slice(0, 3)
+          .join(', ')}${lockedSkipped.length > 3 ? '…' : ''}`
+      );
+    }
+
+    if (modsToUpdate.length === 0) {
+      setStatusMessage(
+        'The selected mods are version-locked. Unlock one in Installed Mods to update it.'
+      );
+      return;
+    }
+    const workshopMods = modsToUpdate
+      .map((mod) => {
+        const workshopId =
+          mod.workshopId && /^\d{5,12}$/.test(mod.workshopId)
+            ? mod.workshopId
+            : /^\d{5,12}$/.test(mod.folder)
+              ? mod.folder
+              : undefined;
+        return workshopId ? { mod, workshopId } : null;
+      })
+      .filter(
+        (entry): entry is { mod: UpdaterMod; workshopId: string } =>
+          entry !== null
+      );
 
     if (workshopMods.length === 0) {
       setStatusMessage(
-        'Selected mods do not have numeric Steam Workshop folder IDs.'
+        'Selected mods do not have a Steam Workshop ID (About/PublishedFileId.txt).'
       );
-      showToast('No numeric Steam Workshop IDs in selection.');
+      showToast('No Steam Workshop IDs in selection.');
       return;
     }
 
@@ -1225,10 +1867,10 @@ export default function App() {
     );
 
     const additions: QueueItem[] = workshopMods
-      .filter((m) => !activeQueuedIds.has(m.folder))
-      .map((m, idx) => ({
-        id: `q-upd-${m.folder}-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-        workshopId: m.folder,
+      .filter(({ workshopId }) => !activeQueuedIds.has(workshopId))
+      .map(({ mod: m, workshopId }, idx) => ({
+        id: `q-upd-${workshopId}-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        workshopId,
         name: m.modName,
         source: 'Updater',
         sizeLabel: m.downloadSize,
@@ -1248,9 +1890,38 @@ export default function App() {
       return;
     }
 
-    dispatchQueue({ type: 'ENQUEUE', items: additions, paused: queuePaused });
+    dispatchQueue({
+      type: 'ENQUEUE',
+      items: additions,
+      paused: queuePaused || queueOnlyRef.current,
+    });
     setSelectedUpdaterIds([]);
     showToast(`Queued ${additions.length} mod(s) for SteamCMD update.`);
+  };
+
+  const handleSetVersionLock = async (packageId: string, version: string) => {
+    const key = packageId.trim().toLowerCase();
+    if (!key) return;
+    const next = { ...(config.modVersionLocks ?? {}) };
+    if (version.trim()) {
+      next[key] = version.trim();
+    } else {
+      delete next[key];
+    }
+    try {
+      await handleSaveConfig({ modVersionLocks: next });
+      showToast(
+        version.trim()
+          ? `Locked ${packageId} to v${version.trim()}; updates will skip it.`
+          : `Unlocked ${packageId}; updates may change its version again.`
+      );
+    } catch (err) {
+      showToast(`Could not save version lock: ${(err as Error).message}`);
+    }
+  };
+
+  const handleToggleHideOlderWarnings = (hide: boolean) => {
+    handleSaveConfig({ hideOlderVersionWarnings: hide }).catch(() => {});
   };
 
   const handleResetUpdater = () => {
@@ -1272,6 +1943,31 @@ export default function App() {
       }
     },
     []
+  );
+
+  // Right-click on a mod row: put that mod's own Workshop page in front of the
+  // user inside RIMU, reusing a browser tab that is already on it.
+  const handleOpenWorkshopInRimu = useCallback(
+    (workshopId: string) => {
+      const id = (workshopId ?? '').trim();
+      if (!/^\d{5,12}$/.test(id)) {
+        showToast('This mod has no Steam Workshop ID.');
+        return;
+      }
+      setActiveTab('downloader');
+      const existing = browserTabs.find(
+        (tab) => extractWorkshopId(tab.url) === id
+      );
+      if (existing) {
+        setActiveBrowserTabId(existing.id);
+        return;
+      }
+      handleNewBrowserTab(
+        `https://steamcommunity.com/sharedfiles/filedetails/?id=${id}`,
+        true
+      );
+    },
+    [browserTabs, handleNewBrowserTab, showToast]
   );
 
   const handleCloseBrowserTab = (id: string) => {
@@ -1301,7 +1997,7 @@ export default function App() {
 
   // Enqueue Workshop 294100 mod (and missing prerequisite dependencies ahead of main mod when enabled)
   const handleDownloadWorkshopId = useCallback(
-    async (rawWorkshopId: string) => {
+    async (rawWorkshopId: string, options?: { force?: boolean }) => {
       const workshopId = extractWorkshopId(rawWorkshopId) ?? rawWorkshopId.trim();
       if (!/^\d{5,12}$/.test(workshopId)) {
         showToast(`Invalid Workshop ID: ${rawWorkshopId}`);
@@ -1309,6 +2005,85 @@ export default function App() {
       }
 
       showToast(`Checking Workshop item ${workshopId}...`);
+
+      // Scan disk fresh so already-installed dependencies are accurately skipped.
+      // Match on the mod's Workshop ID from About/PublishedFileId.txt: Steam
+      // installs mods under names like "Harmony", so folder-name matching never
+      // saw them and dependencies were re-downloaded on every queue.
+      let installedKeys = collectInstalledWorkshopKeys(downloadedMods);
+      try {
+        installedKeys = collectInstalledWorkshopKeys(
+          (await desktopApi.scanMods()).mods
+        );
+      } catch {
+        // keep the renderer's view of installed mods
+      }
+      const activeQueuedIds = new Set(
+        queueRef.current
+          .filter((q) => q.status === 'Downloading' || q.status === 'Queued')
+          .map((q) => q.workshopId)
+      );
+
+      // A collection is queued whole: its members, each with its missing
+      // dependencies resolved ahead of it. SteamCMD cannot download one item
+      // that stands for a collection.
+      const plan = await desktopApi
+        .planWorkshopCollection(workshopId)
+        .catch(() => null);
+      if (plan && plan.memberIds.length > 0) {
+        const label = plan.title || `collection ${workshopId}`;
+        const wanted = plan.orderedIds.filter(
+          (id) => !activeQueuedIds.has(id) && !installedKeys.has(id)
+        );
+        if (wanted.length === 0) {
+          const msg = `Nothing to queue from “${label}” — every mod in it is already installed or queued.`;
+          appendQueueLog('info', msg);
+          setStatusMessage(msg);
+          showToast(msg);
+          return;
+        }
+
+        const addedAt = nowTimeString();
+        const members = new Set(plan.memberIds);
+        const items: QueueItem[] = wanted.map((id) => ({
+          id: `q-coll-${id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          workshopId: id,
+          name: plan.names[id] ?? `Workshop mod ${id}`,
+          source: 'Workshop',
+          sizeLabel: 'SteamCMD',
+          sizeMb: 0,
+          progress: 0,
+          status: 'Queued',
+          targetFolder: effectiveModsFolderPath,
+          addedAt,
+          author: 'Steam Workshop',
+          version: '',
+          gameVersions: [],
+          isDependency: !members.has(id),
+        }));
+        for (const item of items) {
+          workshopBatchIdsRef.current.add(item.id);
+        }
+        dispatchQueue({
+          type: 'ENQUEUE',
+          items,
+          paused: queuePausedRef.current || queueOnlyRef.current,
+        });
+        const depCount = items.filter((item) => item.isDependency).length;
+        const skipped = plan.orderedIds.length - items.length;
+        const msg = `Queued ${items.length} mod(s) from “${label}”${
+          depCount > 0 ? `, including ${depCount} dependency` : ''
+        }`;
+        appendQueueLog(
+          'info',
+          `${msg} (${workshopId})${
+            skipped > 0 ? `. ${skipped} already installed or queued.` : '.'
+          }`
+        );
+        setStatusMessage(msg);
+        showToast(msg);
+        return;
+      }
 
       let rootDetails;
       let orderedDepIds: string[] = [];
@@ -1345,27 +2120,31 @@ export default function App() {
         orderedDepIds = catalogEntry?.dependencies ?? [];
       }
 
-      // Scan disk fresh so already-installed dependencies are accurately skipped
-      let installedIds = new Set(downloadedMods.map((d) => d.folder));
-      try {
-        const scanned = await desktopApi.scanMods();
-        installedIds = new Set(scanned.mods.map((m) => m.folder));
-      } catch {
-        // keep current downloadedMods set
+      const missingDepIds = findMissingDependencyIds({
+        dependencyIds: orderedDepIds,
+        installed: installedKeys,
+        queued: activeQueuedIds,
+      });
+      const isMainAlreadyQueued = activeQueuedIds.has(workshopId);
+      const isMainInstalled =
+        installedKeys.has(workshopId) ||
+        installedKeys.has(workshopId.toLowerCase());
+
+      // "Download" on a mod that is already on disk should not run SteamCMD or
+      // re-queue its dependencies. The updater/"requeue" path passes force so
+      // updates still work.
+      if (!options?.force && isMainInstalled) {
+        const alreadyMsg = `${rootDetails.title} is already installed.`;
+        appendQueueLog(
+          'info',
+          `${rootDetails.title} (${workshopId}) is already installed in ${effectiveModsFolderPath}; skipped download.`
+        );
+        setStatusMessage(alreadyMsg);
+        showToast(alreadyMsg);
+        return;
       }
 
-      const activeQueuedIds = new Set(
-        queueRef.current
-          .filter((q) => q.status === 'Downloading' || q.status === 'Queued')
-          .map((q) => q.workshopId)
-      );
-
-      const missingDepIds = orderedDepIds.filter(
-        (depId) => !installedIds.has(depId) && !activeQueuedIds.has(depId)
-      );
-      const isMainAlreadyQueued = activeQueuedIds.has(workshopId);
-
-      const makeQueueItem = (id: string): QueueItem => {
+      const makeQueueItem = (id: string, isDependency = false): QueueItem => {
         const detail = detailsById[id];
         const catalog = WORKSHOP_CATALOG.find((w) => w.workshopId === id);
         return {
@@ -1382,6 +2161,7 @@ export default function App() {
           progress: 0,
           status: 'Queued',
           targetFolder: effectiveModsFolderPath,
+          isDependency: isDependency || undefined,
           addedAt: nowTimeString(),
           author: detail?.author ?? catalog?.author ?? 'Steam Workshop',
           version: catalog?.version ?? '1.5.0',
@@ -1395,7 +2175,7 @@ export default function App() {
 
       if (config.autoDownloadDependencies && missingDepIds.length > 0) {
         for (const depId of missingDepIds) {
-          const depItem = makeQueueItem(depId);
+          const depItem = makeQueueItem(depId, true);
           itemsToEnqueue.push(depItem);
           queuedDepItems.push(depItem);
         }
@@ -1413,7 +2193,9 @@ export default function App() {
       }
 
       const startingNow =
-        !queuePausedRef.current && activeDownloadId === null;
+        !queuePausedRef.current &&
+        !queueOnlyRef.current &&
+        activeDownloadId === null;
       lastWorkshopRootTitleRef.current = rootDetails.title;
       for (const item of itemsToEnqueue) {
         workshopBatchIdsRef.current.add(item.id);
@@ -1421,7 +2203,7 @@ export default function App() {
       dispatchQueue({
         type: 'ENQUEUE',
         items: itemsToEnqueue,
-        paused: queuePausedRef.current,
+        paused: queuePausedRef.current || queueOnlyRef.current,
       });
 
       if (queuedDepItems.length > 0) {
@@ -1513,31 +2295,113 @@ export default function App() {
     dispatchQueue({ type: 'CLEAR_COMPLETED' });
   };
 
-  const handleToggleDownloadedEnabled = (id: string) => {
+  const handleToggleDownloadedEnabled = async (id: string) => {
+    const mod = downloadedMods.find((m) => m.id === id);
+    if (!mod) return;
+    const nextEnabled = !mod.enabled;
+    // Optimistic flip; the rescan below replaces it with what is on disk.
     setDownloadedMods((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m))
+      prev.map((m) => (m.id === id ? { ...m, enabled: nextEnabled } : m))
     );
+    try {
+      await desktopApi.setModEnabled(mod.packageId, nextEnabled);
+      await scanModsFolder();
+      const rimSortNote = rimSortStatus?.isRunning
+        ? ' Reload RimSort to pick up the change.'
+        : '';
+      showToast(
+        `${nextEnabled ? 'Enabled' : 'Disabled'} ${mod.name} in ModsConfig.xml.${rimSortNote}`
+      );
+    } catch (err) {
+      setDownloadedMods((prev) =>
+        prev.map((m) => (m.id === id ? { ...m, enabled: mod.enabled } : m))
+      );
+      showToast(
+        `Could not ${nextEnabled ? 'enable' : 'disable'} ${mod.name}: ${(err as Error).message}`
+      );
+    }
   };
 
-  const handleRequeueDownloadedMod = (mod: DownloadedMod) => {
-    if (/^\d{5,12}$/.test(mod.folder)) {
-      handleDownloadWorkshopId(mod.folder);
-      return;
+  const handleSortInstalledMods = async () => {
+    try {
+      const res = await desktopApi.sortModsLoadOrder();
+      await scanModsFolder();
+      await refreshActiveModIds().catch(() => {});
+      const sortedCount = res.order.length - res.unplaced.length;
+      const note =
+        res.unplaced.length > 0
+          ? ` ${res.unplaced.length} mod(s) without a local About.xml were kept at the end.`
+          : '';
+      showToast(`Sorted ${sortedCount} active mods in ModsConfig.xml.${note}`);
+    } catch (err) {
+      showToast(`Could not sort load order: ${(err as Error).message}`);
     }
-    showToast(`${mod.name} is not a numeric Steam Workshop folder.`);
+  };
+
+  const handleRefreshInstalledMods = async () => {
+    await scanModsFolder();
+    await refreshActiveModIds().catch(() => {});
+    showToast('Rescanned the mods folder.');
+  };
+
+  const handleLaunchGame = async (args: string[]) => {
+    try {
+      const result = await desktopApi.launchGame(args);
+      setLaunchOpen(false);
+      const notes: string[] = [];
+      if (result.modsCopied) {
+        notes.push(`copied ${result.modsCopied} mod(s) into the game folder`);
+      }
+      if (result.modsRemoved) {
+        notes.push(
+          `removed ${result.modsRemoved} missing mod(s) from the load order`
+        );
+      }
+      showToast(
+        notes.length
+          ? `${notes.join(', ')}. Launching RimWorld...`
+          : 'Launching RimWorld...'
+      );
+    } catch (err) {
+      showToast(`Could not launch RimWorld: ${(err as Error).message}`);
+    }
   };
 
   const handleRemoveDownloadedMod = async (id: string) => {
     const target = downloadedMods.find((m) => m.id === id);
-    setDownloadedMods((prev) => prev.filter((m) => m.id !== id));
     if (!target) return;
     try {
       await desktopApi.deleteModFolder(target.folder);
-      await scanModsFolder();
-      showToast(`Removed ${target.name} from ${effectiveModsFolderPath}`);
-    } catch {
-      // ignore transient delete error
+    } catch (err) {
+      showToast(`Could not delete ${target.name}: ${(err as Error).message}`);
+      return;
     }
+    try {
+      await scanModsFolder();
+    } catch {
+      // deletion succeeded; a failed rescan should not hide that
+    }
+    showToast(
+      `Deleted ${target.name} (${target.folder}) from disk and removed it from the load order.`
+    );
+  };
+
+  const handleDeleteUpdaterMod = async (mod: {
+    folder: string;
+    modName: string;
+  }) => {
+    try {
+      await desktopApi.deleteModFolder(mod.folder);
+    } catch (err) {
+      showToast(`Could not delete ${mod.modName}: ${(err as Error).message}`);
+      return;
+    }
+    try {
+      await scanModsFolder();
+    } catch {
+      // deletion succeeded; a failed rescan should not hide that
+    }
+    showToast(`Deleted ${mod.modName} from ${effectiveModsFolderPath}`);
   };
 
   const activeDownloadCount = queue.filter(
@@ -1546,16 +2410,55 @@ export default function App() {
 
   return (
     <I18nProvider language={config.language}>
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      <TopNav
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        instanceMode={config.instanceMode}
-        showCollabProjects={Boolean(config.showCollabProjects)}
-        queueCount={queue.length}
-        activeDownloadCount={activeDownloadCount}
-        onToggleQueue={() => setQueueOpen((v) => !v)}
-        onOpenSettings={() => setSettingsOpen(true)}
+    <div
+      className={`h-screen w-screen overflow-hidden flex ${
+        appLayout === 'top' ? 'flex-col' : ''
+      } bg-[var(--bg-canvas)] text-[var(--text-primary)]`}
+    >
+      {appLayout === 'top' ? (
+        <TopNav
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          instanceMode={config.instanceMode}
+          showCollabProjects={Boolean(config.showCollabProjects)}
+          queueCount={queue.length}
+          activeDownloadCount={activeDownloadCount}
+          onToggleQueue={() => setQueueOpen((v) => !v)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onQuickLaunch={() => setLaunchOpen(true)}
+          appVersion={appVersion}
+          onOpenPatchNotes={() => setPatchNotesOpen((open) => !open)}
+        />
+      ) : (
+        <SideNav
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          instanceMode={config.instanceMode}
+          showCollabProjects={Boolean(config.showCollabProjects)}
+          queueCount={queue.length}
+          activeDownloadCount={activeDownloadCount}
+          onToggleQueue={() => setQueueOpen((v) => !v)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onQuickLaunch={() => setLaunchOpen(true)}
+          compact={appLayout === 'rail'}
+        />
+      )}
+
+      <div className="flex-1 min-h-0 min-w-0 flex flex-col">
+
+      <PatchNotesPanel
+        open={patchNotesOpen}
+        loading={patchNotesLoading}
+        error={patchNotesError}
+        version={releaseInfo?.version ?? appVersion}
+        publishedAt={releaseInfo?.publishedAt ?? ''}
+        notes={releaseInfo?.notes ?? ''}
+        releaseUrl={releaseInfo?.url ?? ''}
+        updateAvailable={Boolean(appUpdateInfo?.downloadUrl)}
+        currentVersion={appVersion}
+        installing={installingAppUpdate}
+        onInstallUpdate={() => void handleInstallAppUpdate()}
+        onClose={() => setPatchNotesOpen(false)}
       />
 
       <ModsFolderBar
@@ -1580,18 +2483,7 @@ export default function App() {
               <button
                 type="button"
                 disabled={installingAppUpdate}
-                onClick={async () => {
-                  if (!appUpdateInfo.downloadUrl) return;
-                  setInstallingAppUpdate(true);
-                  showToast('Downloading update and restarting...');
-                  const res = await desktopApi.installAppUpdate(
-                    appUpdateInfo.downloadUrl
-                  );
-                  if (!res.ok) {
-                    setInstallingAppUpdate(false);
-                    showToast(res.error || 'Failed to install update.');
-                  }
-                }}
+                onClick={() => void handleInstallAppUpdate()}
                 className="px-2.5 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[11.5px] font-semibold text-[var(--accent-fg)] transition-colors"
               >
                 {installingAppUpdate ? 'Installing...' : 'Install'}
@@ -1621,11 +2513,15 @@ export default function App() {
             rimWorldFolder={effectiveModsFolderPath}
             onOpenRimWorldFolder={handleOpenModsFolder}
             onManualUpdate={handleManualUpdate}
+            versionLocks={config.modVersionLocks ?? {}}
+            onDeleteMod={handleDeleteUpdaterMod}
             onReset={handleResetUpdater}
             statusMessage={statusMessage}
             isUpdating={isUpdating}
+            gameVersion={gameVersion}
             steamCmdPhase={steamCmdPhase}
             steamCmdLabel={steamCmdLabel}
+            onOpenWorkshopInRimu={handleOpenWorkshopInRimu}
           />
         )}
 
@@ -1643,16 +2539,30 @@ export default function App() {
             queueCount={queue.length}
             onToggleQueue={() => setQueueOpen((v) => !v)}
             onDownloadWorkshopId={handleDownloadWorkshopId}
+            queueOnly={queueOnlyMode}
+            onToggleQueueOnly={setQueueOnlyMode}
           />
         )}
 
         {activeTab === 'downloaded' && (
           <DownloadedModsView
             mods={downloadedMods}
+            activeOrder={activeModOrder}
             targetFolder={effectiveModsFolderPath}
+            onRefresh={handleRefreshInstalledMods}
             onToggleEnabled={handleToggleDownloadedEnabled}
-            onRequeueMod={handleRequeueDownloadedMod}
+            onSortMods={handleSortInstalledMods}
             onRemoveMod={handleRemoveDownloadedMod}
+            gameVersion={gameVersion}
+            versionLocks={config.modVersionLocks ?? {}}
+            hideOlderWarnings={Boolean(config.hideOlderVersionWarnings)}
+            onToggleHideOlderWarnings={handleToggleHideOlderWarnings}
+            onSetVersionLock={handleSetVersionLock}
+            onOpenWorkshopInRimu={handleOpenWorkshopInRimu}
+            onOpenInstall={(tab) => {
+              setInstallTab(tab);
+              setInstallOpen(true);
+            }}
           />
         )}
 
@@ -1715,13 +2625,44 @@ export default function App() {
             onUpdateInstance={handleUpdateInstance}
             onDeleteInstance={handleDeleteInstance}
             onSelectActiveInstance={handleSelectActiveInstance}
+            onCopyMods={setCopyModsTarget}
+            onBackupInstance={handleBackupInstance}
+            onCloneInstance={handleCloneInstance}
+            onRestoreInstanceBackup={handleRestoreInstanceBackup}
+            onOpenBackupsFolder={handleOpenBackupsFolder}
+            onExportModpack={(instance) => void handleExportModpack(instance)}
           />
         )}
+
+        <ModpackModal
+          preview={modpackPreview}
+          progress={modpackProgress}
+          result={modpackResult}
+          installing={modpackInstalling}
+          currentGameLine={modpackGameLine}
+          instanceMode={config.instanceMode}
+          copySources={modpackCopySources}
+          copyFrom={modpackCopyFrom}
+          onChangeCopyFrom={setModpackCopyFrom}
+          importCurrentSetup={modpackImportCurrentSetup}
+          onToggleImportCurrentSetup={setModpackImportCurrentSetup}
+          onInstall={() => void handleStartModpackInstall()}
+          onDismiss={() => setModpackPreview(null)}
+          onStop={() => {
+            void desktopApi.cancelModpackInstall(modpackImportIdRef.current);
+            showToast('Stopping after this mod...');
+          }}
+          onCloseResult={() => setModpackResult(null)}
+          onCopyOutOfDate={() => void handleCopyHeldBackMods()}
+          copyingOutOfDate={copyingHeldBack}
+        />
 
         {toastText && (
           <div
             role="status"
-            className="fixed bottom-12 right-5 z-40 px-4 py-2.5 rounded-md bg-[var(--bg-surface-elevated)] border border-[var(--accent)]/60 shadow-xl text-[12.5px] font-medium text-[var(--text-heading)]"
+            className={`fixed left-4 z-40 max-w-[340px] px-4 py-2.5 rounded-md bg-[var(--bg-surface-elevated)] border border-[var(--accent)]/60 shadow-xl text-[12.5px] font-medium text-[var(--text-heading)] ${
+              appUpdateInfo ? 'top-28' : 'top-14'
+            }`}
           >
             {toastText}
           </div>
@@ -1759,12 +2700,80 @@ export default function App() {
         }}
       />
 
+      <LogViewerModal
+        isOpen={logViewerOpen}
+        onClose={() => setLogViewerOpen(false)}
+      />
+
+      <CopyModsModal
+        isOpen={copyModsTarget !== null}
+        target={copyModsTarget}
+        instances={instances}
+        onClose={() => setCopyModsTarget(null)}
+        onCopied={(result, target) => void handleModsCopied(result, target)}
+      />
+
+      <SorterImportModal
+        isOpen={sorterImportOpen}
+        onDismiss={handleDismissSorterImport}
+        onImported={(summary) => {
+          setSorterImportOpen(false);
+          void handleSaveConfig({ sorterImportPromptSeen: true }).catch(() => {});
+          void refreshInstancesAndMods();
+          showToast(summary);
+        }}
+      />
+
+      <SettingsConflictModal
+        info={settingsConflict}
+        onDismiss={() => setSettingsConflict(null)}
+        onResolved={(kept) => {
+          setSettingsConflict(null);
+          showToast(
+            kept === 'older'
+              ? 'Using the older settings folder.'
+              : 'Keeping the current settings folder.'
+          );
+        }}
+      />
+
+      <TroubleshootingModal
+        isOpen={troubleshootingOpen}
+        onClose={() => setTroubleshootingOpen(false)}
+        modsFolderPath={effectiveModsFolderPath}
+      />
+
+      <ModInstallModal
+        isOpen={installOpen}
+        initialTab={installTab}
+        modsFolderPath={effectiveModsFolderPath}
+        onClose={() => setInstallOpen(false)}
+        onInstalled={(message) => {
+          void scanModsFolder();
+          showToast(message);
+        }}
+      />
+
+      <LaunchModal
+        isOpen={launchOpen}
+        onClose={() => setLaunchOpen(false)}
+        exePath={config.rimWorldExePath}
+        onOpenSettings={() => {
+          setLaunchOpen(false);
+          setSettingsOpen(true);
+        }}
+        onLaunch={handleLaunchGame}
+      />
+
       <SettingsModal
         isOpen={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         config={config}
+        effectiveModsFolderPath={effectiveModsFolderPath}
         rimSortStatus={rimSortStatus}
+        rimPyStatus={rimPyStatus}
         onRefreshRimSort={refreshRimSortStatus}
+        onRefreshRimPy={refreshRimPyStatus}
         instances={instances}
         onMigrateSingleInstall={async (input) => {
           const res = await desktopApi.migrateSingleInstall({
@@ -1783,12 +2792,15 @@ export default function App() {
             showToast(res.warning);
           } else {
             showToast(
-              `Migrated ${res.migratedModsCount} mods, ${res.migratedConfigCount} config files, ${res.migratedSavesCount} saves to "${res.instance.name}"`
+              `Migrated ${res.migratedModsCount} mods, ${res.migratedConfigCount} config files, ${res.migratedSavesCount} saves, ${res.migratedScenariosCount} scenarios to "${res.instance.name}"`
             );
           }
           await refreshInstancesAndMods(res.modsDir);
         }}
         onSaveConfig={handleSaveConfig}
+        onOpenTroubleshooting={() => setTroubleshootingOpen(true)}
+        onOpenLogViewer={() => setLogViewerOpen(true)}
+        onOpenSorterImport={() => setSorterImportOpen(true)}
         onChangeModsFolder={handleChangeModsFolder}
         onOpenModsFolder={handleOpenModsFolder}
         steamCmdPhase={steamCmdPhase}
@@ -1809,10 +2821,26 @@ export default function App() {
         config={config}
         rimSortStatus={rimSortStatus}
         rimPyStatus={rimPyStatus}
-        onComplete={async (patch) => {
-          await handleSaveConfig(patch);
+        instances={instances}
+        activeInstanceId={activeInstanceId}
+        onImportSorterSetup={() => setSorterImportOpen(true)}
+        onComplete={async (patch, options) => {
+          await handleSaveConfig(
+            options?.importSorter
+              ? { ...patch, sorterImportPromptSeen: true }
+              : patch
+          );
           setFirstRunOpen(false);
           showToast('RIMU setup complete!');
+          // The wizard already asked whether to bring RimSort's setups across,
+          // so this is the only place that opens the import — and the question
+          // is marked answered either way, so no second window appears later.
+          if (options?.importSorter) {
+            const detected = await desktopApi.detectSorterImport().catch(() => null);
+            if (detected?.candidates?.length) {
+              setSorterImportOpen(true);
+            }
+          }
         }}
       />
 
@@ -1913,47 +2941,7 @@ export default function App() {
           </div>
         </div>
       )}
-
-      {modManagerChoiceOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-4">
-            <h2 className="text-[15px] font-semibold text-[var(--text-heading)]">
-              Both RimSort and RimPy Detected
-            </h2>
-            <p className="text-[12.5px] text-[var(--text-secondary)]">
-              Choose which mod manager RIMU should integrate with. The other will
-              be disabled for instance provisioning (you can change this anytime
-              in Settings).
-            </p>
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={async () => {
-                  await handleSaveConfig({ instanceBackend: 'rimsort' });
-                  setModManagerChoiceOpen(false);
-                  showToast('Using RimSort (RimPy integration disabled).');
-                }}
-                className="px-3 py-2.5 rounded-md border border-[var(--accent)] bg-[var(--accent)]/15 hover:bg-[var(--accent)]/25 text-[12.5px] font-semibold text-[var(--text-heading)] transition-colors"
-              >
-                Use RimSort
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  await handleSaveConfig({ instanceBackend: 'rimpy' });
-                  setModManagerChoiceOpen(false);
-                  showToast(
-                    'Using RimPy with RIMU instances (RimSort disabled).'
-                  );
-                }}
-                className="px-3 py-2.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] text-[12.5px] font-semibold text-[var(--text-heading)] transition-colors"
-              >
-                Use RimPy
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      </div>
     </div>
     </I18nProvider>
   );

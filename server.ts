@@ -8,12 +8,30 @@ import dotenv from 'dotenv';
 import express from 'express';
 import type { Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
+import { isThemeId, type ThemeId } from './src/types/mods';
+import { findRimWorldExe } from './electron/rimWorldExe';
 
 dotenv.config();
 
 const execFileAsync = promisify(execFile);
 
 const PORT = 3000;
+
+// This dev server can delete folders, rewrite config and run SteamCMD/git, so it
+// is treated as a local-only tool:
+//  - it binds to loopback, never the LAN,
+//  - it refuses requests carrying another Host (DNS rebinding),
+//  - it refuses state-changing requests from another origin (CSRF from any page
+//    open in the same browser).
+const ALLOWED_HOSTS = new Set([
+  `localhost:${PORT}`,
+  `127.0.0.1:${PORT}`,
+  `[::1]:${PORT}`,
+]);
+const ALLOWED_ORIGINS = new Set([
+  `http://localhost:${PORT}`,
+  `http://127.0.0.1:${PORT}`,
+]);
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const DEFAULT_MODS_DIR = path.resolve(process.cwd(), 'workspace', 'RimWorld', 'Mods');
@@ -22,13 +40,6 @@ const EXCLUDED_FCP_REPOS = new Set([
   'FCP-Mod-Updater',
   'Collaboration-Project-Updater',
 ]);
-
-type ThemeId =
-  | 'dark'
-  | 'light'
-  | 'fallout-pipboy'
-  | 'fallout-vaulttec'
-  | 'fallout-mojave';
 
 interface AppConfig {
   modsFolderPath: string;
@@ -39,22 +50,12 @@ interface AppConfig {
   autoDownloadDependencies: boolean;
 }
 
-const VALID_THEMES = new Set<ThemeId>([
-  'dark',
-  'light',
-  'fallout-pipboy',
-  'fallout-vaulttec',
-  'fallout-mojave',
-]);
-
 const STEAMCMD_ZIP_URL = 'https://client-update.steamstatic.com/installer/steamcmd.zip';
 
 const DEFAULT_CONFIG: AppConfig = {
   modsFolderPath: DEFAULT_MODS_DIR,
-  steamCmdPath:
-    process.platform === 'win32'
-      ? 'C:\\steamcmd\\steamcmd.exe'
-      : path.resolve(process.cwd(), 'tools', 'steamcmd', 'steamcmd.exe'),
+  // Dev server only: keep SteamCMD beside the project instead of a fixed drive.
+  steamCmdPath: path.resolve(process.cwd(), 'tools', 'steamcmd', 'steamcmd.exe'),
   theme: 'dark',
   githubToken: '',
   backupUpdatedMods: true,
@@ -67,6 +68,23 @@ function isValidFcpRepoName(repo: string): boolean {
     !EXCLUDED_FCP_REPOS.has(repo) &&
     !repo.includes('..')
   );
+}
+
+function isFilesystemRoot(dirPath: string): boolean {
+  const resolved = path.resolve(dirPath);
+  return path.dirname(resolved) === resolved;
+}
+
+/**
+ * Only a real Mods folder may be used as the delete/install root. Without this,
+ * pointing the setting at any directory turns the delete endpoint into a
+ * recursive delete of anything inside it.
+ */
+function isSafeModsRoot(dirPath: string): boolean {
+  const resolved = path.resolve(dirPath);
+  if (isFilesystemRoot(resolved)) return false;
+  if (resolved === path.resolve(os.homedir())) return false;
+  return /(^|[\\/])Mods[\\/]?$/i.test(resolved);
 }
 
 function isConfinedChild(baseDir: string, childName: string): string | null {
@@ -150,9 +168,7 @@ async function readConfig(): Promise<AppConfig> {
         typeof parsed.steamCmdPath === 'string' && parsed.steamCmdPath.trim()
           ? parsed.steamCmdPath
           : DEFAULT_CONFIG.steamCmdPath,
-      theme: VALID_THEMES.has(parsed.theme as ThemeId)
-        ? (parsed.theme as ThemeId)
-        : 'dark',
+      theme: isThemeId(parsed.theme) ? parsed.theme : 'dark',
       githubToken: typeof parsed.githubToken === 'string' ? parsed.githubToken : '',
       backupUpdatedMods:
         typeof parsed.backupUpdatedMods === 'boolean'
@@ -219,16 +235,14 @@ async function resolveRimWorldModsFolder(rawInput: string): Promise<{
     }
   }
 
-  // Check if selected folder contains RimWorldWin64.exe
+  // A folder holding the game executable is the install root, not a Mods
+  // folder; resolve it to <root>/Mods (1.6 and 1.7 exe names both count).
   let autoResolvedFromExe = false;
   let targetPath = normalized;
 
-  if (exists) {
-    const exePath = path.join(normalized, 'RimWorldWin64.exe');
-    if (fs.existsSync(exePath)) {
-      autoResolvedFromExe = true;
-      targetPath = path.join(normalized, 'Mods');
-    }
+  if (exists && findRimWorldExe(normalized)) {
+    autoResolvedFromExe = true;
+    targetPath = path.join(normalized, 'Mods');
   }
 
   let createdModsDir = false;
@@ -251,11 +265,12 @@ function extractXmlTag(xml: string, tag: string): string {
 
 function extractSupportedVersions(xml: string): string[] {
   const blockMatch = xml.match(/<supportedVersions>([\s\S]*?)<\/supportedVersions>/i);
-  if (!blockMatch) return ['1.5'];
-  const items = Array.from(blockMatch[1].matchAll(/<li>(.*?)<\/li>/gi)).map((m) =>
-    m[1].trim()
-  );
-  return items.length > 0 ? items : ['1.5'];
+  // Declares nothing -> empty list, so the UI shows no version badge.
+  if (!blockMatch) return [];
+  const items = Array.from(blockMatch[1].matchAll(/<li>(.*?)<\/li>/gi))
+    .map((m) => m[1].trim())
+    .filter(Boolean);
+  return items;
 }
 
 async function getFolderSizeBytes(dirPath: string): Promise<number> {
@@ -305,10 +320,16 @@ function getSteamCmdCandidatePaths(savedPath: string): string[] {
     candidates.push(savedPath.trim());
   }
 
+  const systemDrive = process.env.SystemDrive || '';
   const windowsDefaults = [
-    'C:\\steamcmd\\steamcmd.exe',
-    'C:\\Program Files (x86)\\SteamCMD\\steamcmd.exe',
-    'C:\\Program Files\\SteamCMD\\steamcmd.exe',
+    path.resolve(process.cwd(), 'tools', 'steamcmd', 'steamcmd.exe'),
+    ...(systemDrive ? [path.join(systemDrive + path.sep, 'steamcmd', 'steamcmd.exe')] : []),
+    ...(process.env['ProgramFiles(x86)']
+      ? [path.join(process.env['ProgramFiles(x86)'], 'SteamCMD', 'steamcmd.exe')]
+      : []),
+    ...(process.env.ProgramFiles
+      ? [path.join(process.env.ProgramFiles, 'SteamCMD', 'steamcmd.exe')]
+      : []),
   ];
 
   for (const p of windowsDefaults) {
@@ -466,6 +487,23 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  app.use((req: Request, res: Response, next) => {
+    const host = (req.headers.host ?? '').toLowerCase();
+    if (!ALLOWED_HOSTS.has(host)) {
+      res.status(403).json({ error: 'Unexpected Host header.' });
+      return;
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const origin = req.headers.origin?.toLowerCase();
+      if (origin && !ALLOWED_ORIGINS.has(origin)) {
+        res.status(403).json({ error: 'Cross-origin request blocked.' });
+        return;
+      }
+    }
+    next();
+  });
+
+
   // Ensure initial config & seeded workspace exist
   await readConfig();
 
@@ -490,15 +528,20 @@ async function startServer() {
 
       if (typeof body.modsFolderPath === 'string' && body.modsFolderPath.trim()) {
         const resolved = await resolveRimWorldModsFolder(body.modsFolderPath);
+        if (!isSafeModsRoot(resolved.resolvedPath)) {
+          res.status(400).json({
+            error:
+              'The Mods folder must be a directory named "Mods" (not a drive root or home folder).',
+          });
+          return;
+        }
         nextModsPath = resolved.resolvedPath;
         autoResolvedFromExe = resolved.autoResolvedFromExe;
         createdModsDir = resolved.createdModsDir;
       }
 
       const nextTheme =
-        typeof body.theme === 'string' && VALID_THEMES.has(body.theme as ThemeId)
-          ? (body.theme as ThemeId)
-          : current.theme;
+        isThemeId(body.theme) ? body.theme : current.theme;
 
       const nextSteamCmd =
         typeof body.steamCmdPath === 'string' && body.steamCmdPath.trim()
@@ -658,7 +701,7 @@ async function startServer() {
         let author = 'Unknown Author';
         let packageId = `local.${entry.name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
         let version = '1.0.0';
-        let supportedVersions = ['1.5'];
+        let supportedVersions: string[] = [];
         let description = `Local mod folder inside ${cfg.modsFolderPath}`;
 
         if (fs.existsSync(aboutPath)) {
@@ -703,6 +746,12 @@ async function startServer() {
   app.delete('/api/mods/:folder', async (req: Request, res: Response) => {
     try {
       const cfg = await readConfig();
+      if (!isSafeModsRoot(cfg.modsFolderPath)) {
+        res.status(400).json({
+          error: 'The configured Mods folder is not safe to delete from.',
+        });
+        return;
+      }
       const folder = String(req.params.folder || '').trim();
       if (!/^[A-Za-z0-9._-]+$/.test(folder)) {
         res.status(400).json({ error: 'Invalid mod folder name.' });
@@ -1367,7 +1416,7 @@ ${versionsXml}
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, '127.0.0.1', () => {
     console.log(`RimWorld Mod Updater server listening on http://localhost:${PORT}`);
   });
 }

@@ -9,6 +9,7 @@ const execFileAsync = promisify(execFile);
 
 export interface RimPyDetectionResult {
   present: boolean;
+  installed: boolean;
   initialized: boolean;
   dataDir: string;
   configIniPath: string;
@@ -70,8 +71,11 @@ function getStandardRimPyExecutableCandidates(
       path.join(localAppData, 'Programs', 'RimPy', 'RimPy.exe'),
       path.join(programFiles, 'RimPy', 'RimPy.exe'),
       path.join(programFilesX86, 'RimPy', 'RimPy.exe'),
-      'C:\\RimPy\\RimPy.exe',
-      'D:\\RimPy\\RimPy.exe'
+      path.join(
+        `${process.env.SystemDrive || 'C:'}${path.sep}`,
+        'RimPy',
+        'RimPy.exe'
+      )
     );
   } else if (platform === 'darwin') {
     candidates.push(
@@ -127,6 +131,49 @@ export async function isRimPyRunning(
   }
 }
 
+/**
+ * Reads the folders RimPy itself is using, from its own config.ini.
+ *
+ * RimPy keeps no instances: its `local` folder *is* the mod list being edited,
+ * and `config` is the Config folder the game reads. Reading them is what lets
+ * RIMU build an instance that matches the setup RimPy had, instead of guessing
+ * from RIMU's own settings.
+ */
+export async function readRimPyFolders(dataDirOverride?: string): Promise<{
+  local: string;
+  config: string;
+  game: string;
+}> {
+  const configIniPath = path.join(
+    dataDirOverride || getRimPyDataDir(),
+    'config.ini'
+  );
+  const folders = { local: '', config: '', game: '' };
+  let raw = '';
+  try {
+    raw = await fsp.readFile(configIniPath, 'utf-8');
+  } catch {
+    return folders;
+  }
+
+  let inFolders = false;
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('[')) {
+      inFolders = trimmed.toLowerCase() === '[folders]';
+      continue;
+    }
+    if (!inFolders) continue;
+    const match = /^(local|config|game)\s*=\s*(.+)$/i.exec(trimmed);
+    if (!match) continue;
+    const key = match[1].toLowerCase() as 'local' | 'config' | 'game';
+    const value = match[2].trim().replace(/^"|"$/g, '');
+    if (value && !folders[key]) folders[key] = value;
+  }
+
+  return folders;
+}
+
 export async function detectRimPy(): Promise<RimPyDetectionResult> {
   const dataDir = getRimPyDataDir();
   const configIniPath = path.join(dataDir, 'config.ini');
@@ -145,6 +192,10 @@ export async function detectRimPy(): Promise<RimPyDetectionResult> {
 
   return {
     present,
+    // Installed means the program itself is there. A machine that uninstalled
+    // RimPy keeps its `config.ini` in AppData, which must not read as "RimPy is
+    // here" — it only means there are leftover settings.
+    installed: Boolean(executablePath),
     initialized,
     dataDir,
     configIniPath,

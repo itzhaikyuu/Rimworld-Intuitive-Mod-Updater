@@ -9,7 +9,15 @@ import {
   type StoredAppConfig,
   writeConfig,
 } from './config';
-import { removeInstanceFromRimSortSettings } from './rimsort';
+import { remapLegacyPathIfUsable } from './legacyNames';
+import { pickBackendInstances } from './instancesView';
+import {
+  findRimSortExecutable,
+  getRimSortDataDir,
+  readRimSortInstancesSnapshot,
+  resolveRimSortInstancesDir,
+  removeInstanceFromRimSortSettings,
+} from './rimsort';
 
 interface InstancesFileShape {
   instances: GameInstance[];
@@ -32,7 +40,9 @@ export function sanitizeFolderSegment(name: string): string {
 export async function loadInstancesFromFolder(
   instancesFolder: string
 ): Promise<GameInstance[]> {
-  await ensureDir(instancesFolder);
+  // Read-only: a folder is only created once the user actually makes an
+  // instance, so a first launch in single-install mode leaves no RIMU folder
+  // behind in Documents.
   const filePath = getInstancesFilePath(instancesFolder);
   if (!fs.existsSync(filePath)) {
     return [];
@@ -63,6 +73,143 @@ export async function saveInstancesToFolder(
   await fsp.writeFile(filePath, JSON.stringify(payload, null, 2), 'utf-8');
 }
 
+/**
+ * Rewrites saved paths that still use an old app folder name (e.g.
+ * `Documents\RimWorld Mod Updater\Instances`) to the RIMU name, after
+ * `migrateLegacyNameFolders` moved the folder.
+ *
+ * A path is only rewritten when the RIMU location is usable, or when the old
+ * location is gone for good, so a failed rename can never make instances
+ * disappear.
+ */
+export async function repairLegacyNamePaths(): Promise<{
+  repairedPaths: number;
+}> {
+  const cfg = await readConfig();
+
+  let repairedPaths = 0;
+  const nextCfg: StoredAppConfig = { ...cfg };
+
+  const mappedInstancesFolder = remapLegacyPathIfUsable(cfg.instancesFolder);
+  // Never switch to a folder without instances.json while the old folder still
+  // has one; that would make every instance disappear from the app.
+  const oldHasInstanceList = fs.existsSync(
+    path.join(cfg.instancesFolder, 'instances.json')
+  );
+  const newHasInstanceList = Boolean(
+    mappedInstancesFolder &&
+      fs.existsSync(path.join(mappedInstancesFolder, 'instances.json'))
+  );
+  if (
+    mappedInstancesFolder &&
+    (!oldHasInstanceList || newHasInstanceList)
+  ) {
+    nextCfg.instancesFolder = mappedInstancesFolder;
+    repairedPaths += 1;
+  }
+
+  const mappedModsFolder = remapLegacyPathIfUsable(cfg.modsFolderPath);
+  if (mappedModsFolder) {
+    nextCfg.modsFolderPath = mappedModsFolder;
+    repairedPaths += 1;
+  }
+
+  const mappedModsConfig = cfg.modsConfigPath
+    ? remapLegacyPathIfUsable(cfg.modsConfigPath)
+    : null;
+  if (mappedModsConfig) {
+    nextCfg.modsConfigPath = mappedModsConfig;
+    repairedPaths += 1;
+  }
+
+  const instances = await loadInstancesFromFolder(nextCfg.instancesFolder);
+  let instancesChanged = false;
+  const now = new Date().toISOString();
+
+  const nextInstances = instances.map((instance) => {
+    const mappedMods = remapLegacyPathIfUsable(instance.modsFolderPath);
+    const mappedConfig = instance.modsConfigPath
+      ? remapLegacyPathIfUsable(instance.modsConfigPath)
+      : null;
+    if (!mappedMods && !mappedConfig) return instance;
+
+    instancesChanged = true;
+    repairedPaths += (mappedMods ? 1 : 0) + (mappedConfig ? 1 : 0);
+    return {
+      ...instance,
+      modsFolderPath: mappedMods ?? instance.modsFolderPath,
+      modsConfigPath: mappedConfig ?? instance.modsConfigPath,
+      updatedAt: now,
+    };
+  });
+
+  if (
+    nextCfg.instancesFolder !== cfg.instancesFolder ||
+    nextCfg.modsFolderPath !== cfg.modsFolderPath ||
+    nextCfg.modsConfigPath !== cfg.modsConfigPath
+  ) {
+    await writeConfig(nextCfg);
+  }
+  if (instancesChanged) {
+    await saveInstancesToFolder(nextCfg.instancesFolder, nextInstances);
+  }
+
+  return { repairedPaths };
+}
+
+
+/**
+ * Where the instances of the selected manager live.
+ *
+ * RIMU and RimPy use RIMU's own instances folder. RimSort uses the folder it
+ * provisions into, so its tab shows the instances RimSort itself knows about.
+ */
+export async function resolveBackendInstancesFolder(
+  cfg: StoredAppConfig
+): Promise<{ folder: string; backend: 'standalone' | 'rimsort' | 'rimpy' }> {
+  const backend =
+    cfg.instanceBackend === 'rimsort' || cfg.instanceBackend === 'rimpy'
+      ? cfg.instanceBackend
+      : 'standalone';
+  if (backend !== 'rimsort') return { folder: cfg.instancesFolder, backend };
+
+  const dataDir = getRimSortDataDir();
+  const settingsJsonPath = path.join(dataDir, 'settings.json');
+  const instancesDir = await resolveRimSortInstancesDir(dataDir, settingsJsonPath);
+  const present =
+    fs.existsSync(settingsJsonPath) ||
+    fs.existsSync(instancesDir) ||
+    Boolean(findRimSortExecutable());
+  if (!present) {
+    return { folder: cfg.instancesFolder, backend: 'standalone' };
+  }
+  return { folder: instancesDir, backend };
+}
+
+export async function loadBackendInstances(cfg: StoredAppConfig): Promise<{
+  instances: GameInstance[];
+  folder: string;
+  backend: 'standalone' | 'rimsort' | 'rimpy';
+}> {
+  const { folder, backend } = await resolveBackendInstancesFolder(cfg);
+  const own = await loadInstancesFromFolder(cfg.instancesFolder);
+  const snapshot = backend === 'rimsort' ? await readRimSortInstancesSnapshot() : null;
+
+  return {
+    folder,
+    backend,
+    instances: pickBackendInstances({
+      own,
+      folder,
+      backend,
+      rimSortEntries: snapshot?.instances ?? [],
+    }),
+  };
+}
+
+export { isInsideFolder, pickBackendInstances } from './instancesView';
+export type { RimSortInstanceView } from './instancesView';
+
 export async function listInstances(): Promise<{
   instancesFolder: string;
   instanceMode: boolean;
@@ -71,7 +218,7 @@ export async function listInstances(): Promise<{
   activeInstance: GameInstance | null;
 }> {
   const cfg = await readConfig();
-  const instances = await loadInstancesFromFolder(cfg.instancesFolder);
+  const { instances, folder } = await loadBackendInstances(cfg);
   const activeInstance =
     instances.find((i) => i.id === cfg.activeInstanceId) ??
     instances[0] ??
@@ -82,7 +229,7 @@ export async function listInstances(): Promise<{
   }
 
   return {
-    instancesFolder: cfg.instancesFolder,
+    instancesFolder: folder,
     instanceMode: cfg.instanceMode,
     activeInstanceId: activeInstance?.id ?? '',
     instances,
@@ -108,9 +255,10 @@ export async function createInstance(input: {
   const safeSlug = sanitizeFolderSegment(name);
   const id = `${safeSlug.toLowerCase()}-${Date.now().toString(36)}`;
 
+  const { folder: backendFolder } = await resolveBackendInstancesFolder(cfg);
   let modsFolderPath = input.modsFolderPath?.trim() || '';
   if (!modsFolderPath) {
-    modsFolderPath = path.join(cfg.instancesFolder, safeSlug, 'Mods');
+    modsFolderPath = path.join(backendFolder, safeSlug, 'Mods');
   } else {
     const resolved = await resolveRimWorldModsFolder(modsFolderPath);
     modsFolderPath = resolved.resolvedPath;
@@ -195,18 +343,32 @@ export async function updateInstance(input: {
 }
 
 export async function deleteInstance(
-  id: string
-): Promise<{ instances: GameInstance[]; activeInstanceId: string }> {
+  id: string,
+  options?: { deleteFolder?: boolean }
+): Promise<{
+  instances: GameInstance[];
+  activeInstanceId: string;
+  /** Root of an isolated instance folder, when there is one. */
+  folderPath?: string;
+  removedFolder: boolean;
+}> {
   const cfg = await readConfig();
-  const instances = await loadInstancesFromFolder(cfg.instancesFolder);
-  const target = instances.find((i) => i.id === id);
-  const nextInstances = instances.filter((i) => i.id !== id);
+  const own = await loadInstancesFromFolder(cfg.instancesFolder);
+  const target =
+    own.find((i) => i.id === id) ??
+    (await loadBackendInstances(cfg)).instances.find((i) => i.id === id);
+  const nextInstances = own.filter((i) => i.id !== id);
   await saveInstancesToFolder(cfg.instancesFolder, nextInstances);
+
+  let folderPath: string | undefined;
+  let removedFolder = false;
 
   if (target) {
     await removeInstanceFromRimSortSettings(target.name).catch(() => {});
 
-    // Delete the instance folder on disk if it's an isolated instance directory (not global Mods)
+    // Removing the instance only unregisters it. Deleting its folder (mods,
+    // ModsConfig, saves) is a separate, explicitly requested action so a
+    // mis-click can never wipe a mod list.
     try {
       const modsDir = path.resolve(target.modsFolderPath);
       const instanceRoot = path.dirname(modsDir);
@@ -214,23 +376,30 @@ export async function deleteInstance(
         path.basename(modsDir).toLowerCase() === 'mods' &&
         path.basename(path.dirname(instanceRoot)).toLowerCase() === 'instances' &&
         modsDir.toLowerCase() !== path.resolve(cfg.modsFolderPath).toLowerCase();
-      if (isIsolatedInstance && fs.existsSync(instanceRoot)) {
-        await fsp.rm(instanceRoot, { recursive: true, force: true });
+      if (isIsolatedInstance) {
+        folderPath = instanceRoot;
+        if (options?.deleteFolder && fs.existsSync(instanceRoot)) {
+          await fsp.rm(instanceRoot, { recursive: true, force: true });
+          removedFolder = true;
+        }
       }
     } catch {
       // ignore if locked by another running app
     }
   }
 
+  const visible = (await loadBackendInstances(cfg)).instances;
   let nextActiveId = cfg.activeInstanceId;
   if (cfg.activeInstanceId === id) {
-    nextActiveId = nextInstances[0]?.id ?? '';
+    nextActiveId = visible[0]?.id ?? '';
     await writeConfig({ ...cfg, activeInstanceId: nextActiveId });
   }
 
   return {
-    instances: nextInstances,
+    instances: visible,
     activeInstanceId: nextActiveId,
+    folderPath,
+    removedFolder,
   };
 }
 
@@ -238,7 +407,7 @@ export async function setActiveInstance(
   id: string
 ): Promise<{ activeInstance: GameInstance | null; activeInstanceId: string }> {
   const cfg = await readConfig();
-  const instances = await loadInstancesFromFolder(cfg.instancesFolder);
+  const instances = (await loadBackendInstances(cfg)).instances;
   const target = instances.find((i) => i.id === id) ?? null;
   if (!target) {
     throw new Error('Selected instance does not exist.');
@@ -257,7 +426,7 @@ export async function resolveEffectivePaths(cfgOverride?: StoredAppConfig): Prom
 }> {
   const cfg = cfgOverride ?? (await readConfig());
   if (cfg.instanceMode) {
-    const instances = await loadInstancesFromFolder(cfg.instancesFolder);
+    const instances = (await loadBackendInstances(cfg)).instances;
     const active =
       instances.find((i) => i.id === cfg.activeInstanceId) ??
       instances[0] ??

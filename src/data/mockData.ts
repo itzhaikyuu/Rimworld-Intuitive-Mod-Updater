@@ -6,8 +6,6 @@ import {
 } from '../types/mods';
 
 export const DEFAULT_WORKSHOP_HOME = 'https://steamcommunity.com/app/294100/workshop/';
-export const DEFAULT_RIMWORLD_PATH =
-  'C:\\Program Files (x86)\\Steam\\steamapps\\common\\RimWorld\\Mods';
 
 export const WORKSHOP_DEPENDENCY_MAP: Record<string, string[]> = {
   '2009463077': [], // Harmony
@@ -411,7 +409,7 @@ export const INITIAL_QUEUE: QueueItem[] = [
     sizeMb: 0.96,
     progress: 100,
     status: 'Extracted',
-    targetFolder: DEFAULT_RIMWORLD_PATH,
+    targetFolder: 'Mods',
     addedAt: '02:25:48',
   },
   {
@@ -424,7 +422,7 @@ export const INITIAL_QUEUE: QueueItem[] = [
     progress: 38,
     status: 'Error',
     errorMessage: 'SteamCDN timeout on chunk 14/36 — click Retry to queue',
-    targetFolder: DEFAULT_RIMWORLD_PATH,
+    targetFolder: 'Mods',
     addedAt: '02:24:11',
   },
 ];
