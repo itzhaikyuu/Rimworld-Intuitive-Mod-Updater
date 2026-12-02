@@ -156,7 +156,7 @@ function waitForExitLines(): string[] {
  * always loses: while RIMU is still running, the assisted NSIS installer
  * backs out without installing anything and still exits 0, so the update
  * silently never happens. A detached helper waits for this process to end and
- * only then shows the installer.
+ * only then runs the installer.
  */
 async function launchInstaller(
   installerPath: string

@@ -2,11 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getInstallerArgs } from '../electron/installerArgs';
 
-test('Windows updates show the installer wizard and relaunch the app', () => {
+test('Windows updates install silently and relaunch the app', () => {
   const args = getInstallerArgs('win32');
-  assert.deepEqual(args, ['--updated', '--force-run']);
-  // A silent run can exit 0 without installing anything, so it must not be used.
-  assert.ok(!args.includes('/S'));
+  assert.deepEqual(args, ['--updated', '/S', '--force-run']);
+  assert.ok(args.includes('/S'));
   assert.ok(args.includes('--force-run'));
 });
 
