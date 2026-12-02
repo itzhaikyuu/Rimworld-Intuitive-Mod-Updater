@@ -812,9 +812,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
 
           <button
             type="button"
-            onClick={() =>
-              onNewTab('https://steamcommunity.com/app/294100/workshop/')
-            }
+            onClick={() => onNewTab('https://www.google.com/')}
             title="Open Google in a new tab"
             className="inline-flex items-center gap-1 px-2.5 py-1.5 mb-0.5 rounded text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)] whitespace-nowrap shrink-0 transition-colors"
           >
