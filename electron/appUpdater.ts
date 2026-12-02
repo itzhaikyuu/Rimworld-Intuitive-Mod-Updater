@@ -15,7 +15,7 @@ import {
 } from './updateVerification';
 
 const RELEASE_OWNER = 'itzhaikyuu';
-const RELEASE_REPO = 'Rimworld-Intuative-Mod-Updater';
+const RELEASE_REPO = 'Rimworld-Intuitive-Mod-Updater';
 const GITHUB_LATEST_RELEASE_URL = `https://api.github.com/repos/${RELEASE_OWNER}/${RELEASE_REPO}/releases/latest`;
 const LATEST_YML_URL = `https://github.com/${RELEASE_OWNER}/${RELEASE_REPO}/releases/latest/download/latest.yml`;
 const MAX_UPDATE_BYTES = 512 * 1024 * 1024;
@@ -128,21 +128,81 @@ async function fetchLatestYml(): Promise<LatestYmlInfo | null> {
   }
 }
 
-function launchInstaller(installerPath: string): void {
-  // Spawn the installer directly (no shell string) so no part of the path can
-  // be interpreted as a command. `--force-run` is what makes the silent
-  // install relaunch RIMU; without it the app only closes.
+const UPDATE_HELPER_NAME = 'rimu-update-run.cmd';
+
+/**
+ * Batch lines that block until this process has ended.
+ *
+ * `timeout` refuses to run without a console, and the detached helpers have
+ * none, so it returned at once and the loop spun without ever sleeping.
+ * `ping` waits for real. `findstr` is the Windows tool; Git for Windows ships
+ * a GNU `find` that could otherwise answer first.
+ */
+function waitForExitLines(): string[] {
+  return [
+    ':wait',
+    `tasklist /FI "PID eq ${process.pid}" /NH 2>nul | findstr /C:"${process.pid}" >nul`,
+    'if not errorlevel 1 (',
+    '  ping -n 2 127.0.0.1 >nul',
+    '  goto wait',
+    ')',
+  ];
+}
+
+/**
+ * Start the installer only after RIMU has exited.
+ *
+ * Launching it first and quitting half a second later loses a race the app
+ * always loses: while RIMU is still running, the assisted NSIS installer
+ * backs out without installing anything and still exits 0, so the update
+ * silently never happens. A detached helper waits for this process to end and
+ * only then shows the installer.
+ */
+async function launchInstaller(
+  installerPath: string
+): Promise<{ ok: boolean; error?: string }> {
   const args = getInstallerArgs();
-  const child = spawn(installerPath, args, {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
+
+  if (process.platform !== 'win32') {
+    const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
+    child.unref();
+    setTimeout(() => app.quit(), 250);
+    return { ok: true };
+  }
+
+  const scriptPath = path.join(app.getPath('temp'), UPDATE_HELPER_NAME);
+  const quotedArgs = args.map((arg) => `"${arg}"`).join(' ');
+  const script = [
+    '@echo off',
+    'setlocal',
+    ...waitForExitLines(),
+    `start "" "${installerPath}" ${quotedArgs}`,
+    'del "%~f0" >nul 2>&1',
+  ].join('\r\n');
+
+  try {
+    await fsp.writeFile(scriptPath, script, 'utf8');
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Could not prepare the update installer: ${(err as Error).message}`,
+    };
+  }
+
+  const helper = spawn(
+    process.env.ComSpec || 'cmd.exe',
+    ['/d', '/s', '/c', scriptPath],
+    { detached: true, stdio: 'ignore', windowsHide: true }
+  );
+  helper.once('error', (err) => {
+    console.error('[appUpdater] update helper did not start:', err.message);
   });
-  child.unref();
+  helper.unref();
 
   setTimeout(() => {
     app.quit();
   }, 500);
+  return { ok: true };
 }
 
 /**
@@ -163,12 +223,7 @@ async function launchPortableReplace(newExePath: string): Promise<boolean> {
     'setlocal',
     `set "TARGET=${target}"`,
     `set "SOURCE=${newExePath}"`,
-    ':wait',
-    `tasklist /FI "PID eq ${process.pid}" 2>nul | find "${process.pid}" >nul`,
-    'if not errorlevel 1 (',
-    '  timeout /t 1 /nobreak >nul',
-    '  goto wait',
-    ')',
+    ...waitForExitLines(),
     'copy /Y "%SOURCE%" "%TARGET%" >nul 2>&1',
     'if errorlevel 1 (',
     '  start "" "%SOURCE%"',
@@ -280,7 +335,10 @@ export async function downloadAndInstallAppUpdate(
       return { ok: false, error: verification.reason };
     }
 
-    const updateDir = path.join(app.getPath('userData'), 'updates');
+    // Installers belong in the temp folder, not next to user data: writing a
+    // large unsigned executable into Roaming and running it from there is the
+    // pattern antivirus engines block without telling the app.
+    const updateDir = path.join(app.getPath('temp'), 'rimu-update');
     await fsp.mkdir(updateDir, { recursive: true });
     const portable = isPortableBuild();
     const downloadedPath = path.join(
@@ -302,8 +360,7 @@ export async function downloadAndInstallAppUpdate(
       return { ok: true };
     }
 
-    launchInstaller(downloadedPath);
-    return { ok: true };
+    return launchInstaller(downloadedPath);
   } catch (err) {
     return { ok: false, error: (err as Error).message };
   }

@@ -1504,9 +1504,14 @@ export default function App() {
   }, [appendQueueLog]);
 
   // Resume sequential queue when unpaused. In queue-only mode nothing starts on
-  // its own: the user starts items from the queue drawer.
+  // its own: the user starts items from the queue drawer. The resume only fires
+  // on the paused -> running transition; starting whenever nothing was active
+  // also meant that removing a queued item began the next download.
+  const wasQueuePausedRef = useRef(queuePaused);
   useEffect(() => {
-    if (!queuePaused && !queueOnlyMode && activeDownloadId === null) {
+    const wasPaused = wasQueuePausedRef.current;
+    wasQueuePausedRef.current = queuePaused;
+    if (wasPaused && !queuePaused && !queueOnlyMode && activeDownloadId === null) {
       dispatchQueue({ type: 'START_NEXT', paused: false });
     }
   }, [queuePaused, queueOnlyMode, activeDownloadId]);
@@ -2616,6 +2621,7 @@ export default function App() {
             instances={instances}
             activeInstanceId={activeInstanceId}
             rimSortStatus={rimSortStatus}
+            instanceBackend={config.instanceBackend}
             onRefreshRimSort={refreshRimSortStatus}
             onSyncInstanceToRimSort={handleSyncInstanceToRimSort}
             onChangeInstancesFolder={async (folder) => {

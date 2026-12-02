@@ -71,7 +71,7 @@
     "steamCmd": "SteamCMD-Pfad",
     "rimWorldExe": "RimWorld-Programmdatei",
     "instanceBackend": "Instanzverwaltung & Mod-Sortierer",
-    "autoProvision": "Neue Downloads automatisch in die Ladeordnung übernehmen",
+    "autoProvision": "Neue Downloads automatisch aktivieren und einsortieren",
     "showCollabProjects": "FCP- & ESCP-Kollaborations-Mod-Tabs anzeigen",
     "backupUpdatedMods": "Mods vor dem Aktualisieren sichern",
     "autoDownloadDependencies": "Workshop-Abhängigkeiten automatisch herunterladen",

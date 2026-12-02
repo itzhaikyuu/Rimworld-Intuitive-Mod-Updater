@@ -71,7 +71,7 @@
     "steamCmd": "Путь к SteamCMD",
     "rimWorldExe": "Исполняемый файл RimWorld",
     "instanceBackend": "Менеджер профилей и сортировщик модов",
-    "autoProvision": "Автоматически добавлять новые загрузки в порядок загрузки",
+    "autoProvision": "Автоматически включать и сортировать новые загрузки",
     "showCollabProjects": "Показывать вкладки модов FCP и ESCP",
     "backupUpdatedMods": "Создавать резервную копию модов перед обновлением",
     "autoDownloadDependencies": "Автоматически загружать зависимости из Workshop",

@@ -186,3 +186,19 @@ test('SET_TARGET_FOLDER only rewrites queued items', () => {
   assert.equal(state.items[0]?.targetFolder, 'C:\\Mods');
   assert.equal(state.items[1]?.targetFolder, 'D:\\OtherMods');
 });
+
+test('removing a queued item does not start another download', () => {
+  let state = enqueue(initialQueueState, [item('a'), item('b'), item('c')]);
+  state = queueReducer(state, {
+    type: 'COMPLETE_ITEM',
+    id: 'a',
+    paused: true,
+  });
+  state = queueReducer(state, { type: 'REMOVE_ITEM', id: 'b' });
+
+  assert.equal(state.activeDownloadId, null);
+  assert.deepEqual(
+    state.items.map((entry) => entry.status),
+    ['Extracted', 'Queued']
+  );
+});

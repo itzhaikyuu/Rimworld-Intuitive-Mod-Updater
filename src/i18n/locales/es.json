@@ -71,7 +71,7 @@
     "steamCmd": "Ruta de SteamCMD",
     "rimWorldExe": "Ejecutable de RimWorld",
     "instanceBackend": "Gestor de instancias y orden de mods",
-    "autoProvision": "Añadir las descargas nuevas al orden de carga automáticamente",
+    "autoProvision": "Activar y ordenar las descargas nuevas automáticamente",
     "showCollabProjects": "Mostrar pestañas de mods colaborativos FCP y ESCP",
     "backupUpdatedMods": "Hacer copia de seguridad de los mods antes de actualizar",
     "autoDownloadDependencies": "Descargar dependencias de Workshop automáticamente",

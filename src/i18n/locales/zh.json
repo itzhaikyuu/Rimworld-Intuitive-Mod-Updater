@@ -71,7 +71,7 @@
     "steamCmd": "SteamCMD 路径",
     "rimWorldExe": "RimWorld 可执行文件",
     "instanceBackend": "实例管理与模组排序器",
-    "autoProvision": "自动把新下载的模组加入加载顺序",
+    "autoProvision": "自动启用并排序新下载的模组",
     "showCollabProjects": "显示 FCP 与 ESCP 协作模组标签页",
     "backupUpdatedMods": "更新前备份模组",
     "autoDownloadDependencies": "自动下载创意工坊前置模组",

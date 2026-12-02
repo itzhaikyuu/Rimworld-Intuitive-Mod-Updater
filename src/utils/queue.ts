@@ -204,10 +204,13 @@ export function queueReducer(
     }
 
     case 'REMOVE_ITEM': {
-      const remaining = state.items.filter((item) => item.id !== action.id);
-      const nextActive =
-        state.activeDownloadId === action.id ? null : state.activeDownloadId;
-      return promoteNextQueued(remaining, nextActive, false);
+      // Removing an item must never start the rest of the queue: the user asked
+      // for that one download to go away, not for the next one to begin.
+      return {
+        items: state.items.filter((item) => item.id !== action.id),
+        activeDownloadId:
+          state.activeDownloadId === action.id ? null : state.activeDownloadId,
+      };
     }
 
     case 'CLEAR_COMPLETED': {

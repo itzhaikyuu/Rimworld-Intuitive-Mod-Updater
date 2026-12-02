@@ -71,7 +71,7 @@
     "steamCmd": "SteamCMD Path",
     "rimWorldExe": "RimWorld Executable Path",
     "instanceBackend": "Instance Manager & Mod Sorter",
-    "autoProvision": "Add new downloads to my load order automatically",
+    "autoProvision": "Enable and sort new downloads automatically",
     "showCollabProjects": "Show FCP & ESCP collaboration mod tabs",
     "backupUpdatedMods": "Backup mods before updating",
     "autoDownloadDependencies": "Auto-download Workshop dependencies",

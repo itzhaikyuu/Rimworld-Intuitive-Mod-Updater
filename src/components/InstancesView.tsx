@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   GameInstance,
+  InstanceBackendMode,
   RimSortDetectionStatus,
   RimSortRegistrationStatus,
 } from '../types/mods';
@@ -34,6 +35,8 @@ interface InstancesViewProps {
   instances: GameInstance[];
   activeInstanceId: string;
   rimSortStatus?: RimSortDetectionStatus | null;
+  /** Which app owns instances; RimSort tools only apply when it is selected. */
+  instanceBackend?: InstanceBackendMode;
   onRefreshRimSort?: () => Promise<RimSortDetectionStatus | null>;
   onSyncInstanceToRimSort?: (id: string) => Promise<RimSortRegistrationStatus>;
   onChangeInstancesFolder: (folder: string) => Promise<void>;
@@ -89,6 +92,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   instances,
   activeInstanceId,
   rimSortStatus,
+  instanceBackend,
   onRefreshRimSort,
   onSyncInstanceToRimSort,
   onChangeInstancesFolder,
@@ -807,7 +811,9 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                         <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
                         Open Mods
                       </button>
-                      {rimSortStatus?.present && onSyncInstanceToRimSort && (
+                      {instanceBackend === 'rimsort' &&
+                        rimSortStatus?.present &&
+                        onSyncInstanceToRimSort && (
                         <button
                           type="button"
                           onClick={async () => {

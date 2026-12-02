@@ -71,7 +71,7 @@
     "steamCmd": "SteamCMD パス",
     "rimWorldExe": "RimWorld 実行ファイル",
     "instanceBackend": "インスタンス管理とMODソーター",
-    "autoProvision": "新しいダウンロードをロード順に自動で追加",
+    "autoProvision": "新しいダウンロードを自動で有効化して並べ替える",
     "showCollabProjects": "FCP と ESCP コラボ MOD タブを表示",
     "backupUpdatedMods": "更新前に MOD をバックアップ",
     "autoDownloadDependencies": "Workshop の依存 MOD を自動ダウンロード",
