@@ -61,6 +61,7 @@
     "nsis": {
       "artifactName": "RIMU Setup.${ext}",
       "oneClick": false,
+      "include": "build/installer.nsh",
       "allowToChangeInstallationDirectory": true,
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",

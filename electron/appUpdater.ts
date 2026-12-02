@@ -146,24 +146,38 @@ async function fetchLatestYml(): Promise<LatestYmlInfo | null> {
   }
 }
 
-const UPDATE_HELPER_NAME = 'rimu-update-run.cmd';
+const UPDATE_HELPER_NAME = 'rimu-update-run.vbs';
+const PORTABLE_HELPER_NAME = 'rimu-portable-update.vbs';
+/** Give up on the wait after this long rather than spinning forever. */
+const HELPER_MAX_WAIT_MS = 5 * 60 * 1000;
+
+function vbsString(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`;
+}
 
 /**
- * Batch lines that block until this process has ended.
+ * Windows Script Host lines that block until RIMU has ended.
  *
- * `timeout` refuses to run without a console, and the detached helpers have
- * none, so it returned at once and the loop spun without ever sleeping.
- * `ping` waits for real. `findstr` is the Windows tool; Git for Windows ships
- * a GNU `find` that could otherwise answer first.
+ * This used to be a generated .cmd. Every console program such a batch starts
+ * can open a terminal window on the user's desktop, and Windows reuses process
+ * ids, so a wait keyed on a bare PID could outlive the app and keep opening
+ * those windows forever. wscript.exe has no console to show, the image-name
+ * check ends the wait as soon as the PID belongs to something else, and the
+ * loop gives up after a few minutes instead of running until reboot.
  */
-function waitForExitLines(): string[] {
+function waitForRimuExitVbs(imageName: string): string[] {
   return [
-    ':wait',
-    `tasklist /FI "PID eq ${process.pid}" /NH 2>nul | findstr /C:"${process.pid}" >nul`,
-    'if not errorlevel 1 (',
-    '  ping -n 2 127.0.0.1 >nul',
-    '  goto wait',
-    ')',
+    'waited = 0',
+    'Do',
+    '  Set svc = GetObject("winmgmts:\\.\root\cimv2")',
+    // WQL wants single quotes around the image name; double quotes here would
+    // close the VBS string literal and break the whole script.
+    `  Set procs = svc.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE ProcessId=" & targetPid & " AND Name='${imageName.replace(/'/g, "''")}'")`,
+    '  If procs.Count = 0 Then Exit Do',
+    '  WScript.Sleep 500',
+    '  waited = waited + 500',
+    `  If waited >= ${HELPER_MAX_WAIT_MS} Then Exit Do`,
+    'Loop',
   ];
 }
 
@@ -189,13 +203,18 @@ async function launchInstaller(
   }
 
   const scriptPath = path.join(app.getPath('temp'), UPDATE_HELPER_NAME);
-  const quotedArgs = args.map((arg) => `"${arg}"`).join(' ');
+  const argText = args.join(' ');
   const script = [
-    '@echo off',
-    'setlocal',
-    ...waitForExitLines(),
-    `start "" "${installerPath}" ${quotedArgs}`,
-    'del "%~f0" >nul 2>&1',
+    'Option Explicit',
+    'Dim targetPid, installer, svc, procs, shell, fso, waited',
+    `targetPid = ${process.pid}`,
+    `installer = ${vbsString(installerPath)}`,
+    ...waitForRimuExitVbs(path.basename(process.execPath)),
+    'Set shell = CreateObject("WScript.Shell")',
+    `shell.Run """" & installer & """ ${argText}", 1, False`,
+    'On Error Resume Next',
+    'Set fso = CreateObject("Scripting.FileSystemObject")',
+    'fso.DeleteFile WScript.ScriptFullName, True',
   ].join('\r\n');
 
   try {
@@ -207,11 +226,11 @@ async function launchInstaller(
     };
   }
 
-  const helper = spawn(
-    process.env.ComSpec || 'cmd.exe',
-    ['/d', '/s', '/c', scriptPath],
-    { detached: true, stdio: 'ignore', windowsHide: true }
-  );
+  const helper = spawn('wscript.exe', ['//B', '//NoLogo', scriptPath], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
   helper.once('error', (err) => {
     console.error('[appUpdater] update helper did not start:', err.message);
   });
@@ -234,25 +253,34 @@ async function launchPortableReplace(newExePath: string): Promise<boolean> {
 
   const scriptPath = path.join(
     path.dirname(newExePath),
-    'rimu-portable-update.cmd'
+    PORTABLE_HELPER_NAME
   );
   const script = [
-    '@echo off',
-    'setlocal',
-    `set "TARGET=${target}"`,
-    `set "SOURCE=${newExePath}"`,
-    ...waitForExitLines(),
-    'copy /Y "%SOURCE%" "%TARGET%" >nul 2>&1',
-    'if errorlevel 1 (',
-    '  start "" "%SOURCE%"',
-    ') else (',
-    '  start "" "%TARGET%"',
-    ')',
-    'del "%~f0"',
+    'Option Explicit',
+    'Dim targetPid, sourcePath, targetPath, copied',
+    'Dim svc, procs, shell, fso, waited',
+    `targetPid = ${process.pid}`,
+    `sourcePath = ${vbsString(newExePath)}`,
+    `targetPath = ${vbsString(target)}`,
+    ...waitForRimuExitVbs(path.basename(process.execPath)),
+    'Set fso = CreateObject("Scripting.FileSystemObject")',
+    'copied = True',
+    'On Error Resume Next',
+    'fso.CopyFile sourcePath, targetPath, True',
+    'If Err.Number <> 0 Then copied = False',
+    'On Error GoTo 0',
+    'Set shell = CreateObject("WScript.Shell")',
+    'If copied Then',
+    '  shell.Run """" & targetPath & """", 1, False',
+    'Else',
+    '  shell.Run """" & sourcePath & """", 1, False',
+    'End If',
+    'On Error Resume Next',
+    'fso.DeleteFile WScript.ScriptFullName, True',
   ].join('\r\n');
 
   await fsp.writeFile(scriptPath, script, 'utf8');
-  const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', scriptPath], {
+  const child = spawn('wscript.exe', ['//B', '//NoLogo', scriptPath], {
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
