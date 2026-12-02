@@ -389,7 +389,11 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => onRemoveItem(item.id)}
-                      title="Remove from queue"
+                      title={
+                        item.status === 'Downloading'
+                          ? 'Cancel download'
+                          : 'Remove from queue'
+                      }
                       className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--bg-surface-elevated)] transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

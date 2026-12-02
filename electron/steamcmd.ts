@@ -60,16 +60,59 @@ const STEAMCMD_ZIP_URL =
  */
 const activeSteamCmdDownloads = new Map<string, ChildProcess>();
 
+/**
+ * Queue items the user has cancelled, whether or not a process was running.
+ *
+ * The map above only covers the seconds when SteamCMD is actually alive. An
+ * item can be cancelled while it waits for the SteamCMD lock, during the retry
+ * back-off, or just after Steam reports success — and in every one of those
+ * windows there is no child to kill. Recording the intent is what stops the
+ * retry loop from starting a fresh download and stops the staged copy from
+ * being installed after the user cancelled it.
+ */
+const cancelledDownloads = new Set<string>();
+
+/**
+ * Kills SteamCMD and anything it started.
+ *
+ * On Windows `child.kill()` only signals the process it was given, so a
+ * SteamCMD child can keep writing into the staging folder after the parent is
+ * gone; `taskkill /T` takes the whole tree.
+ */
+function killSteamCmdTree(child: ChildProcess): boolean {
+  const pid = child.pid;
+  if (!pid) return false;
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      }).unref();
+    } else {
+      child.kill('SIGKILL');
+    }
+    return true;
+  } catch {
+    try {
+      return child.kill();
+    } catch {
+      return false;
+    }
+  }
+}
+
+export function isWorkshopDownloadCancelled(queueItemId: string): boolean {
+  return cancelledDownloads.has(String(queueItemId ?? '').trim());
+}
+
 export function cancelWorkshopDownload(queueItemId: string): boolean {
   const key = String(queueItemId ?? '').trim();
+  if (!key) return false;
+  cancelledDownloads.add(key);
   const child = activeSteamCmdDownloads.get(key);
-  if (!child) return false;
+  if (!child) return true;
   activeSteamCmdDownloads.delete(key);
-  try {
-    return child.kill();
-  } catch {
-    return false;
-  }
+  return killSteamCmdTree(child);
 }
 
 export function getSteamCmdCandidatePaths(savedPath: string): string[] {
@@ -388,7 +431,7 @@ export async function runSteamCmdAutoSetup(
   }
 }
 
-export async function downloadWorkshopModWithSteamCmd(params: {
+async function runDownloadWithSteamCmd(params: {
   queueItemId: string;
   workshopId: string;
   targetFolder?: string;
@@ -524,6 +567,7 @@ export async function downloadWorkshopModWithSteamCmd(params: {
     outputLines: string[];
     sawSuccess: boolean;
     sawFailure: string;
+    cancelled: boolean;
   }> =>
     new Promise((resolve) => {
     const outputLines: string[] = [];
@@ -532,6 +576,19 @@ export async function downloadWorkshopModWithSteamCmd(params: {
     let sawFailure = '';
     let currentDownloadedBytes = 0;
     let currentTotalBytes = 0;
+
+    // Cancelled while this attempt was waiting for the SteamCMD lock: do not
+    // start a download nobody wants any more.
+    if (isWorkshopDownloadCancelled(queueItemId)) {
+      resolve({
+        code: null,
+        outputLines,
+        sawSuccess: false,
+        sawFailure: '',
+        cancelled: true,
+      });
+      return;
+    }
 
     const child = spawn(steamCmdExe, args, {
       cwd: path.dirname(steamCmdExe),
@@ -618,12 +675,19 @@ export async function downloadWorkshopModWithSteamCmd(params: {
         outputLines,
         sawSuccess,
         sawFailure,
+        cancelled: isWorkshopDownloadCancelled(queueItemId),
       });
     });
 
     child.on('close', (code) => {
       releaseSlot();
-      resolve({ code, outputLines, sawSuccess, sawFailure });
+      resolve({
+        code,
+        outputLines,
+        sawSuccess,
+        sawFailure,
+        cancelled: isWorkshopDownloadCancelled(queueItemId),
+      });
     });
   });
 
@@ -638,6 +702,9 @@ export async function downloadWorkshopModWithSteamCmd(params: {
     // hammering it twice a second.
     const retryDelays = [5000, 20000, 60000];
     for (const [index, delayMs] of retryDelays.entries()) {
+      // A cancelled item must not be retried: the kill already ended the run,
+      // and starting another SteamCMD would download what the user cancelled.
+      if (attempt.cancelled || isWorkshopDownloadCancelled(queueItemId)) break;
       // A SteamCMD binary that cannot be spawned will not start on a retry.
       if (attempt.errorMessage) break;
       if (attempt.sawSuccess && !attempt.sawFailure) break;
@@ -654,11 +721,23 @@ export async function downloadWorkshopModWithSteamCmd(params: {
         level: 'warn',
       });
       await new Promise((resolve) => setTimeout(resolve, delayMs));
+      // The pause is a long window for a cancel to arrive.
+      if (isWorkshopDownloadCancelled(queueItemId)) break;
       await resetStagingItem(stagingDir, expectedContentDir);
       attempt = await runAttempt();
     }
     return attempt;
   });
+
+  if (execResult.cancelled || isWorkshopDownloadCancelled(queueItemId)) {
+    await resetStagingItem(stagingDir, expectedContentDir);
+    return {
+      ok: false,
+      workshopId: cleanId,
+      cancelled: true,
+      error: 'Download cancelled.',
+    };
+  }
 
   if (execResult.errorMessage) {
     return {
@@ -693,6 +772,18 @@ export async function downloadWorkshopModWithSteamCmd(params: {
       ok: false,
       workshopId: cleanId,
       error: `Workshop item ${cleanId} downloaded, but it has no About/About.xml, so RimWorld would not load it as a mod. Nothing was changed.`,
+    };
+  }
+
+  // Cancelled after Steam finished but before anything was copied: the mod
+  // must not land in the Mods folder after the user asked it to stop.
+  if (isWorkshopDownloadCancelled(queueItemId)) {
+    await resetStagingItem(stagingDir, expectedContentDir);
+    return {
+      ok: false,
+      workshopId: cleanId,
+      cancelled: true,
+      error: 'Download cancelled.',
     };
   }
 
@@ -863,5 +954,27 @@ export async function downloadWorkshopModWithSteamCmd(params: {
       workshopId: cleanId,
       error: (err as Error).message,
     };
+  }
+}
+
+/**
+ * Download one Workshop item into the Mods folder, unless the user cancels it.
+ *
+ * The wrapper only forgets the cancellation flag. Every exit path, including
+ * the early ones above, has to leave the id clean, otherwise a later queue
+ * item that reuses the id would abort itself on a stale cancel.
+ */
+export async function downloadWorkshopModWithSteamCmd(params: {
+  queueItemId: string;
+  workshopId: string;
+  targetFolder?: string;
+  backupUpdatedMods?: boolean;
+  skipIfInstalled?: boolean;
+  onProgress: (event: SteamCmdDownloadProgressEvent) => void;
+}): Promise<SteamCmdDownloadResult> {
+  try {
+    return await runDownloadWithSteamCmd(params);
+  } finally {
+    cancelledDownloads.delete(String(params.queueItemId ?? '').trim());
   }
 }

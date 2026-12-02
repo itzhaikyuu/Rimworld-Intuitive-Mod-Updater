@@ -1579,7 +1579,15 @@ export default function App() {
           skipIfInstalled: Boolean(activeItem.isDependency),
         });
 
-        if (result.ok) {
+        if (result.cancelled) {
+          // The user removed this item while it was downloading. Main stopped
+          // SteamCMD and left nothing on disk, so this is not a failure.
+          appendQueueLog(
+            'info',
+            `Cancelled ${activeItem.name} (${activeItem.workshopId}).`
+          );
+          setStatusMessage(`Cancelled ${activeItem.name}.`);
+        } else if (result.ok) {
           // The folder rescan happens once the whole queue drains (see the
           // effect below): rescanning every mod after every item re-read the
           // entire Mods folder once per download.
@@ -2359,9 +2367,12 @@ export default function App() {
   };
 
   const handleRemoveQueueItem = (id: string) => {
-    // A queued item that is downloading owns a SteamCMD process. Removing it
-    // has to stop that process, or the mod still lands on disk afterwards.
-    if (activeDownloadId === id) {
+    // A downloading item owns a SteamCMD process. Removing it has to stop that
+    // process, or the mod still lands on disk afterwards. Checking the status
+    // as well covers the window where no process exists yet — the item is
+    // waiting for the SteamCMD lock or sitting in a retry pause.
+    const removing = queue.find((item) => item.id === id);
+    if (removing?.status === 'Downloading' || activeDownloadId === id) {
       void desktopApi.cancelWorkshopDownload(id).catch(() => {});
     }
     dispatchQueue({ type: 'REMOVE_ITEM', id });

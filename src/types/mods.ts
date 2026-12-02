@@ -397,6 +397,8 @@ export interface SteamCmdDownloadResult {
   aboutDependencies?: AboutDependency[];
   /** True when the mod was already installed and no download was needed. */
   skipped?: boolean;
+  /** The user cancelled this download, so nothing was installed. */
+  cancelled?: boolean;
   error?: string;
 }
 
