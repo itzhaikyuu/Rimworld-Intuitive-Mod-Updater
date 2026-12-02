@@ -1,7 +1,7 @@
 {
   "name": "rimworld-mod-updater",
   "private": true,
-  "version": "2.1.2",
+  "version": "2.2.0",
   "description": "RimWorld Mod Updater desktop application with multi-tab Steam Workshop browser, sequential SteamCMD queue, and silent Git FCP manager.",
   "author": "itzHaikyuu",
   "license": "AGPL-3.0-only",
@@ -24,7 +24,8 @@
     "e2e": "node scripts/e2e/run.mjs",
     "e2e:live": "node scripts/e2e/run-live.mjs",
     "clean": "node -e \"const fs=require('fs'); for (const d of ['dist','dist-electron','release']) fs.rmSync(d,{recursive:true,force:true});\"",
-    "lint": "tsc --noEmit && oxlint ."
+    "lint": "tsc --noEmit && oxlint .",
+    "i18n:check": "node scripts/i18n-check.mjs"
   },
   "build": {
     "appId": "com.rimworld.modupdater",

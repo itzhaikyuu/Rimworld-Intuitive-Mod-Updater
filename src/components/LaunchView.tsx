@@ -7,6 +7,7 @@ import {
 } from '../utils/launchOptions';
 import { readLaunchPrefs, writeLaunchPrefs } from '../utils/launchPrefs';
 import { desktopApi } from '../utils/desktopApi';
+import { useTranslation } from '../i18n';
 
 interface LaunchViewProps {
   exePath: string;
@@ -19,6 +20,7 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
   onOpenSettings,
   onLaunch,
 }) => {
+  const { t } = useTranslation();
   const initialPrefs = useMemo(() => readLaunchPrefs(), []);
   const [selected, setSelected] = useState<string[]>(initialPrefs.selected);
   const [width, setWidth] = useState(initialPrefs.width);
@@ -36,18 +38,27 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
     () =>
       desktopApi.onGameModSync((event) => {
         if (event.phase === 'scanning') {
-          setSyncNote('Checking which mods are missing from the game folder...');
+          setSyncNote(
+            t(
+              'launchView.syncScanning',
+              'Checking which mods are missing from the game folder...'
+            )
+          );
         } else if (event.phase === 'copying') {
           setSyncNote(
-            `Copying mods into the game folder: ${event.copied}/${event.total}${
-              event.current ? ` (${event.current})` : ''
-            }`
+            t('launchView.syncCopying', {
+              copied: event.copied,
+              total: event.total,
+              current: event.current ? ` (${event.current})` : '',
+            })
           );
         } else {
-          setSyncNote('Mods ready. Starting RimWorld...');
+          setSyncNote(
+            t('launchView.syncReady', 'Mods ready. Starting RimWorld...')
+          );
         }
       }),
-    []
+    [t]
   );
 
   const args = useMemo(
@@ -76,14 +87,18 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0">
               <h2 className="font-display text-[18px] font-semibold text-[var(--text-heading)]">
-                Launch RimWorld
+                {t('launchView.title', 'Launch RimWorld')}
               </h2>
               <p className="text-[12.5px] text-[var(--text-muted)] mt-1">
-                Starts the game with the options selected below. Mods are loaded
-                from your ModsConfig.xml exactly as RimWorld reads it.
+                {t(
+                  'launchView.subtitle',
+                  'Starts the game with the options selected below. Mods are loaded from your ModsConfig.xml exactly as RimWorld reads it.'
+                )}
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px] font-mono">
-                <span className="text-[var(--text-muted)]">Executable</span>
+                <span className="text-[var(--text-muted)]">
+                  {t('launchView.executable', 'Executable')}
+                </span>
                 <span
                   className={`min-w-0 max-w-xl truncate ${
                     canLaunch
@@ -91,7 +106,9 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
                       : 'text-[var(--status-warn)]'
                   }`}
                 >
-                  {canLaunch ? exePath : 'Not set yet'}
+                  {canLaunch
+                    ? exePath
+                    : t('launchView.notSet', 'Not set yet')}
                 </span>
                 <button
                   type="button"
@@ -99,7 +116,7 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
                 >
                   <Settings className="w-3 h-3" aria-hidden="true" />
-                  Change
+                  {t('launchView.change', 'Change')}
                 </button>
               </div>
             </div>
@@ -111,7 +128,9 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-semibold text-[var(--accent-fg)] shrink-0 transition-colors"
             >
               <Play className="w-4 h-4" aria-hidden="true" />
-              {launching ? 'Launching…' : 'Launch Game'}
+              {launching
+                ? t('launchView.launching', 'Launching…')
+                : t('launchView.launchGame', 'Launch Game')}
             </button>
           </div>
           {launching && syncNote && (
@@ -121,8 +140,10 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
           )}
           {!canLaunch && (
             <p className="mt-3 text-[12px] text-[var(--status-warn)]">
-              Set the RimWorld executable path in Settings (Settings → RimWorld
-              Executable) to enable launching.
+              {t(
+                'launchView.needsExe',
+                'Set the RimWorld executable path in Settings (Settings → RimWorld Executable) to enable launching.'
+              )}
             </p>
           )}
         </section>
@@ -131,10 +152,13 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
         <section className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-[13.5px] font-semibold text-[var(--text-heading)]">
-              Launch options
+              {t('launchView.optionsTitle', 'Launch options')}
             </h3>
             <span className="text-[11.5px] text-[var(--text-muted)]">
-              Hover an option for what it does
+              {t(
+                'launchView.optionsHint',
+                'Hover an option for what it does'
+              )}
             </span>
           </div>
 
@@ -180,7 +204,7 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
                         </span>
                         {option.recommended && (
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-[var(--status-ok)]/15 text-[var(--status-ok)]">
-                            Recommended
+                            {t('launchView.recommended', 'Recommended')}
                           </span>
                         )}
                       </span>
@@ -212,7 +236,7 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
                 htmlFor="launch-width"
                 className="text-[var(--text-muted)]"
               >
-                Width
+                {t('launchView.width', 'Width')}
               </label>
               <input
                 id="launch-width"
@@ -228,7 +252,7 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
                 htmlFor="launch-height"
                 className="text-[var(--text-muted)]"
               >
-                Height
+                {t('launchView.height', 'Height')}
               </label>
               <input
                 id="launch-height"
@@ -247,7 +271,7 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
         {/* Command preview */}
         <section className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
           <div className="text-[11.5px] font-mono text-[var(--accent)]">
-            Command preview
+            {t('launchView.commandPreview', 'Command preview')}
           </div>
           <code className="mt-1.5 block break-all font-mono text-[12px] text-[var(--text-secondary)]">
             {canLaunch ? exePath : 'RimWorld.exe'}

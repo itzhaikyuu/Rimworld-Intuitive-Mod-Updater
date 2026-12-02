@@ -12,6 +12,7 @@ import type {
   GithubModEntry,
   GithubRepoLookupResult,
 } from '../types/mods';
+import { useTranslation } from '../i18n';
 
 type InstallTab = 'github' | 'file';
 
@@ -27,15 +28,20 @@ const MAX_LOG_LINES = 80;
 
 const MODE_COPY: Record<
   InstallTab,
-  { title: string; subtitle: string }
+  { titleKey: string; title: string; subtitleKey: string; subtitle: string }
 > = {
   github: {
+    titleKey: 'modInstall.githubTitle',
     title: 'Install from GitHub',
+    subtitleKey: 'modInstall.githubSubtitle',
     subtitle: 'Clone a mod repository into the mods folder.',
   },
   file: {
+    titleKey: 'modInstall.fileTitle',
     title: 'Install from file',
-    subtitle: 'Copy a .zip archive or an unpacked folder into the mods folder.',
+    subtitleKey: 'modInstall.fileSubtitle',
+    subtitle:
+      'Copy a .zip archive or an unpacked folder into the mods folder.',
   },
 };
 
@@ -51,6 +57,7 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
   onClose,
   onInstalled,
 }) => {
+  const { t } = useTranslation();
   const [githubInput, setGithubInput] = useState('');
   const [lookup, setLookup] = useState<GithubRepoLookupResult | null>(null);
   const [checking, setChecking] = useState(false);
@@ -141,14 +148,19 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
     try {
       const res = await api.installGithubMod(githubInput.trim());
       if (res.ok) {
-        const text = `${res.name || res.folder} installed from GitHub.`;
+        const text = t('modInstall.installedFromGithubMessage', {
+          name: res.name || res.folder,
+        });
         setMessage({ ok: true, text });
         setLookup(null);
         setGithubInput('');
         onInstalledRef.current(text);
         await refreshGitMods();
       } else {
-        setMessage({ ok: false, text: res.error || 'Install failed.' });
+        setMessage({
+          ok: false,
+          text: res.error || t('modInstall.installFailed'),
+        });
       }
     } catch (err) {
       setMessage({ ok: false, text: (err as Error).message });
@@ -165,11 +177,14 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
     try {
       const res = await api.updateGithubMod(folder);
       if (res.ok) {
-        const text = `${folder} updated.`;
+        const text = t('modInstall.updatedMessage', { folder });
         setMessage({ ok: true, text });
         onInstalledRef.current(text);
       } else {
-        setMessage({ ok: false, text: res.error || 'Update failed.' });
+        setMessage({
+          ok: false,
+          text: res.error || t('modInstall.updateFailed'),
+        });
       }
     } catch (err) {
       setMessage({ ok: false, text: (err as Error).message });
@@ -216,9 +231,10 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
           ? await api.installLocalModArchive(source, options)
           : await api.installLocalModFolder(source, options);
       if (res.ok) {
-        const text = `${res.name || res.folder} installed${
-          res.replaced ? ' (previous version backed up)' : ''
-        }.`;
+        const name = res.name || res.folder;
+        const text = res.replaced
+          ? t('modInstall.installedWithBackupMessage', { name })
+          : t('modInstall.installedMessage', { name });
         setMessage({ ok: true, text });
         setArchivePath('');
         setFolderPath('');
@@ -227,7 +243,10 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
         // Nothing has been written yet; the user has to confirm the overwrite.
         setPendingReplace({ kind, source, folder: res.folder });
       } else {
-        setMessage({ ok: false, text: res.error || 'Install failed.' });
+        setMessage({
+          ok: false,
+          text: res.error || t('modInstall.installFailed'),
+        });
       }
     } catch (err) {
       setMessage({ ok: false, text: (err as Error).message });
@@ -242,17 +261,21 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3">
           <div className="min-w-0">
             <h2 className="text-[14.5px] font-semibold text-[var(--text-heading)]">
-              {MODE_COPY[initialTab].title}
+              {t(MODE_COPY[initialTab].titleKey, MODE_COPY[initialTab].title)}
             </h2>
             <p className="break-words text-[11.5px] text-[var(--text-muted)]">
-              {MODE_COPY[initialTab].subtitle} Into{' '}
+              {t(
+                MODE_COPY[initialTab].subtitleKey,
+                MODE_COPY[initialTab].subtitle
+              )}{' '}
+              {t('modInstall.into')}{' '}
               <span className="font-mono break-all">{modsFolderPath}</span>
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={t('settings.close')}
             className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" />
@@ -263,9 +286,11 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
           {initialTab === 'github' && (
             <>
               <p className="text-[12px] text-[var(--text-secondary)]">
-                Paste a repository link or <code>owner/repo</code>. RIMU clones
-                the default branch and checks that the repository contains{' '}
-                <code>About/About.xml</code> before installing it.
+                {t('modInstall.githubHelpStart')}{' '}
+                <code>owner/repo</code>
+                {t('modInstall.githubHelpMiddle')}{' '}
+                <code>About/About.xml</code>{' '}
+                {t('modInstall.githubHelpEnd')}
               </p>
               <div className="flex items-center gap-2">
                 <input
@@ -290,7 +315,7 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
                   ) : (
                     <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
-                  Check
+                  {t('modInstall.check')}
                 </button>
                 <button
                   type="button"
@@ -298,7 +323,7 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
                   disabled={!githubInput.trim() || busy}
                   className="inline-flex items-center gap-1.5 rounded bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                 >
-                  {busy ? 'Installing…' : 'Install'}
+                  {busy ? t('modInstall.installing') : t('fcp.install')}
                 </button>
               </div>
 
@@ -308,7 +333,7 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
                     {lookup.repo.fullName}
                     {lookup.repo.archived && (
                       <span className="ml-2 rounded bg-[var(--status-warn)]/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--status-warn)]">
-                        Archived
+                        {t('modInstall.archived')}
                       </span>
                     )}
                   </div>
@@ -318,8 +343,10 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
                     </p>
                   )}
                   <p className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
-                    branch {lookup.repo.defaultBranch} · ~
-                    {(lookup.repo.sizeKb / 1024).toFixed(1)} MB
+                    {t('modInstall.branchSize', {
+                      branch: lookup.repo.defaultBranch,
+                      size: (lookup.repo.sizeKb / 1024).toFixed(1),
+                    })}
                   </p>
                 </div>
               )}
@@ -332,7 +359,7 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
               {gitMods.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="text-[11.5px] font-semibold text-[var(--text-muted)]">
-                    Installed from GitHub
+                    {t('modInstall.installedFromGithub')}
                   </div>
                   {gitMods.map((mod) => (
                     <div
@@ -358,7 +385,7 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
                         ) : (
                           <RefreshCw className="h-3 w-3" aria-hidden="true" />
                         )}
-                        Update
+                        {t('updater.update')}
                       </button>
                     </div>
                   ))}
@@ -370,8 +397,8 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
           {initialTab === 'file' && (
             <>
               <p className="text-[12px] text-[var(--text-secondary)]">
-                Install a mod from a <code>.zip</code> archive or an unpacked
-                folder. The archive must contain <code>About/About.xml</code>.
+                {t('modInstall.fileHelpStart')} <code>.zip</code>{' '}
+                {t('modInstall.fileHelpMiddle')} <code>About/About.xml</code>.
               </p>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -381,7 +408,7 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
                   className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)]"
                 >
                   <FileArchive className="h-3.5 w-3.5" aria-hidden="true" />
-                  Choose .zip
+                  {t('modInstall.chooseZip')}
                 </button>
                 <button
                   type="button"
@@ -389,10 +416,10 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
                   disabled={!archivePath || busy}
                   className="inline-flex items-center gap-1.5 rounded bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                 >
-                  Install archive
+                  {t('modInstall.installArchive')}
                 </button>
                 <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--text-muted)]">
-                  {archivePath || 'No archive selected'}
+                  {archivePath || t('modInstall.noArchiveSelected')}
                 </span>
               </div>
 
@@ -403,7 +430,7 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
                   className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)]"
                 >
                   <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                  Choose folder
+                  {t('modInstall.chooseFolder')}
                 </button>
                 <button
                   type="button"
@@ -411,10 +438,10 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
                   disabled={!folderPath || busy}
                   className="inline-flex items-center gap-1.5 rounded bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                 >
-                  Install folder
+                  {t('modInstall.installFolder')}
                 </button>
                 <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--text-muted)]">
-                  {folderPath || 'No folder selected'}
+                  {folderPath || t('modInstall.noFolderSelected')}
                 </span>
               </div>
             </>
@@ -423,13 +450,12 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
           {pendingReplace && (
             <div className="space-y-1.5 rounded border border-[var(--status-warn)]/60 bg-[var(--status-warn)]/10 px-3 py-2.5">
               <p className="text-[12px] font-semibold text-[var(--text-heading)]">
-                Replace &ldquo;{pendingReplace.folder}&rdquo;?
+                {t('modInstall.replaceTitle', {
+                  folder: pendingReplace.folder,
+                })}
               </p>
               <p className="text-[11.5px] leading-snug text-[var(--text-secondary)]">
-                A folder with that name is already installed. Replacing it
-                copies the current version to RIMU&apos;s backups first — unless
-                &ldquo;Back up updated mods&rdquo; is turned off in Settings, in
-                which case the old folder is deleted.
+                {t('modInstall.replaceBody')}
               </p>
               <div className="flex items-center gap-1.5">
                 <button
@@ -444,14 +470,14 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
                   }
                   className="rounded bg-[var(--status-warn)] px-2.5 py-1 text-[11.5px] font-semibold text-black hover:opacity-90 disabled:opacity-50"
                 >
-                  Replace mod
+                  {t('modInstall.replaceAction')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setPendingReplace(null)}
                   className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                 >
-                  Cancel
+                  {t('fcp.cancel')}
                 </button>
               </div>
             </div>
@@ -480,7 +506,7 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
             onClick={onClose}
             className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
           >
-            Close
+            {t('settings.close')}
           </button>
         </div>
       </div>

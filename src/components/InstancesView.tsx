@@ -109,6 +109,15 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   onImportModpack,
 }) => {
   const { t } = useTranslation();
+  /** Resolves a key with an English fallback, then fills `{{placeholders}}`. */
+  const withParams = (
+    key: string,
+    fallback: string,
+    params: Record<string, string | number>
+  ): string =>
+    t(key, fallback).replace(/\{\{(\w+)\}\}/g, (whole, name: string) =>
+      params[name] === undefined ? whole : String(params[name])
+    );
   const [folderDraft, setFolderDraft] = useState(instancesFolder);
   const [savingFolder, setSavingFolder] = useState(false);
 
@@ -141,9 +150,25 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   ) => {
     const name = targetInstance?.name ?? entry.instanceName;
     const replaces = name
-      ? `This replaces the current mods and saves of "${name}".`
-      : 'That instance no longer exists, so a new instance is created from this backup.';
-    if (name && !window.confirm(`Restore "${entry.backupName}"?\n\n${replaces}`)) {
+      ? withParams(
+          'instances.restoreReplacesMods',
+          `This replaces the current mods and saves of "${name}".`,
+          { name }
+        )
+      : t(
+          'instances.restoreNewInstance',
+          'That instance no longer exists, so a new instance is created from this backup.'
+        );
+    if (
+      name &&
+      !window.confirm(
+        withParams(
+          'instances.restoreConfirm',
+          `Restore "${entry.backupName}"?\n\n${replaces}`,
+          { name: entry.backupName, warning: replaces }
+        )
+      )
+    ) {
       return;
     }
     setRestoringPath(entry.path);
@@ -286,7 +311,9 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) {
-      setErrorMsg('Instance name is required.');
+      setErrorMsg(
+        t('instances.nameRequired', 'Instance name is required.')
+      );
       return;
     }
     setSubmitting(true);
@@ -330,11 +357,17 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           />
           <div>
             <h1 className="font-display text-[14.5px] font-semibold text-[var(--text-heading)]">
-              Game Instances ({instances.length})
+              {withParams(
+                'instances.title',
+                `Game Instances (${instances.length})`,
+                { count: instances.length }
+              )}
             </h1>
             <p className="text-[11.5px] text-[var(--text-muted)]">
-              Select an active instance to link its Mods folder and ModsConfig.xml
-              across Updater, Downloader, Installed Mods, FCP, and ESCP.
+              {t(
+                'instances.subtitle',
+                'Select an active instance to link its Mods folder and ModsConfig.xml across Updater, Downloader, Installed Mods, FCP, and ESCP.'
+              )}
             </p>
           </div>
         </div>
@@ -343,28 +376,37 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           <button
             type="button"
             onClick={() => setCleanupOpen(true)}
-            title="Move mods in the game folder that no instance loads into RIMU's removed-mods folder"
+            title={t(
+              'instances.unusedModsHint',
+              "Move mods in the game folder that no instance loads into RIMU's removed-mods folder"
+            )}
             className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            Unused mods…
+            {t('instances.unusedMods', 'Unused mods…')}
           </button>
           {onImportModpack && (
             <button
               type="button"
               onClick={onImportModpack}
-              title="Install a .rimu-modpack file as a new instance"
+              title={t(
+                'instances.importModpackHint',
+                'Install a .rimu-modpack file as a new instance'
+              )}
               className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
             >
               <PackageOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              Import modpack…
+              {t('instances.importModpack', 'Import modpack…')}
             </button>
           )}
           <button
             type="button"
             disabled={busyAction !== null}
             onClick={openBackups}
-            title="Create a new instance from a .zip backup of an instance"
+            title={t(
+              'instances.restoreBackupHint',
+              'Create a new instance from a .zip backup of an instance'
+            )}
             className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors disabled:opacity-50"
           >
             {busyAction === 'restore' ? (
@@ -372,16 +414,19 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
             ) : (
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            {busyLabel('restore', 'Restore backup…')}
+            {busyLabel('restore', t('instances.restoreBackup', 'Restore backup…'))}
           </button>
           <button
             type="button"
             onClick={() => void runBusy('openBackups', onOpenBackupsFolder)}
-            title="Open the folder where instance backups are stored"
+            title={t(
+              'instances.openBackupsFolderHint',
+              'Open the folder where instance backups are stored'
+            )}
             className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
           >
             <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-            Backups
+            {t('instances.backups', 'Backups')}
           </button>
           <button
             type="button"
@@ -397,7 +442,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
       {/* Instances Save Folder Bar */}
       <div className="px-4 lg:px-6 py-3 bg-[var(--bg-inset)] border-b border-[var(--border-subtle)] flex flex-wrap items-center gap-2.5">
         <span className="text-[12px] font-medium text-[var(--text-muted)] shrink-0">
-          Instances Folder:
+          {t('instances.folderLabel', 'Instances Folder:')}
         </span>
         <input
           type="text"
@@ -411,7 +456,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           disabled={savingFolder}
           className="px-3 py-1 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-primary)] disabled:opacity-50"
         >
-          Browse...
+          {t('instances.browseDots', 'Browse...')}
         </button>
         {folderDraft.trim() !== instancesFolder && (
           <button
@@ -420,7 +465,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
             disabled={savingFolder}
             className="px-3 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12px] font-semibold text-[var(--accent-fg)] disabled:opacity-50"
           >
-            Save Folder
+            {t('instances.saveFolder', 'Save Folder')}
           </button>
         )}
         <button
@@ -429,7 +474,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
         >
           <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-          Open
+          {t('instances.open', 'Open')}
         </button>
       </div>
 
@@ -437,7 +482,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
         <div className="mx-4 lg:mx-6 mt-4 p-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-[13.5px] font-semibold text-[var(--text-heading)]">
-              Instance backups
+              {t('instances.backupsTitle', 'Instance backups')}
             </h2>
             <div className="flex items-center gap-2">
               <button
@@ -446,19 +491,21 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                 disabled={backupsLoading}
                 className="px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] text-[var(--text-primary)] disabled:opacity-50"
               >
-                {backupsLoading ? 'Loading…' : 'Refresh'}
+                {backupsLoading
+                  ? t('instances.loading', 'Loading…')
+                  : t('instances.refresh', 'Refresh')}
               </button>
               <button
                 type="button"
                 onClick={() => void onOpenBackupsFolder()}
                 className="px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] text-[var(--text-primary)]"
               >
-                Open folder
+                {t('instances.openFolder', 'Open folder')}
               </button>
               <button
                 type="button"
                 onClick={() => setBackupsOpen(false)}
-                aria-label="Close backups"
+                aria-label={t('instances.closeBackups', 'Close backups')}
                 className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -468,8 +515,10 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
 
           {backups.length === 0 && !backupsLoading ? (
             <p className="text-[12px] text-[var(--text-muted)]">
-              No backups yet. Use “Back up” on an instance to create one, or
-              restore an archive from somewhere else.
+              {t(
+                'instances.noBackups',
+                'No backups yet. Use “Back up” on an instance to create one, or restore an archive from somewhere else.'
+              )}
             </p>
           ) : (
             <div className="divide-y divide-[var(--border-subtle)]">
@@ -486,8 +535,13 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                       {new Date(entry.createdAt).toLocaleString()} ·{' '}
                       {entry.sizeMb} MB ·{' '}
                       {entry.instanceName
-                        ? `restores “${entry.instanceName}”`
-                        : 'its instance is gone, so this creates a new one'}
+                        ? t('instances.restoresInstance', {
+                            name: entry.instanceName,
+                          })
+                        : t(
+                            'instances.instanceGone',
+                            'its instance is gone, so this creates a new one'
+                          )}
                     </div>
                   </div>
                   <button
@@ -501,7 +555,9 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                     ) : (
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    {entry.instanceName ? 'Restore' : 'Restore as new'}
+                    {entry.instanceName
+                      ? t('instances.restore', 'Restore')
+                      : t('instances.restoreAsNew', 'Restore as new')}
                   </button>
                 </div>
               ))}
@@ -510,14 +566,17 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2">
             <p className="break-words text-[11px] text-[var(--text-muted)]">
-              Restoring into an instance replaces its current mods and saves.
+              {t(
+                'instances.restoreWarning',
+                'Restoring into an instance replaces its current mods and saves.'
+              )}
             </p>
             <button
               type="button"
               onClick={() => void onRestoreInstanceBackup()}
               className="text-[11.5px] underline text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             >
-              Restore from a .zip file…
+              {t('instances.restoreFromZip', 'Restore from a .zip file…')}
             </button>
           </div>
         </div>
@@ -537,13 +596,15 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
         >
           <div className="flex items-center justify-between">
             <h2 className="font-display text-[13.5px] font-semibold text-[var(--text-heading)]">
-              {editingId ? 'Edit Instance' : 'Create New Instance'}
+              {editingId
+                ? t('instances.editTitle', 'Edit Instance')
+                : t('instances.createTitle', 'Create New Instance')}
             </h2>
             <button
               type="button"
               onClick={() => setFormOpen(false)}
               className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              aria-label="Close form"
+              aria-label={t('instances.closeForm', 'Close form')}
             >
               <X className="w-4 h-4" />
             </button>
@@ -552,21 +613,24 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label className="block text-[12px] font-medium text-[var(--text-primary)] mb-1">
-                Instance Name *
+                {t('instances.nameLabel', 'Instance Name *')}
               </label>
               <input
                 type="text"
                 required
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="e.g. Fallout Mojave 1.5, Medieval Run"
+                placeholder={t(
+                  'instances.namePlaceholder',
+                  'e.g. Fallout Mojave 1.5, Medieval Run'
+                )}
                 className="w-full px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-strong)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
 
             <div>
               <label className="block text-[12px] font-medium text-[var(--text-primary)] mb-1">
-                Description (optional)
+                {t('instances.descriptionLabel', 'Description (optional)')}
               </label>
               <input
                 type="text"
@@ -574,14 +638,20 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                 onChange={(e) =>
                   setForm({ ...form, description: e.target.value })
                 }
-                placeholder="Modpack notes or RimWorld version"
+                placeholder={t(
+                  'instances.descriptionPlaceholder',
+                  'Modpack notes or RimWorld version'
+                )}
                 className="w-full px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-strong)] text-[13px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
 
             <div>
               <label className="block text-[12px] font-medium text-[var(--text-primary)] mb-1">
-                Mods Folder Path (leave blank for default inside Instances folder)
+                {t(
+                  'instances.modsFolderLabel',
+                  'Mods Folder Path (leave blank for default inside Instances folder)'
+                )}
               </label>
               <div className="flex items-center gap-2">
                 <input
@@ -590,7 +660,10 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                   onChange={(e) =>
                     setForm({ ...form, modsFolderPath: e.target.value })
                   }
-                  placeholder="Auto: <Instances Folder>/<Name>/Mods"
+                  placeholder={t(
+                    'instances.modsFolderPlaceholder',
+                    'Auto: <Instances Folder>/<Name>/Mods'
+                  )}
                   className="flex-1 px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-strong)] font-mono text-[12px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 />
                 <button
@@ -605,14 +678,14 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                   }}
                   className="px-3 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
                 >
-                  Browse
+                  {t('instances.browse', 'Browse')}
                 </button>
               </div>
             </div>
 
             <div>
               <label className="block text-[12px] font-medium text-[var(--text-primary)] mb-1">
-                ModsConfig.xml Path (optional)
+                {t('instances.modsConfigLabel', 'ModsConfig.xml Path (optional)')}
               </label>
               <div className="flex items-center gap-2">
                 <input
@@ -621,7 +694,10 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                   onChange={(e) =>
                     setForm({ ...form, modsConfigPath: e.target.value })
                   }
-                  placeholder="Auto-detect default ModsConfig.xml"
+                  placeholder={t(
+                    'instances.modsConfigPlaceholder',
+                    'Auto-detect default ModsConfig.xml'
+                  )}
                   className="flex-1 px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-strong)] font-mono text-[12px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 />
                 <button
@@ -636,7 +712,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                   }}
                   className="px-3 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
                 >
-                  Browse
+                  {t('instances.browse', 'Browse')}
                 </button>
               </div>
             </div>
@@ -648,7 +724,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
               onClick={() => setFormOpen(false)}
               className="px-3.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12.5px] text-[var(--text-primary)]"
             >
-              Cancel
+              {t('instances.cancel', 'Cancel')}
             </button>
             <button
               type="submit"
@@ -656,10 +732,10 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
               className="px-4 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12.5px] font-semibold text-[var(--accent-fg)] disabled:opacity-50"
             >
               {submitting
-                ? 'Saving...'
+                ? t('instances.saving', 'Saving...')
                 : editingId
-                  ? 'Save Changes'
-                  : 'Create Instance'}
+                  ? t('instances.saveChanges', 'Save Changes')
+                  : t('instances.create', 'Create Instance')}
             </button>
           </div>
         </form>
@@ -670,11 +746,13 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
         {instances.length === 0 ? (
           <div className="py-16 text-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6">
             <p className="text-[14px] font-medium text-[var(--text-heading)]">
-              No instances created yet
+              {t('instances.emptyTitle', 'No instances created yet')}
             </p>
             <p className="text-[12.5px] text-[var(--text-muted)] mt-1">
-              Create your first RimWorld instance to manage separate mod lists
-              and Mods folders.
+              {t(
+                'instances.emptyBody',
+                'Create your first RimWorld instance to manage separate mod lists and Mods folders.'
+              )}
             </p>
             <button
               type="button"
@@ -682,7 +760,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
               className="mt-4 inline-flex items-center gap-1.5 px-4 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12.5px] font-semibold text-[var(--accent-fg)]"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
-              Create First Instance
+              {t('instances.createFirst', 'Create First Instance')}
             </button>
           </div>
         ) : (
@@ -711,7 +789,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                               className="w-3 h-3"
                               aria-hidden="true"
                             />
-                            Active Instance
+                            {t('instances.activeInstance', 'Active Instance')}
                           </span>
                         )}
                       </div>
@@ -725,13 +803,28 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
 
                     <div className="pt-1 space-y-1 text-[11.5px] text-[var(--text-muted)]">
                       <div className="font-mono truncate" title={inst.modsFolderPath}>
-                        Mods: {inst.modsFolderPath}
+                        {withParams(
+                          'instances.modsPath',
+                          `Mods: ${inst.modsFolderPath}`,
+                          { path: inst.modsFolderPath }
+                        )}
                       </div>
                       <div
                         className="font-mono truncate"
-                        title={inst.modsConfigPath || 'Auto-detect'}
+                        title={
+                          inst.modsConfigPath ||
+                          t('instances.autoDetect', 'Auto-detect')
+                        }
                       >
-                        ModsConfig: {inst.modsConfigPath || 'Auto-detect'}
+                        {withParams(
+                          'instances.modsConfigPath',
+                          `ModsConfig: ${inst.modsConfigPath || 'Auto-detect'}`,
+                          {
+                            path:
+                              inst.modsConfigPath ||
+                              t('instances.autoDetect', 'Auto-detect'),
+                          }
+                        )}
                       </div>
                     </div>
                   </div>
@@ -739,12 +832,22 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                                     {confirmDeleteId === inst.id && (
                     <div className="space-y-2 rounded-md border border-[var(--status-err)]/40 bg-[var(--status-err)]/5 px-3 py-2.5">
                       <p className="break-words text-[12px] font-semibold text-[var(--text-heading)]">
-                        Remove &ldquo;{inst.name}&rdquo; from RIMU?
+                        {withParams(
+                          'instances.removeConfirm',
+                          `Remove “${inst.name}” from RIMU?`,
+                          { name: inst.name }
+                        )}
                       </p>
                       <p className="text-[11.5px] leading-snug text-[var(--text-secondary)]">
                         {isolated
-                          ? 'This unregisters the instance. Its folder stays on disk unless you tick the box below.'
-                          : 'This unregisters the instance. Its mods folder is shared, so nothing on disk changes.'}
+                          ? t(
+                              'instances.removeIsolated',
+                              'This unregisters the instance. Its folder stays on disk unless you tick the box below.'
+                            )
+                          : t(
+                              'instances.removeShared',
+                              'This unregisters the instance. Its mods folder is shared, so nothing on disk changes.'
+                            )}
                       </p>
                       {isolated && (
                         <label className="flex items-start gap-2 text-[11.5px] leading-snug text-[var(--text-primary)]">
@@ -755,8 +858,10 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                             className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--status-err)]"
                           />
                           <span>
-                            Also delete this folder and everything in it (mods,
-                            ModsConfig, saves). This cannot be undone.
+                            {t(
+                              'instances.deleteFolderWarning',
+                              'Also delete this folder and everything in it (mods, ModsConfig, saves). This cannot be undone.'
+                            )}
                             <code className="mt-0.5 block break-all font-mono text-[10.5px] text-[var(--status-err)]">
                               {instanceRootOf(inst.modsFolderPath)}
                             </code>
@@ -774,7 +879,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                           }}
                           className="rounded bg-[var(--status-err)] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:opacity-90"
                         >
-                          Remove instance
+                          {t('instances.removeInstance', 'Remove instance')}
                         </button>
                         <button
                           type="button"
@@ -784,7 +889,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                           }}
                           className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
                         >
-                          Cancel
+                          {t('instances.cancel', 'Cancel')}
                         </button>
                       </div>
                     </div>
@@ -798,7 +903,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                           onClick={() => onSelectActiveInstance(inst.id)}
                           className="px-3 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12px] font-semibold text-[var(--accent-fg)]"
                         >
-                          Use Instance
+                          {t('instances.useInstance', 'Use Instance')}
                         </button>
                       )}
                       <button
@@ -809,7 +914,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
                       >
                         <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                        Open Mods
+                        {t('instances.openMods', 'Open Mods')}
                       </button>
                       {instanceBackend === 'rimsort' &&
                         rimSortStatus?.present &&
@@ -845,21 +950,27 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onCopyMods(inst)}
-                        title="Copy selected mods from another instance into this one"
+                        title={t(
+                          'instances.copyModsHint',
+                          'Copy selected mods from another instance into this one'
+                        )}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
                       >
                         <PackagePlus className="w-3 h-3" aria-hidden="true" />
-                        Copy mods
+                        {t('instances.copyMods', 'Copy mods')}
                       </button>
                       {onExportModpack && (
                         <button
                           type="button"
                           onClick={() => onExportModpack(inst)}
-                          title="Save this instance's mod list and load order as a .rimu-modpack file"
+                          title={t(
+                            'instances.exportModpackHint',
+                            "Save this instance's mod list and load order as a .rimu-modpack file"
+                          )}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
                         >
                           <FileDown className="w-3 h-3" aria-hidden="true" />
-                          Export modpack
+                          {t('instances.exportModpack', 'Export modpack')}
                         </button>
                       )}
                       <button
@@ -870,7 +981,10 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                             onCloneInstance(inst.id)
                           )
                         }
-                        title="Copy this instance (mods and config) into a new instance"
+                        title={t(
+                          'instances.cloneHint',
+                          'Copy this instance (mods and config) into a new instance'
+                        )}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)] disabled:opacity-50"
                       >
                         {busyAction === `clone:${inst.id}` ? (
@@ -878,7 +992,10 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                         ) : (
                           <Copy className="w-3 h-3" aria-hidden="true" />
                         )}
-                        {busyLabel(`clone:${inst.id}`, 'Clone')}
+                        {busyLabel(
+                          `clone:${inst.id}`,
+                          t('instances.clone', 'Clone')
+                        )}
                       </button>
                       <button
                         type="button"
@@ -888,7 +1005,10 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                             onBackupInstance(inst.id)
                           )
                         }
-                        title="Save this instance as a .zip in the backups folder"
+                        title={t(
+                          'instances.backupHint',
+                          'Save this instance as a .zip in the backups folder'
+                        )}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)] disabled:opacity-50"
                       >
                         {busyAction === `backup:${inst.id}` ? (
@@ -896,7 +1016,10 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                         ) : (
                           <Archive className="w-3 h-3" aria-hidden="true" />
                         )}
-                        {busyLabel(`backup:${inst.id}`, 'Backup')}
+                        {busyLabel(
+                          `backup:${inst.id}`,
+                          t('instances.backup', 'Backup')
+                        )}
                       </button>
                       <div className="relative">
                         <button
@@ -908,7 +1031,10 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                             setRestoreFor(next);
                             if (next) void loadBackups();
                           }}
-                          title="Restore this instance from one of its backups"
+                          title={t(
+                            'instances.restoreInstanceHint',
+                            'Restore this instance from one of its backups'
+                          )}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)] disabled:opacity-50"
                         >
                           {restoringPath ? (
@@ -916,17 +1042,20 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                           ) : (
                             <RotateCcw className="w-3 h-3" aria-hidden="true" />
                           )}
-                          Restore
+                          {t('instances.restore', 'Restore')}
                         </button>
                         {restoreFor === inst.id && (
                           <div className="absolute right-0 z-20 mt-1 w-72 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] p-1 shadow-xl">
                             {backupsLoading ? (
                               <p className="px-2 py-1.5 text-[11.5px] text-[var(--text-muted)]">
-                                Reading backups…
+                                {t('instances.readingBackups', 'Reading backups…')}
                               </p>
                             ) : backupsForInstance(inst).length === 0 ? (
                               <p className="px-2 py-1.5 text-[11.5px] text-[var(--text-muted)]">
-                                No backups of this instance yet.
+                                {t(
+                                  'instances.noInstanceBackups',
+                                  'No backups of this instance yet.'
+                                )}
                               </p>
                             ) : (
                               backupsForInstance(inst).map((entry) => (
@@ -957,7 +1086,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                                 }}
                                 className="block w-full rounded px-2 py-1 text-left text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                               >
-                                All backups…
+                                {t('instances.allBackups', 'All backups…')}
                               </button>
                             </div>
                           </div>
@@ -969,7 +1098,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
                       >
                         <Pencil className="w-3 h-3" aria-hidden="true" />
-                        Edit
+                        {t('instances.edit', 'Edit')}
                       </button>
                       </div>
                       <button
@@ -981,7 +1110,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                         className="inline-flex items-center gap-1 rounded border border-[var(--danger)]/30 bg-[var(--danger-muted)] px-2.5 py-1 text-[12px] text-[var(--danger)] hover:bg-[var(--danger)]/20"
                       >
                         <Trash2 className="w-3 h-3" aria-hidden="true" />
-                        Remove
+                        {t('instances.remove', 'Remove')}
                       </button>
                     </div>
 

@@ -61,14 +61,35 @@ type SettingsSectionId =
 const SETTINGS_SECTIONS: {
   id: SettingsSectionId;
   label: string;
+  labelKey: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: 'general', label: 'General', icon: SlidersHorizontal },
-  { id: 'paths', label: 'Paths', icon: Folder },
-  { id: 'instances', label: 'Instances', icon: Layers },
-  { id: 'appearance', label: 'Appearance', icon: Palette },
-  { id: 'advanced', label: 'Advanced', icon: KeyRound },
-  { id: 'about', label: 'About', icon: Info },
+  {
+    id: 'general',
+    label: 'General',
+    labelKey: 'settings.sectionGeneral',
+    icon: SlidersHorizontal,
+  },
+  { id: 'paths', label: 'Paths', labelKey: 'settings.sectionPaths', icon: Folder },
+  {
+    id: 'instances',
+    label: 'Instances',
+    labelKey: 'settings.sectionInstances',
+    icon: Layers,
+  },
+  {
+    id: 'appearance',
+    label: 'Appearance',
+    labelKey: 'settings.sectionAppearance',
+    icon: Palette,
+  },
+  {
+    id: 'advanced',
+    label: 'Advanced',
+    labelKey: 'settings.sectionAdvanced',
+    icon: KeyRound,
+  },
+  { id: 'about', label: 'About', labelKey: 'settings.sectionAbout', icon: Info },
 ];
 
 /**
@@ -82,6 +103,7 @@ const ColorRow: React.FC<{
   fallback: string;
   onChange: (value: string | null) => void;
 }> = ({ label, hint, value, fallback, onChange }) => {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState(value ?? '');
 
   useEffect(() => {
@@ -103,7 +125,7 @@ const ColorRow: React.FC<{
           type="color"
           value={value ?? fallback}
           onChange={(e) => onChange(normalizeHex(e.target.value))}
-          aria-label={`${label} color`}
+          aria-label={t('settings.colorPickerAria', { label })}
           className="h-7 w-9 shrink-0 cursor-pointer rounded border border-[var(--border-strong)] bg-transparent p-0"
         />
         <input
@@ -117,7 +139,7 @@ const ColorRow: React.FC<{
           onBlur={() => setDraft(value ?? '')}
           placeholder={fallback}
           spellCheck={false}
-          aria-label={`${label} hex value`}
+          aria-label={t('settings.colorHexAria', { label })}
           className="w-[92px] rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[11.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
         />
         <button
@@ -126,7 +148,7 @@ const ColorRow: React.FC<{
           disabled={value === null}
           className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2 py-1 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40"
         >
-          Reset
+          {t('settings.resetColor', 'Reset')}
         </button>
       </div>
     </div>
@@ -419,7 +441,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         ...(tokenInput.trim() ? { githubToken: tokenInput.trim() } : {}),
       });
       setTokenInput('');
-      setFeedback('Settings saved to local configuration.');
+      setFeedback(t('settings.saved', 'Settings saved to local configuration.'));
     } catch (err) {
       setFeedback((err as Error).message);
     } finally {
@@ -431,7 +453,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setSaving(true);
     try {
       await onSaveConfig({ clearGithubToken: true });
-      setFeedback('GitHub Personal Access Token removed.');
+      setFeedback(
+        t('settings.tokenRemoved', 'GitHub Personal Access Token removed.')
+      );
     } finally {
       setSaving(false);
     }
@@ -442,23 +466,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-md p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Application Settings"
+      aria-label={t('settings.ariaLabel', 'Application Settings')}
     >
       <div className="w-full max-w-3xl rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-topbar)]">
           <div>
             <h2 className="font-display text-[16px] font-semibold text-[var(--text-heading)]">
-              Settings
+              {t('settings.title', 'Settings')}
             </h2>
             <p className="text-[12px] text-[var(--text-muted)]">
-              Behaviour, paths, instances, appearance and advanced tools
+              {t(
+                'settings.subtitle',
+                'Behaviour, paths, instances, appearance and advanced tools'
+              )}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close settings"
+            aria-label={t('settings.closeAria', 'Close settings')}
             className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
           >
             <X className="w-4 h-4" />
@@ -468,7 +495,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Scrollable Content */}
         <div className="flex-1 min-h-0 flex">
           <nav
-            aria-label="Settings sections"
+            aria-label={t('settings.sectionsAria', 'Settings sections')}
             className="w-44 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-topbar)] p-2 space-y-1 overflow-y-auto"
           >
             {SETTINGS_SECTIONS.map((section) => {
@@ -485,7 +512,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className={`w-4 h-4 shrink-0 ${isActive ? 'text-[var(--accent)]' : ''}`}
                     aria-hidden="true"
                   />
-                  {section.label}
+                  {t(section.labelKey, section.label)}
                 </button>
               );
             })}
@@ -499,7 +526,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <>
           {/* Language & Appearance */}
           <section className="space-y-2.5 p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]">
-            <div className="text-[13px] font-semibold text-[var(--text-heading)]">Language &amp; Interface</div>
+            <div className="text-[13px] font-semibold text-[var(--text-heading)]">
+              {t('settings.languageInterface', 'Language & Interface')}
+            </div>
 
             <label className="flex items-center justify-between gap-3">
               <span className="text-[12px] text-[var(--text-secondary)]">
@@ -519,6 +548,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 ))}
               </select>
             </label>
+
+            {(config.language ?? 'en') !== 'en' && (
+              <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                {t(
+                  'settings.translationDisclaimer',
+                  'Translations are community-made and may contain mistakes.'
+                )}{' '}
+                <a
+                  href="https://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater/issues"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline underline-offset-2 hover:text-[var(--text-primary)]"
+                >
+                  {t(
+                    'settings.reportTranslation',
+                    'Report an error in the issues tab'
+                  )}
+                </a>
+              </p>
+            )}
 
             <label className="flex items-center justify-between gap-3 cursor-pointer">
               <span className="text-[12px] text-[var(--text-secondary)]">
@@ -543,10 +592,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="w-3.5 h-3.5 text-[var(--accent)]"
                   aria-hidden="true"
                 />
-                Workshop Dependency Handling
+                {t('settings.workshopDeps', 'Workshop Dependency Handling')}
               </div>
               <span className="text-[11.5px] font-mono text-[var(--text-muted)]">
-                {config.autoDownloadDependencies ? 'Enabled' : 'Disabled'}
+                {config.autoDownloadDependencies
+                  ? t('settings.enabled', 'Enabled')
+                  : t('settings.disabled', 'Disabled')}
               </span>
             </div>
 
@@ -556,12 +607,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               <div className="space-y-0.5">
                 <div className="text-[12.5px] font-semibold text-[var(--text-heading)]">
-                  Auto-download required Workshop dependencies
+                  {t(
+                    'settings.autoDownloadDepsTitle',
+                    'Auto-download required Workshop dependencies'
+                  )}
                 </div>
                 <p className="text-[11.5px] text-[var(--text-muted)]">
-                  Automatically checks missing prerequisite frameworks (such as
-                  Harmony and HugsLib) and queues them in order before the
-                  selected mod.
+                  {t(
+                    'settings.autoDownloadDepsBody',
+                    'Automatically checks missing prerequisite frameworks (such as Harmony and HugsLib) and queues them in order before the selected mod.'
+                  )}
                 </p>
               </div>
               <input
@@ -574,8 +629,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     await onSaveConfig({ autoDownloadDependencies: checked });
                     setFeedback(
                       checked
-                        ? 'Auto-download Workshop dependencies enabled.'
-                        : 'Auto-download Workshop dependencies disabled.'
+                        ? t(
+                            'settings.autoDepsEnabled',
+                            'Auto-download Workshop dependencies enabled.'
+                          )
+                        : t(
+                            'settings.autoDepsDisabled',
+                            'Auto-download Workshop dependencies disabled.'
+                          )
                     );
                   } catch (err) {
                     setFeedback((err as Error).message);
@@ -594,10 +655,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="w-3.5 h-3.5 text-[var(--accent)]"
                   aria-hidden="true"
                 />
-                Downloads
+                {t('settings.downloads', 'Downloads')}
               </div>
               <span className="text-[11.5px] font-mono text-[var(--text-muted)]">
-                {config.autoProvisionInstances ? 'Enabled' : 'Disabled'}
+                {config.autoProvisionInstances
+                  ? t('settings.enabled', 'Enabled')
+                  : t('settings.disabled', 'Disabled')}
               </span>
             </div>
 
@@ -614,8 +677,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <p className="text-[11.5px] text-[var(--text-muted)]">
                   {config.instanceMode
-                    ? 'After a Workshop download, RIMU switches the new mods on in the active instance and runs the sorter, so they land where the load-order rules put them instead of at the bottom. Turn this off to leave downloaded mods disabled until you enable them yourself.'
-                    : "After a Workshop download, RIMU switches the new mods on in RimWorld's own load order and runs the sorter, so they land where the rules put them instead of at the bottom. Turn this off to leave downloaded mods disabled until you enable them yourself."}
+                    ? t(
+                        'settings.autoProvisionBodyInstance',
+                        'After a Workshop download, RIMU switches the new mods on in the active instance and runs the sorter, so they land where the load-order rules put them instead of at the bottom. Turn this off to leave downloaded mods disabled until you enable them yourself.'
+                      )
+                    : t(
+                        'settings.autoProvisionBodyGame',
+                        "After a Workshop download, RIMU switches the new mods on in RimWorld's own load order and runs the sorter, so they land where the rules put them instead of at the bottom. Turn this off to leave downloaded mods disabled until you enable them yourself."
+                      )}
                 </p>
               </div>
               <input
@@ -637,9 +706,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {activeSection === 'paths' && (
               <>
           <p className="text-[12px] text-[var(--text-muted)]">
-            Every folder RIMU reads or writes, including backup locations, is
-            saved to <span className="font-mono">paths.txt</span> in the app data
-            folder each time the app starts. RIMU never moves or deletes mods.
+            {t(
+              'settings.pathsIntroBefore',
+              'Every folder RIMU reads or writes, including backup locations, is saved to'
+            )}{' '}
+            <span className="font-mono">paths.txt</span>{' '}
+            {t(
+              'settings.pathsIntroAfter',
+              'in the app data folder each time the app starts. RIMU never moves or deletes mods.'
+            )}
           </p>
           {/* RimWorld Executable Path */}
           <section className="space-y-2">
@@ -656,7 +731,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="text"
                 value={rimWorldExeInput}
                 onChange={(e) => setRimWorldExeInput(e.target.value)}
-                placeholder="...\common\RimWorld\RimWorld.exe (1.7) or RimWorldWin64.exe (1.6)"
+                placeholder={t(
+                  'settings.rimWorldExePlaceholder',
+                  '...\\common\\RimWorld\\RimWorld.exe (1.7) or RimWorldWin64.exe (1.6)'
+                )}
                 className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
               />
               <button
@@ -666,13 +744,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   if (res.handled && res.path) {
                     setRimWorldExeInput(res.path);
                     await onSaveConfig({ rimWorldExePath: res.path });
-                    setFeedback(`RimWorld executable set to ${res.path}`);
+                    setFeedback(
+                      t('settings.exeSet', { path: res.path })
+                    );
                   }
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)]"
               >
                 <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
-                Browse
+                {t('settings.browse', 'Browse')}
               </button>
               <button
                 type="button"
@@ -683,30 +763,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   if (found?.exePath) {
                     setRimWorldExeInput(found.exePath);
                     await onSaveConfig({ rimWorldExePath: found.exePath });
-                    setFeedback(`RimWorld detected at ${found.gameFolder}`);
+                    setFeedback(
+                      t('settings.gameDetected', { path: found.gameFolder })
+                    );
                     return;
                   }
                   setRimWorldExeInput('');
                   await onSaveConfig({ rimWorldExePath: '' });
                   setFeedback(
-                    'No RimWorld install found — browse to RimWorld.exe.'
+                    t(
+                      'settings.noGameFound',
+                      'No RimWorld install found — browse to RimWorld.exe.'
+                    )
                   );
                 }}
                 className="px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-secondary)]"
               >
-                Reset to Auto-Detect
+                {t('settings.resetAutoDetect', 'Reset to Auto-Detect')}
               </button>
             </div>
             <p className="text-[11.5px] text-[var(--text-muted)]">
-              Used by the Launch tab. Leave blank to auto-detect
-              RimWorld.exe (1.7) or RimWorldWin64.exe (1.6) next to the current
-              Mods folder.
+              {t(
+                'settings.rimWorldExeHint',
+                'Used by the Launch tab. Leave blank to auto-detect RimWorld.exe (1.7) or RimWorldWin64.exe (1.6) next to the current Mods folder.'
+              )}
             </p>
           </section>
           {/* 1. RimWorld Mods Folder */}
           <section className="space-y-2">
             <label className="block text-[13px] font-semibold text-[var(--text-heading)]">
-              RimWorld Mods Folder
+              {t('settings.rimWorldModsFolder', 'RimWorld Mods Folder')}
             </label>
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -734,8 +820,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
             <p className="break-words text-[11.5px] text-[var(--text-muted)]">
               {config.instanceMode && activeInstance
-                ? `Using active instance "${activeInstance.name}". Change Folder updates that instance's Mods folder.`
-                : 'Shared across Updater, SteamCMD Downloader, Installed Mods, FCP, and ESCP repositories.'}
+                ? t('settings.modsFolderInstance', { name: activeInstance.name })
+                : t(
+                    'settings.modsFolderShared',
+                    'Shared across Updater, SteamCMD Downloader, Installed Mods, FCP, and ESCP repositories.'
+                  )}
             </p>
           </section>
 
@@ -744,23 +833,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <section className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label className="block text-[13px] font-semibold text-[var(--text-heading)]">
-                  ModsConfig.xml Path
+                  {t('settings.modsConfig', 'ModsConfig.xml Path')}
                 </label>
                 <span className="text-[11.5px] font-mono text-[var(--text-muted)]">
-                  Active instance
+                  {t('settings.activeInstance', 'Active instance')}
                 </span>
               </div>
               <input
                 type="text"
                 readOnly
                 value={activeInstance.modsConfigPath}
-                placeholder="This instance has no ModsConfig.xml yet"
+                placeholder={t(
+                  'settings.noModsConfigPlaceholder',
+                  'This instance has no ModsConfig.xml yet'
+                )}
                 className="w-full px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] font-mono text-[12px] text-[var(--text-primary)] focus:outline-none"
               />
               <p className="break-words text-[11.5px] text-[var(--text-muted)]">
                 {activeInstance.modsConfigPath
-                  ? `Each instance keeps its own load order, so RIMU reads and writes this instance's ModsConfig.xml. Change it per instance in the Instances tab.`
-                  : 'This instance has no ModsConfig.xml yet, so RIMU falls back to the global RimWorld one. Start the game once with this instance, or set the file in the Instances tab.'}
+                  ? t(
+                      'settings.modsConfigInstanceHint',
+                      "Each instance keeps its own load order, so RIMU reads and writes this instance's ModsConfig.xml. Change it per instance in the Instances tab."
+                    )
+                  : t(
+                      'settings.modsConfigMissingInstanceHint',
+                      'This instance has no ModsConfig.xml yet, so RIMU falls back to the global RimWorld one. Start the game once with this instance, or set the file in the Instances tab.'
+                    )}
               </p>
             </section>
           ) : (
@@ -770,10 +868,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 htmlFor="mods-config-path-input"
                 className="block text-[13px] font-semibold text-[var(--text-heading)]"
               >
-                ModsConfig.xml Path
+                {t('settings.modsConfig', 'ModsConfig.xml Path')}
               </label>
               <span className="text-[11.5px] font-mono text-[var(--text-muted)]">
-                {config.modsConfigPath ? 'Custom override' : 'Auto-detect'}
+                {config.modsConfigPath
+                  ? t('settings.customOverride', 'Custom override')
+                  : t('settings.autoDetect', 'Auto-detect')}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -782,7 +882,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="text"
                 value={modsConfigInput}
                 onChange={(e) => setModsConfigInput(e.target.value)}
-                placeholder="Auto-detect (%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config\ModsConfig.xml)"
+                placeholder={t(
+                  'settings.modsConfigPlaceholder',
+                  'Auto-detect (%USERPROFILE%\\AppData\\LocalLow\\Ludeon Studios\\RimWorld by Ludeon Studios\\Config\\ModsConfig.xml)'
+                )}
                 className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
               />
               <button
@@ -794,28 +897,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   if (res.handled && res.path) {
                     setModsConfigInput(res.path);
                     await onSaveConfig({ modsConfigPath: res.path });
-                    setFeedback(`ModsConfig.xml path set to ${res.path}`);
+                    setFeedback(
+                      t('settings.modsConfigSet', { path: res.path })
+                    );
                   }
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)]"
               >
                 <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
-                Browse
+                {t('settings.browse', 'Browse')}
               </button>
               <button
                 type="button"
                 onClick={async () => {
                   setModsConfigInput('');
                   await onSaveConfig({ modsConfigPath: '' });
-                  setFeedback('ModsConfig.xml reset to Windows auto-detect.');
+                  setFeedback(
+                    t(
+                      'settings.modsConfigReset',
+                      'ModsConfig.xml reset to Windows auto-detect.'
+                    )
+                  );
                 }}
                 className="px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-secondary)]"
               >
-                Reset to Auto-Detect
+                {t('settings.resetAutoDetect', 'Reset to Auto-Detect')}
               </button>
             </div>
             <p className="text-[11.5px] text-[var(--text-muted)]">
-              Used to detect enabled vs. disabled mods in &lt;activeMods&gt;. Leave blank to auto-detect from the current Windows user&apos;s LocalLow RimWorld Config folder.
+              {t(
+                'settings.modsConfigHint',
+                'Used to detect enabled vs. disabled mods in <activeMods>. Leave blank to auto-detect from the current Windows user\'s LocalLow RimWorld Config folder.'
+              )}
             </p>
           </section>
           )}
@@ -828,7 +941,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]"
               >
                 <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                {t('settings.steamCmd', 'SteamCMD.exe Path')}
+                {t('settings.steamCmdExe', 'SteamCMD.exe Path')}
               </label>
               <span
                 className={`text-[11.5px] font-mono ${
@@ -848,7 +961,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="text"
                 value={steamCmdInput}
                 onChange={(e) => setSteamCmdInput(e.target.value)}
-                placeholder="Leave empty to detect or install SteamCMD automatically"
+                placeholder={t(
+                  'settings.steamCmdPlaceholder',
+                  'Leave empty to detect or install SteamCMD automatically'
+                )}
                 className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
               />
               <button
@@ -858,13 +974,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   if (res.handled && res.path) {
                     setSteamCmdInput(res.path);
                     await onSaveConfig({ steamCmdPath: res.path });
-                    setFeedback(`SteamCMD path set to ${res.path}`);
+                    setFeedback(
+                      t('settings.steamCmdSet', { path: res.path })
+                    );
                   }
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)]"
               >
                 <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
-                Browse
+                {t('settings.browse', 'Browse')}
               </button>
               <button
                 type="button"
@@ -886,7 +1004,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }`}
                   aria-hidden="true"
                 />
-                Auto-Detect
+                {t('settings.autoDetectBtn', 'Auto-Detect')}
               </button>
               <button
                 type="button"
@@ -894,12 +1012,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   setSteamCmdInput('');
                   void onSaveConfig({ steamCmdPath: '' });
                   setFeedback(
-                    'SteamCMD will be found or installed automatically.'
+                    t(
+                      'settings.steamCmdAutoFeedback',
+                      'SteamCMD will be found or installed automatically.'
+                    )
                   );
                 }}
                 className="px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-secondary)]"
               >
-                Use App Folder
+                {t('settings.useAppFolder', 'Use App Folder')}
               </button>
             </div>
             {steamCmdLogs.length > 0 && (
@@ -926,11 +1047,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
                 <div>
                   <div className="text-[13px] font-semibold text-[var(--text-heading)]">
-                    Install Mode
+                    {t('settings.installMode', 'Install Mode')}
                   </div>
                   <div className="text-[11.5px] text-[var(--text-muted)]">
-                    Game Folder edits RimWorld&apos;s own Mods folder. Instances
-                    keep separate mod sets, configs and saves.
+                    {t(
+                      'settings.installModeBody',
+                      "Game Folder edits RimWorld's own Mods folder. Instances keep separate mod sets, configs and saves."
+                    )}
                   </div>
                 </div>
               </div>
@@ -941,7 +1064,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={async () => {
                     if (config.instanceMode) {
                       await onSaveConfig({ instanceMode: false });
-                      setFeedback('Now using the game folder.');
+                      setFeedback(
+                        t('settings.nowGameFolder', 'Now using the game folder.')
+                      );
                     }
                   }}
                   className={`px-3 py-1 rounded text-[12px] font-medium transition-colors ${
@@ -950,7 +1075,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  Game Folder
+                  {t('settings.gameFolder', 'Game Folder')}
                 </button>
                 <button
                   type="button"
@@ -958,7 +1083,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     if (!config.instanceMode) {
                       await onSaveConfig({ instanceMode: true });
                       setFeedback(
-                        'Switched to Instances. Use the Instances tab to manage them.'
+                        t(
+                          'settings.switchedToInstances',
+                          'Switched to Instances. Use the Instances tab to manage them.'
+                        )
                       );
                     }
                   }}
@@ -968,7 +1096,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  Instances
+                  {t('nav.instances', 'Instances')}
                 </button>
               </div>
             </div>
@@ -979,7 +1107,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   htmlFor="instances-folder-input"
                   className="block text-[12px] font-medium text-[var(--text-primary)]"
                 >
-                  Instances Save Folder
+                  {t('settings.instancesSaveFolder', 'Instances Save Folder')}
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
@@ -1002,13 +1130,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         if (res.handled && res.path) {
                           setInstancesFolderInput(res.path);
                           await onSaveConfig({ instancesFolder: res.path });
-                          setFeedback(`Instances folder set to ${res.path}`);
+                          setFeedback(
+                            t('settings.instancesFolderSet', { path: res.path })
+                          );
                         }
                       }}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)]"
                     >
                       <FolderSearch className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      Browse
+                      {t('settings.browse', 'Browse')}
                     </button>
                   )}
                   {!rimSortManagesInstances &&
@@ -1021,19 +1151,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             instancesFolder: instancesFolderInput.trim(),
                           });
                           setFeedback(
-                            `Instances folder saved: ${instancesFolderInput.trim()}`
+                            t('settings.instancesFolderSaved', {
+                              path: instancesFolderInput.trim(),
+                            })
                           );
                         }}
                         className="px-2.5 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[11.5px] font-semibold text-[var(--accent-fg)]"
                       >
-                        Save
+                        {t('settings.save', 'Save')}
                       </button>
                     )}
                 </div>
                 {rimSortManagesInstances && (
                   <p className="text-[11.5px] text-[var(--text-muted)]">
-                    RimSort owns these instances. New ones are created inside
-                    RimSort's instances folder and appear in RimSort as well.
+                    {t(
+                      'settings.rimSortOwnsInstances',
+                      "RimSort owns these instances. New ones are created inside RimSort's instances folder and appear in RimSort as well."
+                    )}
                   </p>
                 )}
               </div>
@@ -1088,10 +1222,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             );
                             setFeedback(
                               mode === 'standalone'
-                                ? 'Instance manager set to RIMU.'
+                                ? t(
+                                    'settings.managerRimu',
+                                    'Instance manager set to RIMU.'
+                                  )
                                 : mode === 'rimsort'
-                                  ? 'Instance manager set to RimSort.'
-                                  : 'RimPy will sort the active instance.'
+                                  ? t(
+                                      'settings.managerRimSort',
+                                      'Instance manager set to RimSort.'
+                                    )
+                                  : t(
+                                      'settings.managerRimPy',
+                                      'RimPy will sort the active instance.'
+                                    )
                             );
                           }}
                           className={`px-2.5 py-1 rounded text-[11.5px] font-medium border transition-colors ${
@@ -1113,16 +1256,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <p className="text-[11px] text-[var(--text-muted)]">
                     {config.instanceBackend === 'rimpy'
-                      ? "RimPy doesn't support instances, so RIMU keeps creating them and points RimPy at whichever one is active."
+                      ? t(
+                          'settings.backendRimPyBody',
+                          "RimPy doesn't support instances, so RIMU keeps creating them and points RimPy at whichever one is active."
+                        )
                       : config.instanceBackend === 'rimsort'
-                        ? "Instances are created in RimSort's folder and registered with it."
-                        : 'RIMU creates and owns the instances in its own instances folder.'}
+                        ? t(
+                            'settings.backendRimSortBody',
+                            "Instances are created in RimSort's folder and registered with it."
+                          )
+                        : t(
+                            'settings.backendRimuBody',
+                            'RIMU creates and owns the instances in its own instances folder.'
+                          )}
                   </p>
                 </div>
               ) : (
                 <p className="text-[11.5px] text-[var(--text-muted)]">
-                  Instances are managed by RIMU. Install RimSort or RimPy to use
-                  them alongside RIMU.
+                  {t(
+                    'settings.instancesManagedBody',
+                    'Instances are managed by RIMU. Install RimSort or RimPy to use them alongside RIMU.'
+                  )}
                 </p>
               )}
 
@@ -1133,12 +1287,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="text-[12.5px] font-semibold text-[var(--text-heading)]">
-                      Also keep RimPy pointed at the active instance
+                      {t(
+                        'settings.syncRimPyTitle',
+                        'Also keep RimPy pointed at the active instance'
+                      )}
                     </div>
                     <p className="text-[11.5px] text-[var(--text-muted)]">
-                      RimPy has no instances of its own, so RIMU keeps it pointed
-                      at whichever instance is active. Switch instances here and
-                      RimPy follows.
+                      {t(
+                        'settings.syncRimPyBody',
+                        'RimPy has no instances of its own, so RIMU keeps it pointed at whichever instance is active. Switch instances here and RimPy follows.'
+                      )}
                     </p>
                   </div>
                   <input
@@ -1150,8 +1308,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       await onSaveConfig({ syncRimPyConfig: checked });
                       setFeedback(
                         checked
-                          ? 'RimPy will follow the active instance.'
-                          : 'RimPy settings will be left alone.'
+                          ? t(
+                              'settings.rimPyFollow',
+                              'RimPy will follow the active instance.'
+                            )
+                          : t(
+                              'settings.rimPyLeftAlone',
+                              'RimPy settings will be left alone.'
+                            )
                       );
                     }}
                     className="mt-0.5 w-4 h-4 shrink-0 rounded accent-[var(--accent)] cursor-pointer"
@@ -1165,7 +1329,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="space-y-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-2 text-[11px]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[var(--text-muted)]">
-                      RimPy:{' '}
+                      {t('settings.rimPyLabel', 'RimPy:')}{' '}
                       <strong
                         className={
                           rimPyStatus.installed
@@ -1176,19 +1340,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }
                       >
                         {rimPyStatus.installed
-                          ? 'Detected'
+                          ? t('settings.statusDetected', 'Detected')
                           : rimPyStatus.initialized
-                            ? 'Not installed'
-                            : 'Not detected'}
+                            ? t('settings.statusNotInstalled', 'Not installed')
+                            : t('settings.statusNotDetected', 'Not detected')}
                       </strong>
                       {rimPyStatus.installed && rimPyStatus.isRunning
-                        ? ' · running'
+                        ? t('settings.statusRunning', ' · running')
                         : ''}
                       {rimPyStatus.installed && !rimPyStatus.initialized
-                        ? ' · no setup saved yet'
+                        ? t('settings.statusNoSetup', ' · no setup saved yet')
                         : ''}
                       {!rimPyStatus.installed && rimPyStatus.initialized
-                        ? ' · settings left over'
+                        ? t(
+                            'settings.statusSettingsLeft',
+                            ' · settings left over'
+                          )
                         : ''}
                     </span>
                     {onRefreshRimPy && (
@@ -1197,7 +1364,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => void onRefreshRimPy()}
                         className="text-[10.5px] underline text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       >
-                        Re-check
+                        {t('settings.recheck', 'Re-check')}
                       </button>
                     )}
                   </div>
@@ -1210,20 +1377,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                   {!rimPyStatus.installed && rimPyStatus.initialized && (
                     <p className="text-[10.5px] text-[var(--text-muted)]">
-                      The RimPy program is gone, but its settings are still in
-                      this folder. Reinstall RimPy to sort with it — RIMU will
-                      write these paths again.
+                      {t(
+                        'settings.rimPyGoneBody',
+                        'The RimPy program is gone, but its settings are still in this folder. Reinstall RimPy to sort with it — RIMU will write these paths again.'
+                      )}
                     </p>
                   )}
                   {!rimPyStatus.present && (
                     <p className="text-[10.5px] text-[var(--text-muted)]">
-                      Install RimPy to sort with it; RIMU keeps managing the
-                      instances either way.
+                      {t(
+                        'settings.rimPyMissingBody',
+                        'Install RimPy to sort with it; RIMU keeps managing the instances either way.'
+                      )}
                     </p>
                   )}
                   {rimPyStatus.isRunning && (
                     <p className="text-[10.5px] text-amber-300/90">
-                      RimPy is running, so its config is written when it closes.
+                      {t(
+                        'settings.rimPyRunningBody',
+                        'RimPy is running, so its config is written when it closes.'
+                      )}
                     </p>
                   )}
                 </div>
@@ -1235,7 +1408,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="space-y-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-2 text-[11px]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[var(--text-muted)]">
-                      RimSort:{' '}
+                      {t('settings.rimSortLabel', 'RimSort:')}{' '}
                       <strong
                         className={
                           rimSortStatus.present
@@ -1243,9 +1416,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             : 'text-[var(--text-primary)]'
                         }
                       >
-                        {rimSortStatus.present ? 'Detected' : 'Not detected'}
+                        {rimSortStatus.present
+                          ? t('settings.statusDetected', 'Detected')
+                          : t('settings.statusNotDetected', 'Not detected')}
                       </strong>
-                      {rimSortStatus.isRunning ? ' · running' : ''}
+                      {rimSortStatus.isRunning
+                        ? t('settings.statusRunning', ' · running')
+                        : ''}
                     </span>
                     <div className="flex items-center gap-2">
                       {rimSortStatus.isRunning && (
@@ -1257,7 +1434,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           }}
                           className="rounded border border-amber-500/40 bg-amber-500/20 px-2 py-0.5 text-[10.5px] font-medium text-amber-300 hover:bg-amber-500/30"
                         >
-                          Close RimSort
+                          {t('instances.closeRimSort', 'Close RimSort')}
                         </button>
                       )}
                       {onRefreshRimSort && (
@@ -1266,7 +1443,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onClick={() => void onRefreshRimSort()}
                           className="text-[10.5px] underline text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                         >
-                          Re-check
+                          {t('settings.recheck', 'Re-check')}
                         </button>
                       )}
                     </div>
@@ -1278,8 +1455,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                   {rimSortStatus.isRunning && (
                     <p className="text-[10.5px] text-amber-300/90">
-                      RimSort is running, so instance changes are written to its
-                      settings once it closes.
+                      {t(
+                        'settings.rimSortRunningBody',
+                        'RimSort is running, so instance changes are written to its settings once it closes.'
+                      )}
                     </p>
                   )}
                 </div>
@@ -1295,10 +1474,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
-                    Copy your game folder into a new instance
+                    {t(
+                      'settings.migrateTitle',
+                      'Copy your game folder into a new instance'
+                    )}
                   </span>
                   <span className="text-[11px] text-[var(--text-muted)]">
-                    Mods, Config, Saves &amp; Scenarios
+                    {t('settings.migrateContents', 'Mods, Config, Saves & Scenarios')}
                   </span>
                 </div>
 
@@ -1307,7 +1489,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="text"
                     value={migrateName}
                     onChange={(e) => setMigrateName(e.target.value)}
-                    placeholder="Instance name..."
+                    placeholder={t(
+                      'settings.instanceNamePlaceholder',
+                      'Instance name...'
+                    )}
                     className="flex-1 min-w-[160px] px-2.5 py-1 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)]"
                   />
 
@@ -1318,7 +1503,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       setMigrating(true);
                       setMigrateProgress({
                         percent: 5,
-                        label: 'Starting migration...',
+                        label: t(
+                          'settings.migrateStarting',
+                          'Starting migration...'
+                        ),
                       });
                       const unsub = desktopApi.onMigrateProgress((ev) => {
                         setMigrateProgress(ev);
@@ -1328,7 +1516,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           name: migrateName.trim(),
                         });
                         setFeedback(
-                          'Copied the game folder into a new instance.'
+                          t(
+                            'settings.migrateDone',
+                            'Copied the game folder into a new instance.'
+                          )
                         );
                       } catch (err) {
                         setFeedback((err as Error).message);
@@ -1339,15 +1530,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }}
                     className="px-3 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[11.5px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
                   >
-                    {migrating ? 'Copying...' : 'Create instance'}
+                    {migrating
+                      ? t('settings.migrating', 'Copying...')
+                      : t('settings.createInstance', 'Create instance')}
                   </button>
                 </div>
 
                 <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
-                  Reads RimWorld&apos;s own Mods folder, Config, Saves and
-                  Scenarios and copies them into a new instance. Nothing in your
-                  game folder is moved or deleted, and RIMU switches to Instances
-                  when it finishes.
+                  {t(
+                    'settings.migrateBody',
+                    "Reads RimWorld's own Mods folder, Config, Saves and Scenarios and copies them into a new instance. Nothing in your game folder is moved or deleted, and RIMU switches to Instances when it finishes."
+                  )}
                 </p>
 
                 {migrateProgress && (
@@ -1416,10 +1609,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </span>
                         <span className="min-w-0">
                           <span className="block truncate text-[13px] font-semibold text-[var(--text-heading)]">
-                            {theme.name}
+                            {t(`settings.themePreset.${theme.id}.name`, theme.name)}
                           </span>
                           <span className="block truncate text-[11.5px] text-[var(--text-muted)]">
-                            {theme.subtitle}
+                            {t(
+                              `settings.themePreset.${theme.id}.subtitle`,
+                              theme.subtitle
+                            )}
                           </span>
                         </span>
                       </button>
@@ -1433,8 +1629,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <button
                           type="button"
                           onClick={() => openColorEditor(theme.id)}
-                          aria-label={`Change ${theme.name} colors`}
-                          title="Change this theme's colors"
+                          aria-label={t('settings.themeColorsAria', {
+                            name: theme.name,
+                          })}
+                          title={t(
+                            'settings.themeColorsTitle',
+                            "Change this theme's colors"
+                          )}
                           className={`rounded p-1 transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-heading)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                             themeHasCustomColors(theme.id)
                               ? 'text-[var(--accent)]'
@@ -1461,7 +1662,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]">
                   <Palette className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
                   <span className="truncate">
-                    {editorPreset?.name ?? 'Theme'} Colors
+                    {t('settings.themeColorsFor', {
+                      name:
+                        editorPreset?.name ?? t('settings.themeName', 'Theme'),
+                    })}
                   </span>
                 </div>
                 <button
@@ -1469,12 +1673,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => setColorEditorTheme(null)}
                   className="text-[11.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
                 >
-                  Close
+                  {t('settings.close', 'Close')}
                 </button>
               </div>
               <p className="break-words text-[11.5px] text-[var(--text-muted)]">
-                Overrides saved with this theme only; the other themes keep
-                their own. Reset a color to go back to the preset.
+                {t(
+                  'settings.colorOverridesHint',
+                  'Overrides saved with this theme only; the other themes keep their own. Reset a color to go back to the preset.'
+                )}
               </p>
               <div className="space-y-2">
                 <ColorRow
@@ -1506,7 +1712,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }
                   className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)]"
                 >
-                  Use preset colors
+                  {t('settings.usePresetColors', 'Use preset colors')}
                 </button>
               )}
             </section>
@@ -1523,17 +1729,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]"
               >
                 <KeyRound className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                GitHub Personal Access Token (Optional)
+                {t(
+                  'settings.githubTokenTitle',
+                  'GitHub Personal Access Token (Optional)'
+                )}
               </label>
               <span className="text-[11.5px] font-mono tabular-nums text-[var(--text-muted)]">
-                {config.hasGithubToken ? '5,000 req/hr limit' : '60 req/hr unauthenticated'}
+                {config.hasGithubToken
+                  ? t('settings.rateLimitAuth', '5,000 req/hr limit')
+                  : t('settings.rateLimitAnon', '60 req/hr unauthenticated')}
               </span>
             </div>
 
             {config.hasGithubToken && (
               <div className="flex items-center justify-between px-3 py-2 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[12px]">
                 <span className="font-mono text-[var(--status-ok)]">
-                  Saved token: {config.githubTokenMasked}
+                  {t('settings.savedToken', {
+                    token: config.githubTokenMasked ?? '',
+                  })}
                 </span>
                 <button
                   type="button"
@@ -1541,7 +1754,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="inline-flex items-center gap-1 text-[11.5px] text-[var(--status-err)] hover:underline"
                 >
                   <Trash2 className="w-3 h-3" />
-                  Clear Token
+                  {t('settings.clearToken', 'Clear Token')}
                 </button>
               </div>
             )}
@@ -1553,15 +1766,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onChange={(e) => setTokenInput(e.target.value)}
               placeholder={
                 config.hasGithubToken
-                  ? 'Enter new token to replace saved PAT...'
-                  : 'ghp_... (saved locally to config.json)'
+                  ? t(
+                      'settings.tokenPlaceholderReplace',
+                      'Enter new token to replace saved PAT...'
+                    )
+                  : t(
+                      'settings.tokenPlaceholder',
+                      'ghp_... (saved locally to config.json)'
+                    )
               }
               autoComplete="off"
               className="w-full px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
             />
             <p className="text-[11.5px] text-[var(--text-muted)]">
-              Saved locally on disk to raise the GitHub API rate limit for the
-              FCP tab from 60 to 5,000 requests/hour.
+              {t(
+                'settings.tokenHint',
+                'Saved locally on disk to raise the GitHub API rate limit for the FCP tab from 60 to 5,000 requests/hour.'
+              )}
             </p>
           </section>
 
@@ -1575,11 +1796,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="w-3.5 h-3.5 text-[var(--accent)]"
                       aria-hidden="true"
                     />
-                    Troubleshooting
+                    {t('settings.troubleshooting', 'Troubleshooting')}
                   </div>
                   <p className="text-[11.5px] text-[var(--text-muted)]">
-                    Checks the mods folder, ModsConfig.xml, SteamCMD, Git and
-                    the RimWorld log. Everything stays on this PC.
+                    {t(
+                      'settings.troubleshootingBody',
+                      'Checks the mods folder, ModsConfig.xml, SteamCMD, Git and the RimWorld log. Everything stays on this PC.'
+                    )}
                   </p>
                 </div>
                 <button
@@ -1589,7 +1812,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => onOpenTroubleshooting()}
                   className="shrink-0 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
                 >
-                  Open diagnostics
+                  {t('settings.openDiagnostics', 'Open diagnostics')}
                 </button>
               </div>
             </section>
@@ -1605,11 +1828,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="w-3.5 h-3.5 text-[var(--accent)]"
                       aria-hidden="true"
                     />
-                    Log viewer
+                    {t('settings.logViewer', 'Log viewer')}
                   </div>
                   <p className="text-[11.5px] text-[var(--text-muted)]">
-                    Reads RimWorld&apos;s Player.log with search and error/
-                    warning filters. Read-only; no checks are run here.
+                    {t(
+                      'settings.logViewerBody',
+                      "Reads RimWorld's Player.log with search and error/warning filters. Read-only; no checks are run here."
+                    )}
                   </p>
                 </div>
                 <button
@@ -1619,7 +1844,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => onOpenLogViewer()}
                   className="shrink-0 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
                 >
-                  Open log viewer
+                  {t('settings.openLogViewer', 'Open log viewer')}
                 </button>
               </div>
             </section>
@@ -1643,8 +1868,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }
                 >
                   {updateResult.updateAvailable
-                    ? `Update available: ${updateResult.latestVersion}`
-                    : 'Up to date'}
+                    ? t('settings.updateAvailableVersion', {
+                        version: updateResult.latestVersion,
+                      })
+                    : t('settings.upToDate', 'Up to date')}
                 </span>
               )}
             </div>
@@ -1661,7 +1888,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     const res = await desktopApi.installAppUpdate(url);
                     if (!res.ok) {
                       setInstallingUpdate(false);
-                      setFeedback(res.error || 'Failed to install update.');
+                      setFeedback(
+                        res.error || t('settings.updateFailed', 'Failed to install update.')
+                      );
                     }
                   }}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-70 text-[11.5px] font-semibold text-[var(--accent-fg)]"
@@ -1674,9 +1903,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                   {installingUpdate
                     ? installPercent > 0
-                      ? `Downloading ${installPercent}%`
-                      : 'Downloading…'
-                    : 'Install Update'}
+                      ? t('settings.downloadingPercent', {
+                          percent: installPercent,
+                        })
+                      : t('settings.downloading', 'Downloading…')
+                    : t('settings.installUpdate', 'Install Update')}
                 </button>
               )}
               <button
@@ -1703,7 +1934,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className={`w-3 h-3 ${checkingUpdate ? 'animate-spin' : ''}`}
                   aria-hidden="true"
                 />
-                {checkingUpdate ? 'Checking...' : t('settings.checkUpdates', 'Check for Updates')}
+                {checkingUpdate
+                  ? t('settings.checking', 'Checking...')
+                  : t('settings.checkUpdates', 'Check for Updates')}
               </button>
             </div>
           </section>
@@ -1724,7 +1957,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onClick={onClose}
               className="px-3.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[12.5px] font-medium text-[var(--text-primary)]"
             >
-              Close
+              {t('settings.close', 'Close')}
             </button>
             <button
               type="button"
@@ -1732,7 +1965,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               disabled={saving}
               className="px-4 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[12.5px] font-semibold text-[var(--accent-fg)]"
             >
-              {saving ? 'Saving...' : 'Save Settings'}
+              {saving
+                ? t('settings.saving', 'Saving...')
+                : t('settings.saveSettings', 'Save Settings')}
             </button>
           </div>
       </div>

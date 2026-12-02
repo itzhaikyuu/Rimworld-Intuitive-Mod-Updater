@@ -18,6 +18,16 @@ import {
   itemTotalBytes,
   summarizeDownloads,
 } from '../utils/downloadBytes';
+import { useTranslation } from '../i18n';
+
+/** Filter tab -> translation key, so labels stay literal for the key checker. */
+const FILTER_LABELS: Record<'All' | QueueStatus, string> = {
+  All: 'queue.statusAll',
+  Queued: 'queue.statusQueued',
+  Downloading: 'queue.statusDownloading',
+  Extracted: 'queue.statusExtracted',
+  Error: 'queue.statusError',
+};
 
 interface DownloadQueueDrawerProps {
   isOpen: boolean;
@@ -56,6 +66,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
   onClearLogs,
   onProvisionInstance,
 }) => {
+  const { t } = useTranslation();
   const [statusFilter, setStatusFilter] = useState<'All' | QueueStatus>('All');
   const [instanceNameDraft, setInstanceNameDraft] = useState('');
   const [provisioning, setProvisioning] = useState(false);
@@ -83,28 +94,28 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
         return (
           <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--status-info)]">
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            Downloading
+            {t('queue.statusDownloading')}
           </span>
         );
       case 'Queued':
         return (
           <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--status-warn)]">
             <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-            Queued
+            {t('queue.statusQueued')}
           </span>
         );
       case 'Extracted':
         return (
           <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--status-ok)]">
             <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-            Extracted
+            {t('queue.statusExtracted')}
           </span>
         );
       case 'Error':
         return (
           <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--status-err)]">
             <AlertCircle className="w-3.5 h-3.5" aria-hidden="true" />
-            Error
+            {t('queue.statusError')}
           </span>
         );
     }
@@ -128,7 +139,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
       className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
-      aria-label="Download Queue"
+      aria-label={t('queue.title')}
     >
       <div className="flex-1" onClick={onClose} aria-hidden="true" />
       <aside className="w-full max-w-[520px] h-full bg-[var(--bg-topbar)] border-l border-[var(--border-subtle)] flex flex-col shadow-2xl">
@@ -136,17 +147,21 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)]">
           <div>
             <h2 className="font-display text-[16px] font-semibold text-[var(--text-heading)]">
-              Download Queue
+              {t('queue.title')}
             </h2>
             <p className="text-[12px] text-[var(--text-muted)] tabular-nums mt-0.5">
-              {counts.Downloading} downloading · {counts.Queued} queued ·{' '}
-              {counts.Extracted} extracted · {counts.Error} error
+              {t('queue.summary', {
+                downloading: counts.Downloading,
+                queued: counts.Queued,
+                extracted: counts.Extracted,
+                errors: counts.Error,
+              })}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close download queue"
+            aria-label={t('queue.closeAria')}
             className="p-2 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
           >
             <X className="w-4 h-4" />
@@ -163,14 +178,14 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
               className="w-3.5 h-3.5 text-[var(--accent)]"
               aria-hidden="true"
             />
-            Target Extraction Folder
+            {t('queue.targetFolder')}
           </label>
           <input
             id="queue-target-folder"
             type="text"
             value={targetFolder}
             onChange={(e) => onChangeTargetFolder(e.target.value)}
-            placeholder="Enter RimWorld Mods directory path..."
+            placeholder={t('queue.targetFolderPlaceholder')}
             className="w-full px-3 py-1.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
           />
           {onProvisionInstance && (
@@ -179,7 +194,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                 type="text"
                 value={instanceNameDraft}
                 onChange={(e) => setInstanceNameDraft(e.target.value)}
-                placeholder="New instance name (e.g. Combat Extended Pack)"
+                placeholder={t('queue.instanceNamePlaceholder')}
                 className="flex-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none text-[12px] text-[var(--text-primary)]"
               />
               <button
@@ -198,7 +213,9 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                 }}
                 className="px-3 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[12px] font-medium text-white whitespace-nowrap transition-colors"
               >
-                {provisioning ? 'Provisioning...' : 'Provision Instance'}
+                {provisioning
+                  ? t('queue.provisioning')
+                  : t('queue.provisionInstance')}
               </button>
             </div>
           )}
@@ -219,7 +236,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {tab}
+                  {t(FILTER_LABELS[tab])}
                 </button>
               )
             )}
@@ -237,7 +254,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                     className="w-3.5 h-3.5 text-[var(--status-ok)]"
                     aria-hidden="true"
                   />
-                  Resume
+                  {t('queue.resume')}
                 </>
               ) : (
                 <>
@@ -245,7 +262,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                     className="w-3.5 h-3.5 text-[var(--accent)]"
                     aria-hidden="true"
                   />
-                  Pause
+                  {t('queue.pause')}
                 </>
               )}
             </button>
@@ -256,7 +273,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--status-err)] whitespace-nowrap transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                Retry Errors
+                {t('queue.retryErrors')}
               </button>
             )}
             {counts.Extracted > 0 && (
@@ -265,7 +282,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                 onClick={onClearCompleted}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] whitespace-nowrap transition-colors"
               >
-                Clear Extracted
+                {t('queue.clearExtracted')}
               </button>
             )}
           </div>
@@ -277,12 +294,11 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[11.5px]">
               <span className="font-medium text-[var(--text-heading)]">
                 {activeItem
-                  ? `Downloading ${activeItem.name}`
-                  : 'Waiting to start'}
+                  ? t('queue.downloadingName', { name: activeItem.name })
+                  : t('queue.waitingToStart')}
                 <span className="text-[var(--text-muted)] font-normal">
                   {' '}
-                  · {batch.activeCount} mod
-                  {batch.activeCount === 1 ? '' : 's'} in this batch
+                  {t('queue.batchCount', { count: batch.activeCount })}
                 </span>
               </span>
               <span className="font-mono tabular-nums text-[var(--text-secondary)]">
@@ -299,9 +315,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
             </div>
             {batch.unknownSizeCount > 0 && (
               <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                Steam has not reported a size for {batch.unknownSizeCount} mod
-                {batch.unknownSizeCount === 1 ? '' : 's'} yet, so the total can
-                still grow.
+                {t('queue.unknownSize', { count: batch.unknownSizeCount })}
               </p>
             )}
           </div>
@@ -312,10 +326,10 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
           {filteredQueue.length === 0 ? (
             <div className="px-6 py-16 text-center">
               <p className="text-[14px] font-medium text-[var(--text-secondary)]">
-                No items in this view
+                {t('queue.noItems')}
               </p>
               <p className="text-[12.5px] text-[var(--text-muted)] mt-1">
-                Queue mods from Downloader or Updater to extract them into{' '}
+                {t('queue.noItemsHintPrefix')}{' '}
                 <span className="font-mono break-all">{targetFolder}</span>.
               </p>
             </div>
@@ -368,8 +382,8 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                         onClick={() => onStartItem(item.id)}
                         title={
                           activeDownloadId
-                            ? 'Waiting for active download to complete'
-                            : 'Start download now'
+                            ? t('queue.waitingForActive')
+                            : t('queue.startNow')
                         }
                         className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface-elevated)] disabled:opacity-35 disabled:pointer-events-none transition-colors"
                       >
@@ -380,7 +394,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                       <button
                         type="button"
                         onClick={() => onRetryItem(item.id)}
-                        title="Retry download"
+                        title={t('queue.retryDownload')}
                         className="p-1.5 rounded text-[var(--status-err)] hover:bg-[var(--bg-surface-elevated)] transition-colors"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
@@ -391,8 +405,8 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                       onClick={() => onRemoveItem(item.id)}
                       title={
                         item.status === 'Downloading'
-                          ? 'Cancel download'
-                          : 'Remove from queue'
+                          ? t('queue.cancelDownload')
+                          : t('queue.removeFromQueue')
                       }
                       className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--bg-surface-elevated)] transition-colors"
                     >
@@ -438,7 +452,7 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                 className="w-3.5 h-3.5 text-[var(--accent)]"
                 aria-hidden="true"
               />
-              Queue &amp; Dependency Log
+              {t('queue.logTitle')}
             </span>
             {queueLogs.length > 0 && (
               <button
@@ -446,14 +460,14 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                 onClick={onClearLogs}
                 className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
-                Clear
+                {t('queue.clear')}
               </button>
             )}
           </div>
           <div className="max-h-32 overflow-y-auto px-5 py-2.5 space-y-1.5 font-mono text-[11px]">
             {queueLogs.length === 0 ? (
               <div className="text-[var(--text-muted)]">
-                No dependency or queue events yet.
+                {t('queue.noLogEvents')}
               </div>
             ) : (
               queueLogs.map((entry) => (

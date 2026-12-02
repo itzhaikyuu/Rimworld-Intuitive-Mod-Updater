@@ -10,7 +10,7 @@ import type {
   RimSortDetectionStatus,
   ThemeId,
 } from '../types/mods';
-import { LanguageId, SUPPORTED_LANGUAGES } from '../i18n';
+import { LanguageId, SUPPORTED_LANGUAGES, useTranslation } from '../i18n';
 import { desktopApi } from '../utils/desktopApi';
 import {
   tryNativeDirectoryPicker,
@@ -54,6 +54,7 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
   onImportSorterSetup,
   onComplete,
 }) => {
+  const { t } = useTranslation();
   const [instanceMode, setInstanceMode] = useState(config.instanceMode);
   const [instanceBackend, setInstanceBackend] = useState<InstanceBackendMode>(
     // 'auto' was the old default and means the same thing as standalone.
@@ -304,10 +305,13 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
               id="first-run-title"
               className="text-[16px] font-semibold text-[var(--text-heading)]"
             >
-              Welcome to RIMU
+              {t('firstRun.title', 'Welcome to RIMU')}
             </h2>
             <p className="text-[12px] text-[var(--text-muted)]">
-              Quick first-time setup — you can change any of these later in Settings.
+              {t(
+                'firstRun.subtitleLong',
+                'Quick first-time setup — you can change any of these later in Settings.'
+              )}
             </p>
           </div>
         </div>
@@ -317,7 +321,7 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
           <div className="space-y-2">
             <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-heading)]">
               <Layers className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-              Storage Mode
+              {t('firstRun.storageMode', 'Storage Mode')}
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <button
@@ -329,9 +333,14 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                     : 'bg-black/20 border-white/10 text-[var(--text-secondary)] hover:border-white/25'
                 }`}
               >
-                <div className="text-[12.5px] font-semibold">Game Folder</div>
+                <div className="text-[12.5px] font-semibold">
+                  {t('firstRun.gameFolder', 'Game Folder')}
+                </div>
                 <div className="text-[11px] text-[var(--text-muted)]">
-                  Manage one global RimWorld Mods folder
+                  {t(
+                    'firstRun.gameFolderHint',
+                    'Manage one global RimWorld Mods folder'
+                  )}
                 </div>
               </button>
               <button
@@ -343,9 +352,11 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                     : 'bg-black/20 border-white/10 text-[var(--text-secondary)] hover:border-white/25'
                 }`}
               >
-                <div className="text-[12.5px] font-semibold">Instances</div>
+                <div className="text-[12.5px] font-semibold">
+                  {t('nav.instances', 'Instances')}
+                </div>
                 <div className="text-[11px] text-[var(--text-muted)]">
-                  Separate mod sets, configs &amp; saves
+                  {t('firstRun.instancesHint', 'Separate mod sets, configs & saves')}
                 </div>
               </button>
             </div>
@@ -356,11 +367,9 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                 <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/20 p-3">
                   {alreadyImportedCount > 0 && sorterInstanceCount === 0 && (
                     <p className="break-words text-[11.5px] text-[var(--text-muted)]">
-                      {alreadyImportedCount} RimSort{' '}
-                      {alreadyImportedCount === 1
-                        ? 'instance is'
-                        : 'instances are'}{' '}
-                      already in RIMU, so there is nothing left to copy.
+                      {t('firstRun.alreadyImported', {
+                        count: alreadyImportedCount,
+                      })}
                     </p>
                   )}
 
@@ -375,22 +384,23 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                       <span className="min-w-0">
                         <span className="block font-medium text-[var(--text-heading)]">
                           {sorterInstanceCount > 0 && sorterFound?.rimPy
-                            ? `Bring my ${sorterInstanceCount} RimSort ${
-                                sorterInstanceCount === 1
-                                  ? 'instance'
-                                  : 'instances'
-                              } and RimPy setup across`
+                            ? t('firstRun.bringSorterAndRimPy', {
+                                count: sorterInstanceCount,
+                              })
                             : sorterInstanceCount > 0
-                              ? `Bring my ${sorterInstanceCount} RimSort ${
-                                  sorterInstanceCount === 1
-                                    ? 'instance'
-                                    : 'instances'
-                                } across`
-                              : 'Bring my RimPy setup across'}
+                              ? t('firstRun.bringSorter', {
+                                  count: sorterInstanceCount,
+                                })
+                              : t(
+                                  'firstRun.bringRimPy',
+                                  'Bring my RimPy setup across'
+                                )}
                         </span>
                         <span className="mt-0.5 block text-[11px] text-[var(--text-muted)]">
-                          Mods, saves, config and load order are copied into a
-                          new instance. Nothing is moved or deleted.
+                          {t(
+                            'firstRun.copyNote',
+                            'Mods, saves, config and load order are copied into a new instance. Nothing is moved or deleted.'
+                          )}
                         </span>
                       </span>
                     </label>
@@ -406,12 +416,13 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                       />
                       <span className="min-w-0">
                         <span className="block font-medium text-[var(--text-heading)]">
-                          Keep using RimPy as my sorter
+                          {t('firstRun.keepRimPy', 'Keep using RimPy as my sorter')}
                         </span>
                         <span className="mt-0.5 block text-[11px] text-[var(--text-muted)]">
-                          RimPy has no instances of its own, so RIMU keeps it
-                          pointed at whichever instance is active. Switch
-                          instances here and RimPy follows.
+                          {t(
+                            'firstRun.keepRimPyHint',
+                            'RimPy has no instances of its own, so RIMU keeps it pointed at whichever instance is active. Switch instances here and RimPy follows.'
+                          )}
                         </span>
                       </span>
                     </label>
@@ -425,12 +436,14 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
           {(rimSortStatus?.present || rimPyInstalled) && (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-[12.5px] font-semibold text-[var(--text-heading)]">
-                <span>Instance Manager &amp; Mod Sorter</span>
+                <span>
+                  {t('settings.instanceBackend', 'Instance Manager & Mod Sorter')}
+                </span>
                 <span className="text-[11px] font-normal text-[var(--text-muted)]">
                   {[rimSortStatus?.present ? 'RimSort' : '', rimPyInstalled ? 'RimPy' : '']
                     .filter(Boolean)
                     .join(' & ')}{' '}
-                  detected
+                  {t('firstRun.detectedSuffix', 'detected')}
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2">
@@ -463,10 +476,19 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
               </div>
               <p className="break-words text-[11px] text-[var(--text-muted)]">
                 {instanceBackend === 'rimsort'
-                  ? "Instances are created in RimSort's folder and registered with it."
+                  ? t(
+                      'firstRun.backendRimSort',
+                      "Instances are created in RimSort's folder and registered with it."
+                    )
                   : instanceBackend === 'rimpy'
-                    ? "RimPy can't manage instances. RIMU keeps creating them and points RimPy at whichever one is active, so you can still sort there."
-                    : 'RIMU creates and owns the instances in its own instances folder.'}
+                    ? t(
+                        'firstRun.backendRimPy',
+                        "RimPy can't manage instances. RIMU keeps creating them and points RimPy at whichever one is active, so you can still sort there."
+                      )
+                    : t(
+                        'firstRun.backendStandalone',
+                        'RIMU creates and owns the instances in its own instances folder.'
+                      )}
               </p>
             </div>
           )}
@@ -477,20 +499,26 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
               <div className="flex items-center justify-between gap-3 text-[12.5px] font-semibold text-[var(--text-heading)]">
                 <span>
                   {instances.length > 0
-                    ? `Existing Instances (${instances.length})`
-                    : 'RimSort Instances'}
+                    ? t('firstRun.existingInstances', {
+                        count: instances.length,
+                      })
+                    : t('firstRun.rimSortInstances', 'RimSort Instances')}
                 </span>
                 {activeInstance && (
                   <span className="truncate text-[11px] font-normal text-[var(--text-muted)]">
-                    Active: {activeInstance.name}
+                    {t('firstRun.activeInstanceName', {
+                      name: activeInstance.name,
+                    })}
                   </span>
                 )}
               </div>
               <div className="space-y-1 rounded-lg border border-white/10 bg-black/30 px-3 py-2">
                 <div className="flex items-center justify-between gap-2 text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">
-                  <span>Instances folder</span>
+                  <span>{t('firstRun.instancesFolder', 'Instances folder')}</span>
                   <span className="normal-case tracking-normal text-[10px]">
-                    {usesRimSortInstances ? 'managed by RimSort' : 'managed by RIMU'}
+                    {usesRimSortInstances
+                      ? t('firstRun.managedByRimSort', 'managed by RimSort')
+                      : t('firstRun.managedByRimu', 'managed by RIMU')}
                   </span>
                 </div>
                 <div className="break-all font-mono text-[11px] text-[var(--text-secondary)]">
@@ -499,7 +527,10 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                 {activeInstance && (
                   <>
                     <div className="pt-1 text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">
-                      Active instance Mods folder
+                      {t(
+                        'firstRun.activeInstanceMods',
+                        'Active instance Mods folder'
+                      )}
                     </div>
                     <div className="break-all font-mono text-[11px] text-[var(--text-secondary)]">
                       {activeInstance.modsFolderPath}
@@ -509,10 +540,19 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
               </div>
               <p className="break-words text-[11px] text-[var(--text-muted)]">
                 {usesRimSortInstances
-                  ? 'New instances are created in RimSort’s folder and registered with RimSort; the ones you already have stay where they are. Switch or manage instances in the Instances tab.'
+                  ? t(
+                      'firstRun.instancesFolderNoteRimSort',
+                      'New instances are created in RimSort’s folder and registered with RimSort; the ones you already have stay where they are. Switch or manage instances in the Instances tab.'
+                    )
                   : activeInstance
-                    ? 'RIMU updates the active instance’s Mods folder. Switch or manage instances in the Instances tab.'
-                    : 'These instances are created in the folder above once you import them.'}
+                    ? t(
+                        'firstRun.instancesFolderNoteActive',
+                        'RIMU updates the active instance’s Mods folder. Switch or manage instances in the Instances tab.'
+                      )
+                    : t(
+                        'firstRun.instancesFolderNoteEmpty',
+                        'These instances are created in the folder above once you import them.'
+                      )}
               </p>
               {(sorterFound || (activeInstance && !activeInstanceInRimuFolder)) &&
                 onImportSorterSetup && (
@@ -520,18 +560,24 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                     <span className="min-w-0 break-words text-[11px] text-[var(--text-secondary)]">
                       {sorterFound
                         ? sorterFound.instances > 0
-                          ? `A previous RimSort setup was found (${sorterFound.instances} ${
-                              sorterFound.instances === 1 ? 'instance' : 'instances'
-                            }). Import its mods, saves, scenarios and load order?`
-                          : 'A previous RimPy install was found. Import the game’s mods, saves, scenarios and load order?'
-                        : 'This instance lives outside RIMU’s folder. Import it so RIMU keeps its mods, saves and scenarios in one place.'}
+                          ? t('firstRun.previousRimSortFound', {
+                              count: sorterFound.instances,
+                            })
+                          : t(
+                              'firstRun.previousRimPyFound',
+                              'A previous RimPy install was found. Import the game’s mods, saves, scenarios and load order?'
+                            )
+                        : t(
+                            'firstRun.instanceOutsideFolder',
+                            'This instance lives outside RIMU’s folder. Import it so RIMU keeps its mods, saves and scenarios in one place.'
+                          )}
                     </span>
                     <button
                       type="button"
                       onClick={onImportSorterSetup}
                       className="shrink-0 rounded border border-[var(--status-warn)]/50 px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--status-warn)]/20"
                     >
-                      Import…
+                      {t('firstRun.importSetup', 'Import…')}
                     </button>
                   </div>
                 )}
@@ -539,7 +585,7 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
           ) : (
             <div className="space-y-1.5">
               <label className="text-[12.5px] font-semibold text-[var(--text-heading)]">
-                RimWorld Mods Folder
+                {t('firstRun.modsFolderLabel', 'RimWorld Mods Folder')}
               </label>
               <div className="flex items-center gap-2">
                 <input
@@ -554,18 +600,26 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[12px] text-[var(--text-primary)]"
                 >
                   <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                  Browse
+                  {t('common.browse', 'Browse')}
                 </button>
               </div>
               <p className="break-words text-[11px] text-[var(--text-muted)]">
                 {instanceMode
-                  ? 'RIMU copies your mods from here into a new instance. Each instance keeps its own Mods folder, and that copy is the one RIMU updates from then on.'
-                  : 'The folder RimWorld loads mods from. RIMU updates it in place.'}
+                  ? t(
+                      'firstRun.modsFolderHintInstances',
+                      'RIMU copies your mods from here into a new instance. Each instance keeps its own Mods folder, and that copy is the one RIMU updates from then on.'
+                    )
+                  : t(
+                      'firstRun.modsFolderHintGlobal',
+                      'The folder RimWorld loads mods from. RIMU updates it in place.'
+                    )}
               </p>
               {instanceMode && modsFolderCount === 0 && (
                 <p className="break-words text-[11px] text-[var(--status-warn)]">
-                  No mods found in that folder. An instance created from it will
-                  start empty — you can add mods to the instance afterwards.
+                  {t(
+                    'firstRun.emptyFolderWarning',
+                    'No mods found in that folder. An instance created from it will start empty — you can add mods to the instance afterwards.'
+                  )}
                 </p>
               )}
               {detectedInstall &&
@@ -573,7 +627,7 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                 detectedInstall.modsFolderPath !== modsFolderPath.trim() && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3 py-2">
                     <span className="min-w-0 break-all text-[11px] text-[var(--text-secondary)]">
-                      RimWorld found at{' '}
+                      {t('firstRun.rimWorldFoundAt', 'RimWorld found at')}{' '}
                       <span className="font-mono">
                         {detectedInstall.gameFolder}
                       </span>
@@ -585,14 +639,13 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                       }
                       className="shrink-0 rounded border border-[var(--accent)]/50 px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--accent)]/20"
                     >
-                      Use this folder
+                      {t('firstRun.useThisFolder', 'Use this folder')}
                     </button>
                   </div>
                 )}
               {instanceMode && modsFolderCount !== null && modsFolderCount > 0 && (
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  {modsFolderCount} mod folder{modsFolderCount === 1 ? '' : 's'}{' '}
-                  found in that folder.
+                  {t('firstRun.modsFound', { count: modsFolderCount })}
                 </p>
               )}
             </div>
@@ -604,7 +657,7 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
               htmlFor="first-run-rimworld-exe"
               className="text-[12.5px] font-semibold text-[var(--text-heading)]"
             >
-              RimWorld Install
+              {t('firstRun.rimWorldInstall', 'RimWorld Install')}
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -622,13 +675,19 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[12px] text-[var(--text-primary)]"
               >
                 <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                Browse
+                {t('common.browse', 'Browse')}
               </button>
             </div>
             <p className="break-words text-[11px] text-[var(--text-muted)]">
               {rimWorldExePath.trim()
-                ? 'Found automatically. Change it if RimWorld is installed somewhere else.'
-                : 'RimWorld.exe was not found on this machine. Point RIMU at it now, or set it later in Settings.'}
+                ? t(
+                    'firstRun.exeDetectedHint',
+                    'Found automatically. Change it if RimWorld is installed somewhere else.'
+                  )
+                : t(
+                    'firstRun.exeMissingHint',
+                    'RimWorld.exe was not found on this machine. Point RIMU at it now, or set it later in Settings.'
+                  )}
             </p>
             {exeCheck &&
               !exeCheck.exists &&
@@ -637,8 +696,11 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                   role="alert"
                   className="break-words text-[11px] text-[var(--status-err)]"
                 >
-                  {exeCheck.message ?? 'No file exists at that path.'} Check the
-                  path, or use Browse.
+                  {t('firstRun.exeCheckError', {
+                    message:
+                      exeCheck.message ??
+                      t('firstRun.noFileAtPath', 'No file exists at that path.'),
+                  })}
                 </p>
               )}
           </div>
@@ -646,7 +708,12 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
           {/* 4. Automation Toggles */}
           <div className="space-y-2.5 pt-1">
             <label className="flex items-center justify-between gap-3 cursor-pointer text-[12px] text-[var(--text-secondary)]">
-              <span>Auto-download missing Workshop dependencies</span>
+              <span>
+                {t(
+                  'firstRun.autoDownloadDeps',
+                  'Auto-download missing Workshop dependencies'
+                )}
+              </span>
               <input
                 type="checkbox"
                 checked={autoDownloadDependencies}
@@ -656,7 +723,12 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
             </label>
             <div className="space-y-1">
               <label className="flex items-center justify-between gap-3 cursor-pointer text-[12px] text-[var(--text-secondary)]">
-                <span>Enable and sort new downloads automatically</span>
+                <span>
+                  {t(
+                    'settings.autoProvision',
+                    'Enable and sort new downloads automatically'
+                  )}
+                </span>
                 <input
                   type="checkbox"
                   checked={autoProvisionInstances}
@@ -665,9 +737,10 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                 />
               </label>
               <p className="break-words text-[11px] text-[var(--text-muted)]">
-                After a Workshop download, RIMU creates or updates an instance,
-                switches the new mods on and sorts them into place. Turn it off
-                to leave downloads disabled until you enable them yourself.
+                {t(
+                  'firstRun.autoProvisionHint',
+                  'After a Workshop download, RIMU creates or updates an instance, switches the new mods on and sorts them into place. Turn it off to leave downloads disabled until you enable them yourself.'
+                )}
               </p>
             </div>
           </div>
@@ -675,7 +748,7 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
           {/* 5. Language & Theme */}
           <div className="space-y-2">
             <div className="text-[12.5px] font-semibold text-[var(--text-heading)]">
-              Language
+              {t('firstRun.language', 'Language')}
             </div>
             <div className="flex flex-wrap gap-1.5 pb-1">
               {SUPPORTED_LANGUAGES.map((lang) => (
@@ -696,24 +769,27 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
 
             <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-heading)]">
               <Palette className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-              Theme
+              {t('firstRun.theme', 'Theme')}
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {QUICK_THEMES.map((t) => (
+              {QUICK_THEMES.map((quickTheme) => (
                 <button
-                  key={t.id}
+                  key={quickTheme.id}
                   type="button"
                   onClick={() => {
-                    setTheme(t.id);
-                    document.documentElement.setAttribute('data-theme', t.id);
+                    setTheme(quickTheme.id);
+                    document.documentElement.setAttribute(
+                      'data-theme',
+                      quickTheme.id
+                    );
                   }}
                   className={`px-2.5 py-1 rounded-lg border text-[11.5px] font-medium transition-colors ${
-                    theme === t.id
+                    theme === quickTheme.id
                       ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--text-heading)]'
                       : 'bg-black/20 border-white/10 text-[var(--text-secondary)] hover:border-white/25'
                   }`}
                 >
-                  {t.label}
+                  {quickTheme.label}
                 </button>
               ))}
             </div>
@@ -736,12 +812,17 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
               exeCheck &&
               !exeCheck.exists &&
               exeCheck.path === rimWorldExePath.trim()
-                ? 'Fix the RimWorld path before finishing'
+                ? t(
+                    'firstRun.fixExePathTitle',
+                    'Fix the RimWorld path before finishing'
+                  )
                 : undefined
             }
             className="px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-[12.5px] font-semibold text-[var(--accent-fg)] transition-colors"
           >
-            {saving ? 'Saving...' : 'Finish Setup'}
+            {saving
+              ? t('firstRun.saving', 'Saving...')
+              : t('firstRun.finish', 'Finish Setup')}
           </button>
         </div>
       </div>

@@ -7,6 +7,7 @@ import type {
   InstanceTransferProgress,
 } from '../types/electron';
 import { desktopApi } from '../utils/desktopApi';
+import { useTranslation } from '../i18n';
 
 /**
  * Copies selected mods from another instance (or the game's own Mods folder)
@@ -29,6 +30,7 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
   onClose,
   onCopied,
 }) => {
+  const { t } = useTranslation();
   const [sourceId, setSourceId] = useState<string>('');
   const [mods, setMods] = useState<CopyableInstanceMod[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -51,7 +53,9 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
       try {
         const res = await desktopApi.listInstanceMods(id || undefined);
         setMods(res.mods);
-        if (!res.ok) setError(res.error || 'Could not read that mods folder.');
+        if (!res.ok) {
+          setError(res.error || t('copyMods.readError', 'Could not read that mods folder.'));
+        }
       } catch (err) {
         setMods([]);
         setError((err as Error).message);
@@ -59,7 +63,7 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
         setLoading(false);
       }
     },
-    []
+    [t]
   );
 
   useEffect(() => {
@@ -158,6 +162,16 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
     }
   };
 
+  const copyLabel = copying
+    ? progress && progress.percent >= 0
+      ? t('copyMods.copying', { percent: progress.percent })
+      : t('copyMods.copyingPending', 'Copying…')
+    : selected.size === 0
+      ? t('copyMods.copy', 'Copy mods')
+      : selected.size === 1
+        ? t('copyMods.copyOne', { count: selected.size })
+        : t('copyMods.copyMany', { count: selected.size });
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-md p-4"
@@ -172,17 +186,19 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
               id="copy-mods-title"
               className="break-words text-[14.5px] font-semibold text-[var(--text-heading)]"
             >
-              Copy mods into “{target.name}”
+              {t('copyMods.title', { name: target.name })}
             </h2>
             <p className="text-[11.5px] text-[var(--text-muted)]">
-              Mods already in the instance are skipped. Nothing is deleted or
-              overwritten.
+              {t(
+                'copyMods.subtitle',
+                'Mods already in the instance are skipped. Nothing is deleted or overwritten.'
+              )}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close copy mods"
+            aria-label={t('copyMods.closeAria', 'Close copy mods')}
             className="shrink-0 rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" />
@@ -191,7 +207,7 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
 
         <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] px-5 py-2.5">
           <label className="flex items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
-            Copy from
+            {t('copyMods.copyFrom', 'Copy from')}
             <select
               value={sourceId}
               onChange={(e) => {
@@ -200,7 +216,9 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
               }}
               className="rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1 text-[12px] text-[var(--text-primary)]"
             >
-              <option value="">RimWorld Mods folder</option>
+              <option value="">
+                {t('copyMods.rimWorldModsFolder', 'RimWorld Mods folder')}
+              </option>
               {sources.map((inst) => (
                 <option key={inst.id} value={inst.id}>
                   {inst.name}
@@ -218,7 +236,7 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter mods…"
+              placeholder={t('copyMods.filterPlaceholder', 'Filter mods…')}
               className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] py-1 pl-8 pr-2 text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
@@ -234,7 +252,9 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
             ) : (
               <Square className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            {allVisibleSelected ? 'Clear shown' : 'Select shown'}
+            {allVisibleSelected
+              ? t('copyMods.clearShown', 'Clear shown')
+              : t('copyMods.selectShown', 'Select shown')}
           </button>
         </div>
 
@@ -242,13 +262,13 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-10 text-[12.5px] text-[var(--text-muted)]">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              Reading mods…
+              {t('copyMods.readingMods', 'Reading mods…')}
             </div>
           ) : filtered.length === 0 ? (
             <div className="py-10 text-center text-[12.5px] text-[var(--text-muted)]">
               {mods.length === 0
-                ? 'No mods found in that mods folder.'
-                : 'No mods match the filter.'}
+                ? t('copyMods.noModsFound', 'No mods found in that mods folder.')
+                : t('copyMods.noModsMatch', 'No mods match the filter.')}
             </div>
           ) : (
             <ul className="space-y-0.5">
@@ -309,7 +329,9 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
               <p className="mt-1 flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
                 <span>{progress.detail}</span>
                 <span>
-                  {progress.percent >= 0 ? `${progress.percent}%` : 'Working…'}
+                  {progress.percent >= 0
+                    ? `${progress.percent}%`
+                    : t('copyMods.working', 'Working…')}
                 </span>
               </p>
             </div>
@@ -323,16 +345,24 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
           {result && !error && (
             <div className="space-y-1 break-words text-[12px] text-[var(--text-secondary)]">
               <p>
-                Copied {result.copied.length}
-                {result.activated.length > 0
-                  ? ` · ${result.activated.length} enabled in ModsConfig`
-                  : ''}
-                {result.skipped.length > 0
-                  ? ` · skipped ${result.skipped.length} already installed`
-                  : ''}
-                {result.failed.length > 0
-                  ? ` · ${result.failed.length} failed`
-                  : ''}
+                {[
+                  t('copyMods.copied', { count: result.copied.length }),
+                  result.activated.length > 0
+                    ? t('copyMods.enabledInConfig', {
+                        count: result.activated.length,
+                      })
+                    : '',
+                  result.skipped.length > 0
+                    ? t('copyMods.skippedInstalled', {
+                        count: result.skipped.length,
+                      })
+                    : '',
+                  result.failed.length > 0
+                    ? t('copyMods.copyFailed', { count: result.failed.length })
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
                 .
               </p>
               {result.failed.map((item) => (
@@ -349,7 +379,10 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11.5px] text-[var(--text-muted)] tabular-nums">
-              {selected.size} selected of {mods.length}
+              {t('copyMods.selectedOf', {
+                selected: selected.size,
+                total: mods.length,
+              })}
             </span>
             <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
               <input
@@ -357,7 +390,7 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
                 checked={enableInConfig}
                 onChange={(e) => setEnableInConfig(e.target.checked)}
               />
-              Enable copied mods in this instance
+              {t('copyMods.enableInInstance', 'Enable copied mods in this instance')}
             </label>
             <div className="flex items-center gap-2">
               <button
@@ -365,7 +398,7 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
                 onClick={onClose}
                 className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
               >
-                {result ? 'Done' : 'Cancel'}
+                {result ? t('copyMods.done', 'Done') : t('copyMods.cancel', 'Cancel')}
               </button>
               <button
                 type="button"
@@ -376,15 +409,7 @@ export const CopyModsModal: React.FC<CopyModsModalProps> = ({
                 {copying && (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 )}
-                {copying
-                  ? `Copying… ${
-                      progress && progress.percent >= 0
-                        ? `${progress.percent}%`
-                        : ''
-                    }`.trim()
-                  : `Copy ${selected.size > 0 ? `${selected.size} ` : ''}mod${
-                      selected.size === 1 ? '' : 's'
-                    }`}
+                {copyLabel}
               </button>
             </div>
           </div>

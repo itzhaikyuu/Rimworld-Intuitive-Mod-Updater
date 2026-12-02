@@ -38,7 +38,7 @@ export const ModsFolderBar: React.FC<ModsFolderBarProps> = ({
             </div>
             {instances.length > 0 && onSelectInstance ? (
               <select
-                aria-label="Active Game Instance"
+                aria-label={t('folderBar.activeInstanceAria', 'Active Game Instance')}
                 value={activeInstance?.id ?? ''}
                 onChange={(e) => onSelectInstance(e.target.value)}
                 title={activeInstance?.name}
@@ -71,7 +71,10 @@ export const ModsFolderBar: React.FC<ModsFolderBarProps> = ({
           type="text"
           readOnly
           value={modsFolderPath}
-          aria-label="Active RimWorld Mods Folder"
+          aria-label={t(
+            'folderBar.activeModsFolderAria',
+            'Active RimWorld Mods Folder'
+          )}
           title={modsFolderPath}
           className="flex-1 min-w-0 px-2.5 py-1 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] font-mono text-[12px] text-[var(--text-primary)] focus:outline-none select-all"
         />

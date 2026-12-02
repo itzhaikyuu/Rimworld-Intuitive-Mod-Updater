@@ -105,7 +105,7 @@ export const TopNav: React.FC<TopNavProps> = ({
 
       {/* Zone 2: Main Navigation Tabs */}
       <nav
-        aria-label="Main navigation"
+        aria-label={t('nav.mainNavigation', 'Main navigation')}
         className="flex items-center gap-1 sm:gap-5 h-full overflow-x-auto no-scrollbar"
       >
         {navItems.map((item) => {
@@ -139,7 +139,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           <button
             type="button"
             onClick={onOpenPatchNotes}
-            title="Patch notes"
+            title={t('patchNotes.title', 'Patch notes')}
             className="rounded px-1.5 py-1 font-mono text-[11.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             v{appVersion.replace(/^v/i, '')}
@@ -154,10 +154,12 @@ export const TopNav: React.FC<TopNavProps> = ({
             className="w-4 h-4 text-[var(--accent)]"
             aria-hidden="true"
           />
-          <span className="tabular-nums">{t('nav.viewQueue', 'View Queue')} ({queueCount})</span>
+          <span className="tabular-nums">
+            {t('nav.viewQueueCount', { count: queueCount })}
+          </span>
           {activeDownloadCount > 0 && (
             <span className="text-[11px] font-mono tabular-nums text-[var(--status-info)]">
-              · {activeDownloadCount} active
+              · {t('nav.activeCount', { count: activeDownloadCount })}
             </span>
           )}
         </button>
@@ -165,8 +167,8 @@ export const TopNav: React.FC<TopNavProps> = ({
         <button
           type="button"
           onClick={onOpenSettings}
-          aria-label="Open Settings"
-          title="Settings"
+          aria-label={t('nav.openSettings', 'Open settings')}
+          title={t('settings.title', 'Settings')}
           className="p-2 rounded-md bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <Settings className="w-4 h-4 text-[var(--accent)]" />

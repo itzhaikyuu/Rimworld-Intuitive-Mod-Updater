@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import type { SettingsConflictInfo } from '../types/electron';
 import { desktopApi } from '../utils/desktopApi';
+import { useTranslation } from '../i18n';
 
 /**
  * Two settings folders from different RIMU versions, each with its own
@@ -20,6 +21,7 @@ export const SettingsConflictModal: React.FC<SettingsConflictModalProps> = ({
   onDismiss,
   onResolved,
 }) => {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState<'source' | 'target' | null>(null);
   const [restarting, setRestarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,18 +62,20 @@ export const SettingsConflictModal: React.FC<SettingsConflictModalProps> = ({
             id="settings-conflict-title"
             className="break-words text-[14.5px] font-semibold text-[var(--text-heading)]"
           >
-            Two settings folders found
+            {t('settingsConflict.title', 'Two settings folders found')}
           </h2>
           <p className="mt-0.5 break-words text-[11.5px] text-[var(--text-muted)]">
-            An older RIMU install left its settings behind, and the current
-            install already has its own. Pick the one you want to keep.
+            {t(
+              'settingsConflict.subtitle',
+              'An older RIMU install left its settings behind, and the current install already has its own. Pick the one you want to keep.'
+            )}
           </p>
         </div>
 
         <div className="space-y-3 px-5 py-4 text-[12px] text-[var(--text-secondary)]">
           <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2">
             <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
-              Older settings
+              {t('settingsConflict.olderSettings', 'Older settings')}
             </p>
             <p className="break-all font-mono text-[11.5px] text-[var(--text-primary)]">
               {info.from}
@@ -79,7 +83,7 @@ export const SettingsConflictModal: React.FC<SettingsConflictModalProps> = ({
           </div>
           <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2">
             <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
-              Current settings
+              {t('settingsConflict.currentSettings', 'Current settings')}
             </p>
             <p className="break-all font-mono text-[11.5px] text-[var(--text-primary)]">
               {info.to}
@@ -87,8 +91,10 @@ export const SettingsConflictModal: React.FC<SettingsConflictModalProps> = ({
           </div>
 
           <p className="break-words">
-            Only one folder is kept. The other is deleted, so RIMU never leaves
-            two copies of your settings on the drive.
+            {t(
+              'settingsConflict.onlyOneKept',
+              'Only one folder is kept. The other is deleted, so RIMU never leaves two copies of your settings on the drive.'
+            )}
           </p>
 
           {error && (
@@ -100,7 +106,10 @@ export const SettingsConflictModal: React.FC<SettingsConflictModalProps> = ({
           {restarting && (
             <p className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              Restarting with your older settings…
+              {t(
+                'settingsConflict.restartingOlder',
+                'Restarting with your older settings…'
+              )}
             </p>
           )}
         </div>
@@ -112,7 +121,7 @@ export const SettingsConflictModal: React.FC<SettingsConflictModalProps> = ({
             disabled={busy !== null || restarting}
             className="text-[11.5px] text-[var(--text-muted)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline disabled:opacity-50"
           >
-            Ask me next time
+            {t('settingsConflict.askNextTime', 'Ask me next time')}
           </button>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -124,7 +133,7 @@ export const SettingsConflictModal: React.FC<SettingsConflictModalProps> = ({
               {busy === 'target' && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               )}
-              Keep current settings
+              {t('settingsConflict.keepCurrent', 'Keep current settings')}
             </button>
             <button
               type="button"
@@ -135,7 +144,7 @@ export const SettingsConflictModal: React.FC<SettingsConflictModalProps> = ({
               {busy === 'source' && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               )}
-              Use older settings
+              {t('settingsConflict.useOlder', 'Use older settings')}
             </button>
           </div>
         </div>

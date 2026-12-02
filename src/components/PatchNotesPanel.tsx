@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { ExternalLink, FileText, X } from 'lucide-react';
+import { useTranslation } from '../i18n';
 
 interface PatchNotesPanelProps {
   open: boolean;
@@ -53,6 +54,8 @@ export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
   onInstallUpdate,
   onClose,
 }) => {
+  const { t } = useTranslation();
+
   const body = useMemo(() => {
     if (!notes.trim()) return null;
     const lines = notes.split(/\r?\n/);
@@ -91,7 +94,7 @@ export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
   return (
     <div
       role="dialog"
-      aria-label="Patch notes"
+      aria-label={t('patchNotes.title', 'Patch notes')}
       className="fixed right-4 top-14 z-50 w-[min(420px,calc(100vw-2rem))] overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] shadow-2xl"
     >
       <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
@@ -101,10 +104,14 @@ export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
         />
         <div className="min-w-0 flex-1">
           <div className="text-[12.5px] font-semibold text-[var(--text-heading)]">
-            Patch notes{version ? ` · v${version.replace(/^v/i, '')}` : ''}
+            {version
+              ? t('patchNotes.titleWithVersion', {
+                  version: version.replace(/^v/i, ''),
+                })
+              : t('patchNotes.title', 'Patch notes')}
             {updateAvailable && (
               <span className="ml-1.5 text-[10.5px] font-medium text-[var(--accent)]">
-                update available
+                {t('patchNotes.updateAvailable', 'update available')}
               </span>
             )}
           </div>
@@ -117,7 +124,7 @@ export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close patch notes"
+          aria-label={t('patchNotes.closeAria', 'Close patch notes')}
           className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
           <X className="h-3.5 w-3.5" />
@@ -126,7 +133,9 @@ export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
 
       <div className="max-h-[45vh] overflow-y-auto px-3.5 py-2.5">
         {loading && (
-          <p className="text-[12px] text-[var(--text-muted)]">Loading notes…</p>
+          <p className="text-[12px] text-[var(--text-muted)]">
+            {t('patchNotes.loading', 'Loading notes…')}
+          </p>
         )}
         {!loading && error && (
           <p className="text-[12px] text-[var(--status-warn)]">{error}</p>
@@ -134,7 +143,10 @@ export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
         {!loading && !error && body}
         {!loading && !error && !body && (
           <p className="text-[12px] text-[var(--text-muted)]">
-            No release notes were published for this version.
+            {t(
+              'patchNotes.empty',
+              'No release notes were published for this version.'
+            )}
           </p>
         )}
       </div>
@@ -144,13 +156,19 @@ export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="text-[11.5px] font-medium text-[var(--text-heading)]">
-                v{(version || '').replace(/^v/i, '')} is available
+                {t('patchNotes.versionAvailable', {
+                  version: (version || '').replace(/^v/i, ''),
+                })}
               </div>
               <div className="text-[10.5px] leading-snug text-[var(--text-muted)]">
                 {currentVersion
-                  ? `You are on v${currentVersion.replace(/^v/i, '')}. `
-                  : ''}
-                RIMU downloads it, closes and reopens on the new version.
+                  ? t('patchNotes.updateHintCurrent', {
+                      current: currentVersion.replace(/^v/i, ''),
+                    })
+                  : t(
+                      'patchNotes.updateHint',
+                      'RIMU downloads it, closes and reopens on the new version.'
+                    )}
               </div>
             </div>
             <button
@@ -159,7 +177,9 @@ export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
               disabled={installing}
               className="shrink-0 rounded bg-[var(--accent)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
-              {installing ? 'Installing…' : 'Update & restart'}
+              {installing
+                ? t('patchNotes.installing', 'Installing…')
+                : t('patchNotes.updateAndRestart', 'Update & restart')}
             </button>
           </div>
         </div>
@@ -173,7 +193,7 @@ export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
           className="flex items-center gap-1.5 border-t border-[var(--border-subtle)] px-3.5 py-2 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--accent)]"
         >
           <ExternalLink className="h-3 w-3" aria-hidden="true" />
-          Open release on GitHub
+          {t('patchNotes.openRelease', 'Open release on GitHub')}
         </a>
       )}
     </div>

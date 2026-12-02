@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, Loader2, PackageOpen, X } from 'lucide-react';
+import { useTranslation } from '../i18n';
 import type {
   ModpackInstallProgress,
   ModpackInstallResult,
@@ -67,6 +68,8 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
   onCopyOutOfDate,
   copyingOutOfDate,
 }) => {
+  const { t } = useTranslation();
+
   if (!preview && !result && !installing) return null;
 
   const pack = preview?.pack;
@@ -92,13 +95,17 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
               >
                 {result.ok
                   ? result.cancelled
-                    ? 'Modpack import stopped'
-                    : 'Modpack installed'
-                  : 'Modpack could not be installed'}
+                    ? t('modpack.stopped', 'Modpack import stopped')
+                    : t('modpack.installed', 'Modpack installed')
+                  : t('modpack.failed', 'Modpack could not be installed')}
               </h2>
               <p className="mt-0.5 break-words text-[11.5px] text-[var(--text-muted)]">
                 {result.ok
-                  ? `“${result.instanceName ?? 'Modpack'}” is now one of your instances.`
+                  ? t('modpack.installedAs', {
+                      name:
+                        result.instanceName ??
+                        t('modpack.defaultName', 'Modpack'),
+                    })
                   : result.error}
               </p>
             </div>
@@ -106,37 +113,48 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
               {result.ok && (
                 <>
                   <p>
-                    {result.installed ?? 0} mods downloaded
-                    {result.copied ? `, ${result.copied} copied from disk` : ''}
-                    {result.skipped ? `, ${result.skipped} already installed` : ''}.
+                    {t('modpack.summaryDownloaded', {
+                      count: result.installed ?? 0,
+                    })}
+                    {result.copied
+                      ? t('modpack.summaryCopied', { count: result.copied })
+                      : ''}
+                    {result.skipped
+                      ? t('modpack.summarySkipped', { count: result.skipped })
+                      : ''}
+                    {t('modpack.summaryPeriod', '.')}
                   </p>
                   {result.importedSetupName && (
                     <p>
-                      Your previous mods are kept as the “
-                      {result.importedSetupName}” instance.
+                      {t('modpack.keptAs', {
+                        name: result.importedSetupName,
+                      })}
                     </p>
                   )}
                   {(result.outOfDate?.length ?? 0) > 0 && (
                     <div className="space-y-2 rounded border border-[var(--status-err)]/40 bg-[var(--status-err)]/5 px-3 py-2">
                       <p className="break-words font-medium text-[var(--text-primary)]">
-                        {result.outOfDate?.length} mod
-                        {result.outOfDate?.length === 1 ? ' is' : 's are'} out of
-                        date in that folder, so a fresh copy was not available.
-                        They were left out.
+                        {t('modpack.outOfDate', {
+                          count: result.outOfDate?.length ?? 0,
+                        })}
                       </p>
                       <ul className="space-y-0.5">
                         {result.outOfDate?.map((item) => (
                           <li key={item.folder} className="break-words">
                             {item.name}
                             {item.declared
-                              ? ` — built for RimWorld ${item.declared}`
+                              ? t('modpack.builtFor', {
+                                  version: item.declared,
+                                })
                               : ''}
                           </li>
                         ))}
                       </ul>
                       <p className="text-[11px] text-[var(--status-err)]">
-                        Copying them may cause issues, since they were not built
-                        for this game version.
+                        {t(
+                          'modpack.copyRisk',
+                          'Copying them may cause issues, since they were not built for this game version.'
+                        )}
                       </p>
                       {onCopyOutOfDate && (
                         <button
@@ -145,7 +163,9 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                           onClick={onCopyOutOfDate}
                           className="inline-flex items-center gap-1.5 rounded border border-[var(--status-err)]/50 px-2.5 py-1 text-[11.5px] font-medium text-[var(--status-err)] hover:bg-[var(--status-err)]/10 disabled:opacity-50"
                         >
-                          {copyingOutOfDate ? 'Copying…' : 'Copy them anyway'}
+                          {copyingOutOfDate
+                            ? t('modpack.copying', 'Copying…')
+                            : t('modpack.copyAnyway', 'Copy them anyway')}
                         </button>
                       )}
                     </div>
@@ -158,9 +178,9 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                   {(result.failed?.length ?? 0) > 0 && (
                     <div className="space-y-1 rounded border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/10 px-3 py-2">
                       <p className="font-medium text-[var(--text-primary)]">
-                        {result.failed?.length} mod
-                        {result.failed?.length === 1 ? '' : 's'} could not be
-                        downloaded:
+                        {t('modpack.failedCount', {
+                          count: result.failed?.length ?? 0,
+                        })}
                       </p>
                       <ul className="space-y-0.5">
                         {result.failed?.map((item) => (
@@ -170,7 +190,10 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                         ))}
                       </ul>
                       <p className="text-[11px] text-[var(--text-muted)]">
-                        The load order still includes everything that did install.
+                        {t(
+                          'modpack.loadOrderNote',
+                          'The load order still includes everything that did install.'
+                        )}
                       </p>
                     </div>
                   )}
@@ -184,7 +207,7 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                 onClick={onCloseResult}
                 className="rounded bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
               >
-                Done
+                {t('modpack.done', 'Done')}
               </button>
             </div>
           </>
@@ -196,11 +219,16 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                 className="flex items-center gap-2 break-words text-[14.5px] font-semibold text-[var(--text-heading)]"
               >
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" aria-hidden="true" />
-                Installing “{pack?.name ?? 'modpack'}”
+                {t('modpack.installing', {
+                  name: pack?.name ?? t('modpack.genericPack', 'modpack'),
+                })}
               </h2>
               <p className="mt-0.5 break-words text-[11.5px] text-[var(--text-muted)]">
                 {progress?.log ??
-                  'Preparing the instance and the download list...'}
+                  t(
+                    'modpack.preparing',
+                    'Preparing the instance and the download list...'
+                  )}
               </p>
             </div>
             <div className="space-y-2 px-5 py-4">
@@ -212,13 +240,18 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
               </div>
               <p className="text-[11.5px] text-[var(--text-secondary)]">
                 {progress && progress.total > 0
-                  ? `Mod ${Math.min(progress.index || 1, progress.total)} of ${progress.total}`
-                  : 'Starting...'}
+                  ? t('modpack.progress', {
+                      index: Math.min(progress.index || 1, progress.total),
+                      total: progress.total,
+                    })
+                  : t('modpack.starting', 'Starting...')}
                 {progress?.modName ? ` · ${progress.modName}` : ''}
               </p>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Downloads run one at a time through SteamCMD. Stopping keeps the
-                mods already installed.
+                {t(
+                  'modpack.sequentialNote',
+                  'Downloads run one at a time through SteamCMD. Stopping keeps the mods already installed.'
+                )}
               </p>
             </div>
             <div className="flex items-center justify-end border-t border-[var(--border-subtle)] px-5 py-3">
@@ -227,7 +260,7 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                 onClick={onStop}
                 className="rounded border border-[var(--border-strong)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               >
-                Stop after this mod
+                {t('modpack.stopAfter', 'Stop after this mod')}
               </button>
             </div>
           </>
@@ -250,19 +283,23 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                     )}
                     {pack.gameVersion && (
                       <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5">
-                        RimWorld {gameLineOf(pack.gameVersion) || pack.gameVersion}
+                        {t('modpack.rimWorldLine', {
+                          line: gameLineOf(pack.gameVersion) || pack.gameVersion,
+                        })}
                       </span>
                     )}
                     <span>
-                      {pack.mods.length} mod{pack.mods.length === 1 ? '' : 's'}
+                      {t('modpack.modCount', { count: pack.mods.length })}
                     </span>
-                    {pack.author && <span>by {pack.author}</span>}
+                    {pack.author && (
+                      <span>{t('modpack.byAuthor', { author: pack.author })}</span>
+                    )}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onDismiss}
-                  aria-label="Close"
+                  aria-label={t('settings.close', 'Close')}
                   className="shrink-0 rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
@@ -281,9 +318,10 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                       className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-warn)]"
                       aria-hidden="true"
                     />
-                    This pack is built for RimWorld {packLine}, and RIMU is set up
-                    for {currentGameLine}. Mods that are not built for your
-                    version may not load.
+                    {t('modpack.lineMismatch', {
+                      pack: packLine,
+                      current: currentGameLine,
+                    })}
                   </p>
                 )}
                 {copySources.length > 0 && (
@@ -300,7 +338,10 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                         className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--accent)]"
                       />
                       <span className="min-w-0 break-words">
-                        Reuse mods I already have instead of downloading them
+                        {t(
+                          'modpack.reuse',
+                          'Reuse mods I already have instead of downloading them'
+                        )}
                       </span>
                     </label>
                     {copyFrom && (
@@ -308,7 +349,10 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                         <select
                           value={copyFrom}
                           onChange={(e) => onChangeCopyFrom(e.target.value)}
-                          aria-label="Folder to reuse mods from"
+                          aria-label={t(
+                            'modpack.reuseAria',
+                            'Folder to reuse mods from'
+                          )}
                           className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)]"
                         >
                           {copySources.map((source) => (
@@ -318,9 +362,10 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                           ))}
                         </select>
                         <p className="text-[11px] text-[var(--text-muted)]">
-                          Only mods this pack lists are copied, and only when
-                          they are not built for a newer RimWorld version than
-                          the pack targets.
+                          {t(
+                            'modpack.reuseHint',
+                            'Only mods this pack lists are copied, and only when they are not built for a newer RimWorld version than the pack targets.'
+                          )}
                         </p>
                       </>
                     )}
@@ -329,10 +374,15 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                 {!instanceMode && (
                   <div className="space-y-2 rounded border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/10 px-3 py-2">
                     <p className="break-words text-[11.5px] text-[var(--text-primary)]">
-                      RIMU is using your single Mods folder right now. Importing a
-                      modpack switches RIMU to <strong>instance mode</strong>, so the
-                      pack gets its own Mods folder and load order. Your game’s Mods
-                      folder is left exactly as it is.
+                      {t(
+                        'modpack.singleFolderBefore',
+                        'RIMU is using your single Mods folder right now. Importing a modpack switches RIMU to'
+                      )}{' '}
+                      <strong>{t('modpack.instanceMode', 'instance mode')}</strong>
+                      {t(
+                        'modpack.singleFolderAfter',
+                        ', so the pack gets its own Mods folder and load order. Your game’s Mods folder is left exactly as it is.'
+                      )}
                     </p>
                     <label className="flex items-start gap-2 text-[11.5px] text-[var(--text-primary)]">
                       <input
@@ -344,16 +394,19 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                         className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--accent)]"
                       />
                       <span className="min-w-0 break-words">
-                        Also copy my current mods into an instance of their own, so
-                        I can switch back to them later
+                        {t(
+                          'modpack.importCurrent',
+                          'Also copy my current mods into an instance of their own, so I can switch back to them later'
+                        )}
                       </span>
                     </label>
                   </div>
                 )}
                 <p className="text-[11.5px] text-[var(--text-muted)]">
-                  Import creates an instance from the Workshop through SteamCMD,
-                  so only missing mods download and no files travel inside the
-                  modpack.
+                  {t(
+                    'modpack.importHint',
+                    'Import creates an instance from the Workshop through SteamCMD, so only missing mods download and no files travel inside the modpack.'
+                  )}
                 </p>
               </div>
 
@@ -363,7 +416,7 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                   onClick={onDismiss}
                   className="text-[11.5px] text-[var(--text-muted)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
                 >
-                  Cancel
+                  {t('modpack.cancel', 'Cancel')}
                 </button>
                 <button
                   type="button"
@@ -371,7 +424,7 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                   className="inline-flex items-center gap-1.5 rounded bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
                 >
                   <PackageOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                  Install modpack
+                  {t('modpack.install', 'Install modpack')}
                 </button>
               </div>
             </>

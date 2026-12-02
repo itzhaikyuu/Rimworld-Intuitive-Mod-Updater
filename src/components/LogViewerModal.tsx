@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { desktopApi } from '../utils/desktopApi';
+import { useTranslation } from '../i18n';
 
 /**
  * Read-only viewer for RimWorld's Player.log.
@@ -52,6 +53,7 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
   isOpen,
   onClose,
 }) => {
+  const { t } = useTranslation();
   const [log, setLog] = useState<GameLog | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,7 +113,12 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
     const res = await window.electronAPI?.openDiagnosticPath?.(
       parentDir(log.path)
     );
-    if (res && !res.ok) setError(res.error || 'Could not open that folder.');
+    if (res && !res.ok) {
+      setError(
+        res.error ||
+          t('logViewer.couldNotOpenFolder', 'Could not open that folder.')
+      );
+    }
   };
 
   return (
@@ -130,17 +137,24 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
               id="log-viewer-title"
               className="text-[14.5px] font-semibold text-[var(--text-heading)]"
             >
-              RimWorld log
+              {t('logViewer.title', 'RimWorld log')}
             </h2>
             <p className="truncate font-mono text-[11px] text-[var(--text-muted)]" title={log?.path}>
-              {log?.path || 'Locating Player.log…'}
+              {log?.path || t('logViewer.locating', 'Locating Player.log…')}
             </p>
             {log?.exists && (
               <p className="text-[11px] text-[var(--text-muted)]">
-                {formatBytes(log.sizeBytes)} · updated{' '}
-                {new Date(log.modifiedAt).toLocaleString()} · {lines.length} line
-                {lines.length === 1 ? '' : 's'}
-                {log.truncated ? ' (showing the most recent part)' : ''}
+                {t('logViewer.meta', {
+                  count: lines.length,
+                  size: formatBytes(log.sizeBytes),
+                  date: new Date(log.modifiedAt).toLocaleString(),
+                })}
+                {log.truncated
+                  ? t(
+                      'logViewer.truncatedSuffix',
+                      ' (showing the most recent part)'
+                    )
+                  : ''}
               </p>
             )}
           </div>
@@ -149,7 +163,7 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
               type="button"
               onClick={() => void load()}
               disabled={loading}
-              title="Reload the log"
+              title={t('logViewer.reloadTitle', 'Reload the log')}
               className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] disabled:opacity-50"
             >
               {loading ? (
@@ -157,22 +171,25 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
               ) : (
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              Refresh
+              {t('updater.refresh', 'Refresh')}
             </button>
             <button
               type="button"
               onClick={() => void openFolder()}
               disabled={!log?.exists}
-              title="Open the folder that contains Player.log"
+              title={t(
+                'logViewer.openFolderTitle',
+                'Open the folder that contains Player.log'
+              )}
               className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] disabled:opacity-50"
             >
               <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              Open folder
+              {t('logViewer.openFolder', 'Open folder')}
             </button>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close log viewer"
+              aria-label={t('logViewer.closeAria', 'Close log viewer')}
               className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
             >
               <X className="h-4 w-4" />
@@ -190,16 +207,25 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter log lines…"
+              placeholder={t('logViewer.filterPlaceholder', 'Filter log lines…')}
               className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] py-1 pl-8 pr-2 text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
           <div className="flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-0.5">
             {(
               [
-                { id: 'all', label: `All (${lines.length})` },
-                { id: 'warn', label: `Warnings (${warnCount})` },
-                { id: 'error', label: `Errors (${errorCount})` },
+                {
+                  id: 'all',
+                  label: t('logViewer.filterAll', { count: lines.length }),
+                },
+                {
+                  id: 'warn',
+                  label: t('logViewer.filterWarnings', { count: warnCount }),
+                },
+                {
+                  id: 'error',
+                  label: t('logViewer.filterErrors', { count: errorCount }),
+                },
               ] as const
             ).map((item) => (
               <button
@@ -217,7 +243,7 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
             ))}
           </div>
           <span className="text-[11.5px] text-[var(--text-muted)] tabular-nums">
-            {filtered.length} shown
+            {t('logViewer.shown', { count: filtered.length })}
           </span>
         </div>
 
@@ -230,11 +256,14 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
           )}
           {!log?.exists && !error ? (
             <div className="py-10 text-center text-[12.5px] text-[var(--text-muted)]">
-              No Player.log yet. Start RimWorld once, then reopen this viewer.
+              {t(
+                'logViewer.noLog',
+                'No Player.log yet. Start RimWorld once, then reopen this viewer.'
+              )}
             </div>
           ) : filtered.length === 0 ? (
             <div className="py-10 text-center text-[12.5px] text-[var(--text-muted)]">
-              No lines match the current filter.
+              {t('logViewer.noMatches', 'No lines match the current filter.')}
             </div>
           ) : (
             <pre className="whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
@@ -258,14 +287,17 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
 
         <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-5 py-2.5">
           <p className="text-[11px] text-[var(--text-muted)]">
-            Read-only. For path and setup checks use Troubleshooting instead.
+            {t(
+              'logViewer.readOnlyNote',
+              'Read-only. For path and setup checks use Troubleshooting instead.'
+            )}
           </p>
           <button
             type="button"
             onClick={onClose}
             className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
           >
-            Close
+            {t('settings.close', 'Close')}
           </button>
         </div>
       </div>

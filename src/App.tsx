@@ -41,7 +41,7 @@ import { SettingsModal, SteamCmdPhase } from './components/SettingsModal';
 import { APPEARANCE_EVENT } from './utils/appearance';
 import { SideNav } from './components/SideNav';
 import { TopNav } from './components/TopNav';
-import { I18nProvider } from './i18n';
+import { I18nProvider, useTranslation } from './i18n';
 import { UpdaterView } from './components/UpdaterView';
 import { DEFAULT_WORKSHOP_HOME, WORKSHOP_CATALOG } from './data/mockData';
 import { type CollabProjectApi, useCollabProject } from './hooks/useCollabProject';
@@ -100,6 +100,7 @@ function nowTimeString(): string {
 const APP_LAYOUT_INITIAL = readUiPrefs().appearanceLayout;
 
 export default function App() {
+  const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<MainTab>('updater');
   // The remembered tab is applied once the config is loaded, so a saved
   // "Instances" tab is not restored while instance mode is still unknown.
@@ -354,12 +355,10 @@ export default function App() {
     const unsubscribe = window.electronAPI?.onMemoryPressure?.((event) => {
       if (event.level !== 'high') return;
       const lowered = reduceWarmTabsForMemoryPressure();
-      showToast(
-        `High memory usage detected — unloaded background tabs (Loaded set to ${lowered}).`
-      );
+      showToast(t('toasts.highMemoryUsageDetectedUnloadedBackgroundTabsLoa', { lowered: lowered }));
     });
     return () => unsubscribe?.();
-  }, [showToast]);
+  }, [t, showToast]);
 
   useEffect(() => {
     let active = true;
@@ -428,14 +427,16 @@ export default function App() {
     if (!downloadUrl || installingAppUpdate) return;
     setInstallingAppUpdate(true);
     setAppUpdateProgress({ phase: 'download', percent: 0 });
-    showToast('Downloading update and restarting...');
+    showToast(t('toasts.downloadingUpdateAndRestarting', 'Downloading update and restarting...'));
     const res = await desktopApi.installAppUpdate(downloadUrl);
     if (!res.ok) {
       setInstallingAppUpdate(false);
       setAppUpdateProgress(null);
-      showToast(res.error || 'Failed to install update.');
+      showToast(
+        res.error || t('toasts.installFailed', 'Failed to install update.')
+      );
     }
-  }, [appUpdateInfo?.downloadUrl, installingAppUpdate, showToast]);
+  }, [t, appUpdateInfo?.downloadUrl, installingAppUpdate, showToast]);
 
   // The main process streams the download, so the Install button can say what
   // it is doing instead of looking frozen until the app closes.
@@ -694,7 +695,11 @@ export default function App() {
               }));
             }
             if (ev.installed) {
-              showToast(`SteamCMD installed to ${ev.steamCmdPath}`);
+              showToast(
+                t('toasts.steamcmdInstalledTo', {
+                  steamCmdPath: ev.steamCmdPath ?? '',
+                })
+              );
             }
           } else {
             setSteamCmdPhase('error');
@@ -767,7 +772,11 @@ export default function App() {
             }));
           }
           if (data.installed) {
-            showToast(`SteamCMD installed to ${data.steamCmdPath}`);
+            showToast(
+              t('toasts.steamcmdInstalledTo', {
+                steamCmdPath: data.steamCmdPath ?? '',
+              })
+            );
           }
         } else {
           setSteamCmdPhase('error');
@@ -786,7 +795,7 @@ export default function App() {
       es.close();
       steamCmdEsRef.current = null;
     };
-  }, [showToast]);
+  }, [t, showToast]);
 
   const fcpApi = useMemo<CollabProjectApi>(
     () => ({
@@ -1043,7 +1052,7 @@ export default function App() {
       showToast(msg);
     } else {
       setResolutionNote(null);
-      showToast(`Mods folder set to ${data.resolvedPath}`);
+      showToast(t('toasts.modsFolderSetTo', { resolvedPath: data.resolvedPath }));
     }
     await scanModsFolder();
     void fcpProject.loadReposAndCheck(true, data.resolvedPath);
@@ -1072,14 +1081,12 @@ export default function App() {
         appendQueueLog('warn', res.warning);
         showToast(res.warning);
       } else {
-        showToast(
-          `Provisioned ${backendLabel} instance "${res.instance.name}"`
-        );
+        showToast(t('toasts.provisionedInstance', { backendLabel: backendLabel, name: res.instance.name }));
       }
       await refreshInstancesAndMods(res.modsDir);
       return res;
     },
-    [appendQueueLog, refreshInstancesAndMods, showToast]
+    [t, appendQueueLog, refreshInstancesAndMods, showToast]
   );
 
   const handleSyncInstanceToRimSort = useCallback(
@@ -1087,13 +1094,16 @@ export default function App() {
       const res = await desktopApi.syncInstanceToRimSort(id);
       await refreshRimSortStatus();
       if (res.updated) {
-        showToast(`Synced instance to RimSort (${res.settingsJsonPath})`);
+        showToast(t('toasts.syncedInstanceToRimsort', { settingsJsonPath: res.settingsJsonPath }));
       } else {
-        showToast(res.warning || 'Could not sync instance to RimSort.');
+        showToast(
+          res.warning ||
+            t('toasts.syncInstanceFailed', 'Could not sync instance to RimSort.')
+        );
       }
       return res;
     },
-    [refreshRimSortStatus, showToast]
+    [t, refreshRimSortStatus, showToast]
   );
 
   const handleCreateInstance = async (input: {
@@ -1116,7 +1126,7 @@ export default function App() {
     setInstances(res.instances);
     setActiveInstanceId(res.activeInstanceId);
     setConfig((prev) => ({ ...prev, activeInstanceId: res.activeInstanceId }));
-    showToast(`Created instance "${res.instance.name}"`);
+    showToast(t('toasts.createdInstance', { name: res.instance.name }));
     await refreshInstancesAndMods(res.instance.modsFolderPath);
   };
 
@@ -1129,7 +1139,7 @@ export default function App() {
   }) => {
     const res = await desktopApi.updateInstance(input);
     setInstances(res.instances);
-    showToast(`Updated instance "${res.instance.name}"`);
+    showToast(t('toasts.updatedInstance', { name: res.instance.name }));
     if (res.instance.id === activeInstanceId) {
       await refreshInstancesAndMods(res.instance.modsFolderPath);
     }
@@ -1138,22 +1148,28 @@ export default function App() {
   const handleBackupInstance = async (id: string) => {
     const res = await desktopApi.backupInstance(id);
     if (!res.ok) {
-      showToast(res.error || 'The instance backup failed.');
+      showToast(
+        res.error || t('toasts.instanceBackupFailed', 'The instance backup failed.')
+      );
       return;
     }
     showToast(
-      `Backed up to ${res.backupPath}${
-        typeof res.sizeMb === 'number' && res.sizeMb >= 0.1
-          ? ` (${res.sizeMb} MB)`
-          : ''
-      }`
+      t('toasts.backedUpTo', {
+        path: res.backupPath,
+        size:
+          typeof res.sizeMb === 'number' && res.sizeMb >= 0.1
+            ? t('toasts.backedUpToSize', { size: res.sizeMb })
+            : '',
+      })
     );
   };
 
   const handleCloneInstance = async (id: string) => {
     const res = await desktopApi.cloneInstance(id);
     if (!res.ok) {
-      showToast(res.error || 'The instance clone failed.');
+      showToast(
+        res.error || t('toasts.instanceCloneFailed', 'The instance clone failed.')
+      );
       return;
     }
     if (res.instances) setInstances(res.instances);
@@ -1162,7 +1178,9 @@ export default function App() {
       setConfig((prev) => ({ ...prev, activeInstanceId: res.activeInstanceId! }));
     }
     await refreshInstancesAndMods();
-    showToast(`Cloned instance as "${res.instanceName}".`);
+    showToast(
+      t('toasts.clonedInstanceAs', { instanceName: res.instanceName ?? '' })
+    );
   };
 
   const handleRestoreInstanceBackup = async (payload?: {
@@ -1172,7 +1190,10 @@ export default function App() {
     const res = await desktopApi.restoreInstanceBackup(payload);
     if (res.canceled) return;
     if (!res.ok) {
-      showToast(res.error || 'The instance restore failed.');
+      showToast(
+        res.error ||
+          t('toasts.instanceRestoreFailed', 'The instance restore failed.')
+      );
       return;
     }
     if (res.instances) setInstances(res.instances);
@@ -1181,7 +1202,11 @@ export default function App() {
       setConfig((prev) => ({ ...prev, activeInstanceId: res.activeInstanceId! }));
     }
     await refreshInstancesAndMods();
-    showToast(`Restored "${res.instanceName}" from the backup.`);
+    showToast(
+      t('toasts.restoredFromTheBackup', {
+        instanceName: res.instanceName ?? '',
+      })
+    );
   };
 
   const handleModsCopied = async (
@@ -1197,7 +1222,7 @@ export default function App() {
     if (result.failed.length > 0) {
       parts.push(`${result.failed.length} failed`);
     }
-    showToast(`${parts.join(' · ')} into "${target.name}".`);
+    showToast(t('toasts.into', { value1: parts.join(' · '), name: target.name }));
     if (target.id === activeInstanceId) {
       await refreshInstancesAndMods();
     }
@@ -1223,9 +1248,9 @@ export default function App() {
     setConfig((prev) => ({ ...prev, activeInstanceId: res.activeInstanceId }));
     const name = target?.name ?? id;
     if (res.removedFolder && res.folderPath) {
-      showToast(`Removed instance "${name}" and deleted ${res.folderPath}`);
+      showToast(t('toasts.removedInstanceAndDeleted', { name: name, folderPath: res.folderPath }));
     } else {
-      showToast(`Removed instance "${name}". Its folder was left on disk.`);
+      showToast(t('toasts.removedInstanceItsFolderWasLeftOnDisk', { name: name }));
     }
     await refreshInstancesAndMods();
   };
@@ -1236,14 +1261,17 @@ export default function App() {
       const res = await desktopApi.exportInstanceModpack(instance.id);
       if (res.canceled) return;
       if (!res.ok) {
-        showToast(`Export failed: ${res.error ?? 'unknown error'}`);
+        showToast(t('toasts.exportFailed', { value1: res.error ?? 'unknown error' }));
         return;
       }
       showToast(
-        `Exported ${res.mods} mod${res.mods === 1 ? '' : 's'} to ${res.path}`
+        t('toasts.exportedMod', {
+          count: res.mods ?? 0,
+          path: res.path ?? '',
+        })
       );
     } catch (err) {
-      showToast(`Export failed: ${(err as Error).message}`);
+      showToast(t('toasts.exportFailed2', { message: (err as Error).message }));
     }
   };
 
@@ -1252,7 +1280,9 @@ export default function App() {
       const picked = await desktopApi.pickModpackFile();
       if (picked.canceled) return;
       if (!picked.ok || !picked.path || !picked.pack) {
-        showToast(picked.error ?? 'That file is not a modpack.');
+        showToast(
+          picked.error ?? t('toasts.notAModpack', 'That file is not a modpack.')
+        );
         return;
       }
       setModpackResult(null);
@@ -1266,7 +1296,7 @@ export default function App() {
       const match = version.match(/(\d+)\.(\d+)/);
       setModpackGameLine(match ? `${match[1]}.${match[2]}` : '');
     } catch (err) {
-      showToast(`Could not open the modpack: ${(err as Error).message}`);
+      showToast(t('toasts.couldNotOpenTheModpack', { message: (err as Error).message }));
     }
   };
 
@@ -1299,7 +1329,7 @@ export default function App() {
           : 'Nothing was copied.'
       );
       if (res.failed.length > 0) {
-        showToast(`${res.failed.length} could not be copied.`);
+        showToast(t('toasts.couldNotBeCopied', { length: res.failed.length }));
       }
       await refreshInstancesAndMods();
     } catch (err) {
@@ -1329,11 +1359,7 @@ export default function App() {
       });
       setModpackResult(result);
       if (result.ok) {
-        showToast(
-          `${result.installed ?? 0} mods installed into “${
-            result.instanceName ?? 'modpack'
-          }”.`
-        );
+        showToast(t('toasts.modsInstalledInto', { value1: result.installed ?? 0, value2: result.instanceName ?? 'modpack' }));
       }
       await refreshInstancesAndMods();
     } catch (err) {
@@ -1356,12 +1382,10 @@ export default function App() {
           if (syncRes.warning) {
             showToast(syncRes.warning);
           } else {
-            showToast(
-              `Active instance: ${res.activeInstance.name} (RimPy paths updated)`
-            );
+            showToast(t('toasts.activeInstanceRimpyPathsUpdated', { name: res.activeInstance.name }));
           }
         } catch {
-          showToast(`Active instance: ${res.activeInstance.name}`);
+          showToast(t('toasts.activeInstance', { name: res.activeInstance.name }));
         }
       } else if (
         config.instanceBackend === 'rimsort' &&
@@ -1372,15 +1396,13 @@ export default function App() {
           if (syncRes.warning) {
             showToast(syncRes.warning);
           } else {
-            showToast(
-              `Active instance: ${res.activeInstance.name} (RimSort updated)`
-            );
+            showToast(t('toasts.activeInstanceRimsortUpdated', { name: res.activeInstance.name }));
           }
         } catch {
-          showToast(`Active instance: ${res.activeInstance.name}`);
+          showToast(t('toasts.activeInstance', { name: res.activeInstance.name }));
         }
       } else {
-        showToast(`Active instance: ${res.activeInstance.name}`);
+        showToast(t('toasts.activeInstance', { name: res.activeInstance.name }));
       }
     }
     // Always rescan, even if the switcher returned no instance record.
@@ -1407,9 +1429,12 @@ export default function App() {
   const handleOpenModsFolder = async () => {
     try {
       const data = await desktopApi.openFolder(effectiveModsFolderPath);
-      showToast(data.message || `Target folder: ${effectiveModsFolderPath}`);
+      showToast(
+        data.message ||
+          t('toasts.targetFolder', { effectiveModsFolderPath })
+      );
     } catch {
-      showToast(`Active folder: ${effectiveModsFolderPath}`);
+      showToast(t('toasts.activeFolder', { effectiveModsFolderPath: effectiveModsFolderPath }));
     }
   };
 
@@ -1464,11 +1489,11 @@ export default function App() {
         (i) => i.id === payload.activeInstanceId
       );
       if (active) {
-        showToast(`Synced active instance from RimSort: ${active.name}`);
+        showToast(t('toasts.syncedActiveInstanceFromRimsort', { name: active.name }));
         void refreshInstancesAndMods(active.modsFolderPath);
       }
     });
-  }, [refreshInstancesAndMods, showToast]);
+  }, [t, refreshInstancesAndMods, showToast]);
 
   // RimSort and RimWorld can change ModsConfig.xml while RIMU is open. Polling a
   // cheap signature keeps a mod re-enabled in RimSort from staying disabled here,
@@ -1602,10 +1627,10 @@ export default function App() {
             const skipMsg = `${label} (${activeItem.workshopId}) is already installed - skipped download.`;
             appendQueueLog('info', skipMsg);
             setStatusMessage(`Dependency ${label} already installed. Waiting...`);
-            showToast(`Skipped ${label} - already installed`);
+            showToast(t('toasts.skippedAlreadyInstalled', { label: label }));
           } else {
             setStatusMessage(`Downloaded & installed ${label}. Waiting...`);
-            showToast(`Installed ${label} (${activeItem.workshopId})`);
+            showToast(t('toasts.installed', { label: label, workshopId: activeItem.workshopId }));
           }
         } else {
           const errMsg = result.error || 'SteamCMD download failed.';
@@ -1620,7 +1645,7 @@ export default function App() {
             paused: queuePausedRef.current,
           });
           setStatusMessage(`Error downloading ${activeItem.name}: ${errMsg}`);
-          showToast(`Failed: ${activeItem.name}`);
+          showToast(t('toasts.failed', { name: activeItem.name }));
         }
       } catch (err) {
         const errMsg = (err as Error).message;
@@ -1646,6 +1671,7 @@ export default function App() {
     scanModsFolder,
     appendQueueLog,
     showToast,
+    t,
   ]);
 
   // Refresh what is on disk once the queue goes idle. Scanning after every
@@ -1704,13 +1730,7 @@ export default function App() {
             }
             await refreshActiveModIds().catch(() => {});
             await scanModsFolder().catch(() => {});
-            showToast(
-              `Added ${enabled.length} downloaded mod${
-                enabled.length === 1 ? '' : 's'
-              } to ${where}${
-                sorted ? ' and sorted the load order' : ''
-              }.`
-            );
+            showToast(t('toasts.addedDownloadedModTo', { length: enabled.length, value2: enabled.length === 1 ? '' : 's', where: where, value4: sorted ? ' and sorted the load order' : '' }));
           }
           if (res?.configMissing) {
             appendQueueLog(
@@ -1738,7 +1758,7 @@ export default function App() {
         }
       })();
     },
-    [appendQueueLog, refreshActiveModIds, scanModsFolder, showToast]
+    [t, appendQueueLog, refreshActiveModIds, scanModsFolder, showToast]
   );
 
   // Switch finished Workshop downloads on in the active load order
@@ -1864,12 +1884,10 @@ export default function App() {
     );
 
     if (lockedSkipped.length > 0) {
-      showToast(
-        `Skipped ${lockedSkipped.length} mod(s) locked to a version: ${lockedSkipped
+      showToast(t('toasts.skippedModSLockedToAVersion', { length: lockedSkipped.length, value2: lockedSkipped
           .map((m) => m.modName)
           .slice(0, 3)
-          .join(', ')}${lockedSkipped.length > 3 ? '…' : ''}`
-      );
+          .join(', '), value3: lockedSkipped.length > 3 ? '…' : '' }));
     }
 
     if (modsToUpdate.length === 0) {
@@ -1897,7 +1915,7 @@ export default function App() {
       setStatusMessage(
         'Selected mods do not have a Steam Workshop ID (About/PublishedFileId.txt).'
       );
-      showToast('No Steam Workshop IDs in selection.');
+      showToast(t('toasts.noSteamWorkshopIdsInSelection', 'No Steam Workshop IDs in selection.'));
       return;
     }
 
@@ -1934,7 +1952,7 @@ export default function App() {
 
     if (additions.length === 0) {
       setIsUpdating(false);
-      showToast('Selected mod(s) are already queued or downloading.');
+      showToast(t('toasts.selectedModSAreAlreadyQueuedOrDownloading', 'Selected mod(s) are already queued or downloading.'));
       return;
     }
 
@@ -1944,7 +1962,7 @@ export default function App() {
       paused: queuePaused || queueOnlyRef.current,
     });
     setSelectedUpdaterIds([]);
-    showToast(`Queued ${additions.length} mod(s) for SteamCMD update.`);
+    showToast(t('toasts.queuedModSForSteamcmdUpdate', { length: additions.length }));
   };
 
   const handleSetVersionLock = async (packageId: string, version: string) => {
@@ -1964,7 +1982,7 @@ export default function App() {
           : `Unlocked ${packageId}; updates may change its version again.`
       );
     } catch (err) {
-      showToast(`Could not save version lock: ${(err as Error).message}`);
+      showToast(t('toasts.couldNotSaveVersionLock', { message: (err as Error).message }));
     }
   };
 
@@ -1977,7 +1995,7 @@ export default function App() {
     setIsUpdating(false);
     setStatusMessage('Waiting...');
     scanModsFolder();
-    showToast(`Rescanned ${effectiveModsFolderPath}`);
+    showToast(t('toasts.rescanned', { effectiveModsFolderPath: effectiveModsFolderPath }));
   };
 
   // Multi-tab browser handlers
@@ -1999,7 +2017,7 @@ export default function App() {
     (workshopId: string) => {
       const id = (workshopId ?? '').trim();
       if (!/^\d{5,12}$/.test(id)) {
-        showToast('This mod has no Steam Workshop ID.');
+        showToast(t('toasts.thisModHasNoSteamWorkshopId', 'This mod has no Steam Workshop ID.'));
         return;
       }
       setActiveTab('downloader');
@@ -2015,7 +2033,7 @@ export default function App() {
         true
       );
     },
-    [browserTabs, handleNewBrowserTab, showToast]
+    [t, browserTabs, handleNewBrowserTab, showToast]
   );
 
   const handleCloseBrowserTab = (id: string) => {
@@ -2051,11 +2069,11 @@ export default function App() {
     ) => {
       const workshopId = extractWorkshopId(rawWorkshopId) ?? rawWorkshopId.trim();
       if (!/^\d{5,12}$/.test(workshopId)) {
-        showToast(`Invalid Workshop ID: ${rawWorkshopId}`);
+        showToast(t('toasts.invalidWorkshopId', { rawWorkshopId: rawWorkshopId }));
         return;
       }
 
-      showToast(`Checking Workshop item ${workshopId}...`);
+      showToast(t('toasts.checkingWorkshopItem', { workshopId: workshopId }));
 
       // Scan disk fresh so already-installed dependencies are accurately skipped.
       // Match on the mod's Workshop ID from About/PublishedFileId.txt: Steam
@@ -2276,14 +2294,12 @@ export default function App() {
         const logMsg = `Auto-queued ${queuedDepItems.length} missing dependency(s) ahead of ${rootDetails.title} (${workshopId}): ${depListText}.`;
         appendQueueLog('info', logMsg);
         setStatusMessage(logMsg);
-        showToast(
-          `Queued ${queuedDepItems.length} dependency(s) + ${rootDetails.title}`
-        );
+        showToast(t('toasts.queuedDependencyS', { length: queuedDepItems.length, title: rootDetails.title }));
       } else if (!config.autoDownloadDependencies && missingDepIds.length > 0) {
         const skipMsg = `Auto-dependencies skipped for ${rootDetails.title} (${workshopId}) — autoDownloadDependencies is disabled; missing: ${missingDepIds.join(', ')}.`;
         appendQueueLog('warn', skipMsg);
         setStatusMessage(skipMsg);
-        showToast(`Queued ${rootDetails.title} (auto-dependencies off)`);
+        showToast(t('toasts.queuedAutoDependenciesOff', { title: rootDetails.title }));
       } else {
         const baseMsg = startingNow
           ? `Downloading ${rootDetails.title} (${workshopId})...`
@@ -2305,6 +2321,7 @@ export default function App() {
       activeDownloadId,
       appendQueueLog,
       showToast,
+      t,
     ]
   );
 
@@ -2396,16 +2413,12 @@ export default function App() {
       const rimSortNote = rimSortStatus?.isRunning
         ? ' Reload RimSort to pick up the change.'
         : '';
-      showToast(
-        `${nextEnabled ? 'Enabled' : 'Disabled'} ${mod.name} in ModsConfig.xml.${rimSortNote}`
-      );
+      showToast(t('toasts.inModsconfigXml', { value1: nextEnabled ? 'Enabled' : 'Disabled', name: mod.name, rimSortNote: rimSortNote }));
     } catch (err) {
       setDownloadedMods((prev) =>
         prev.map((m) => (m.id === id ? { ...m, enabled: mod.enabled } : m))
       );
-      showToast(
-        `Could not ${nextEnabled ? 'enable' : 'disable'} ${mod.name}: ${(err as Error).message}`
-      );
+      showToast(t('toasts.couldNot', { value1: nextEnabled ? 'enable' : 'disable', name: mod.name, message: (err as Error).message }));
     }
   };
 
@@ -2419,16 +2432,16 @@ export default function App() {
         res.unplaced.length > 0
           ? ` ${res.unplaced.length} mod(s) without a local About.xml were kept at the end.`
           : '';
-      showToast(`Sorted ${sortedCount} active mods in ModsConfig.xml.${note}`);
+      showToast(t('toasts.sortedActiveModsInModsconfigXml', { sortedCount: sortedCount, note: note }));
     } catch (err) {
-      showToast(`Could not sort load order: ${(err as Error).message}`);
+      showToast(t('toasts.couldNotSortLoadOrder', { message: (err as Error).message }));
     }
   };
 
   const handleRefreshInstalledMods = async () => {
     await scanModsFolder();
     await refreshActiveModIds().catch(() => {});
-    showToast('Rescanned the mods folder.');
+    showToast(t('toasts.rescannedTheModsFolder', 'Rescanned the mods folder.'));
   };
 
   const handleLaunchGame = async (args: string[]) => {
@@ -2450,7 +2463,7 @@ export default function App() {
           : 'Launching RimWorld...'
       );
     } catch (err) {
-      showToast(`Could not launch RimWorld: ${(err as Error).message}`);
+      showToast(t('toasts.couldNotLaunchRimworld', { message: (err as Error).message }));
     }
   };
 
@@ -2460,7 +2473,7 @@ export default function App() {
     try {
       await desktopApi.deleteModFolder(target.folder);
     } catch (err) {
-      showToast(`Could not delete ${target.name}: ${(err as Error).message}`);
+      showToast(t('toasts.couldNotDelete', { name: target.name, message: (err as Error).message }));
       return;
     }
     try {
@@ -2468,9 +2481,7 @@ export default function App() {
     } catch {
       // deletion succeeded; a failed rescan should not hide that
     }
-    showToast(
-      `Deleted ${target.name} (${target.folder}) from disk and removed it from the load order.`
-    );
+    showToast(t('toasts.deletedFromDiskAndRemovedItFromTheLoadOrder', { name: target.name, folder: target.folder }));
   };
 
   const handleDeleteUpdaterMod = async (mod: {
@@ -2480,7 +2491,7 @@ export default function App() {
     try {
       await desktopApi.deleteModFolder(mod.folder);
     } catch (err) {
-      showToast(`Could not delete ${mod.modName}: ${(err as Error).message}`);
+      showToast(t('toasts.couldNotDelete2', { modName: mod.modName, message: (err as Error).message }));
       return;
     }
     try {
@@ -2488,7 +2499,7 @@ export default function App() {
     } catch {
       // deletion succeeded; a failed rescan should not hide that
     }
-    showToast(`Deleted ${mod.modName} from ${effectiveModsFolderPath}`);
+    showToast(t('toasts.deletedFrom', { modName: mod.modName, effectiveModsFolderPath: effectiveModsFolderPath }));
   };
 
   // Finished downloads stay in the drawer as history, so the badge counts only
@@ -2591,7 +2602,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAppUpdateInfo(null)}
-              aria-label="Dismiss update notification"
+              aria-label={t('update.dismissAria', 'Dismiss update notification')}
               className="text-[var(--text-muted)] hover:text-[var(--text-primary)] px-1"
             >
               ×
@@ -2754,7 +2765,7 @@ export default function App() {
           onDismiss={() => setModpackPreview(null)}
           onStop={() => {
             void desktopApi.cancelModpackInstall(modpackImportIdRef.current);
-            showToast('Stopping after this mod...');
+            showToast(t('toasts.stoppingAfterThisMod', 'Stopping after this mod...'));
           }}
           onCloseResult={() => setModpackResult(null)}
           onCopyOutOfDate={() => void handleCopyHeldBackMods()}
@@ -2895,9 +2906,7 @@ export default function App() {
           if (res.warning) {
             showToast(res.warning);
           } else {
-            showToast(
-              `Migrated ${res.migratedModsCount} mods, ${res.migratedConfigCount} config files, ${res.migratedSavesCount} saves, ${res.migratedScenariosCount} scenarios to "${res.instance.name}"`
-            );
+            showToast(t('toasts.migratedModsConfigFilesSavesScenariosTo', { migratedModsCount: res.migratedModsCount, migratedConfigCount: res.migratedConfigCount, migratedSavesCount: res.migratedSavesCount, migratedScenariosCount: res.migratedScenariosCount, name: res.instance.name }));
           }
           await refreshInstancesAndMods(res.modsDir);
         }}
@@ -2935,7 +2944,7 @@ export default function App() {
               : patch
           );
           setFirstRunOpen(false);
-          showToast('RIMU setup complete!');
+          showToast(t('toasts.rimuSetupComplete', 'RIMU setup complete!'));
           // The wizard already asked whether to bring RimSort's setups across,
           // so this is the only place that opens the import — and the question
           // is marked answered either way, so no second window appears later.
@@ -2992,7 +3001,7 @@ export default function App() {
                     const id = contextMenu.linkWorkshopId!;
                     setContextMenu(null);
                     void window.electronAPI?.copyText(id);
-                    showToast(`Copied Workshop ID ${id}`);
+                    showToast(t('toasts.copiedWorkshopId', { id: id }));
                   }}
                   className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-selected)] hover:text-[var(--text-heading)]"
                 >
@@ -3035,7 +3044,7 @@ export default function App() {
                   const url = contextMenu.linkUrl;
                   setContextMenu(null);
                   void window.electronAPI?.copyText(url);
-                  showToast('Copied link address');
+                  showToast(t('toasts.copiedLinkAddress', 'Copied link address'));
                 }}
                 className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-selected)] hover:text-[var(--text-heading)]"
               >

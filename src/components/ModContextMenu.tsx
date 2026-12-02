@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { Compass, Download, FolderOpen, ListPlus } from 'lucide-react';
+import { useTranslation } from '../i18n';
 
 /**
  * Small right-click menu for a mod row.
@@ -43,6 +44,8 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
   onDownloadNow,
   onClose,
 }) => {
+  const { t } = useTranslation();
+
   useEffect(() => {
     if (!target) return;
     const onKey = (event: KeyboardEvent) => {
@@ -96,7 +99,7 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
             className="flex w-full items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-left text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
           >
             <Download className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
-            Download now
+            {t('contextMenu.downloadNow', 'Download now')}
           </button>
         )}
         {showQueue && (
@@ -110,7 +113,7 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
             className="flex w-full items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-left text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
           >
             <ListPlus className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
-            Queue download
+            {t('contextMenu.queueDownload', 'Queue download')}
           </button>
         )}
         {showWorkshop && (
@@ -124,7 +127,7 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
             className="flex w-full items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-left text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
           >
             <Compass className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
-            Open in RIMU Workshop
+            {t('contextMenu.openWorkshop', 'Open in RIMU Workshop')}
           </button>
         )}
         <button
@@ -137,7 +140,7 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
           className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
         >
           <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
-          Open mod folder
+          {t('contextMenu.openFolder', 'Open mod folder')}
         </button>
       </div>
     </>

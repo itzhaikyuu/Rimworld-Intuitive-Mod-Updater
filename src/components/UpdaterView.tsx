@@ -184,7 +184,10 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
   // block. The user can still install anything they want.
   const olderGameWarning =
     gameLine === '1.6'
-      ? 'RimWorld 1.6 detected. Mods that do not declare 1.6 are marked in the list — RIMU still installs them if you choose to.'
+      ? t(
+          'updater.olderGameWarning',
+          'RimWorld 1.6 detected. Mods that do not declare 1.6 are marked in the list — RIMU still installs them if you choose to.'
+        )
       : '';
 
   return (
@@ -205,10 +208,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
             aria-hidden="true"
           />
           <span className="break-words">
-            {brokenCount} mod folder{brokenCount === 1 ? '' : 's'} cannot load —
-            RimWorld will ignore {brokenCount === 1 ? 'it' : 'them'}. Re-download
-            or delete {brokenCount === 1 ? 'it' : 'them'}; the row says what is
-            wrong.
+            {t('updater.brokenBanner', { count: brokenCount })}
           </span>
         </div>
       )}
@@ -225,14 +225,14 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
               placeholder={t('updater.filterPlaceholder', 'Filter by mod name, folder ID, or author...')}
-              aria-label="Filter mods"
+              aria-label={t('updater.filterAria', 'Filter mods')}
               className="w-full pl-9 pr-8 py-1.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
             {filterText && (
               <button
                 type="button"
                 onClick={() => setFilterText('')}
-                aria-label="Clear filter"
+                aria-label={t('updater.clearFilterAria', 'Clear filter')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
                 <X className="w-3.5 h-3.5" />
@@ -243,9 +243,17 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
           <div className="flex items-center gap-1 p-0.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-subtle)]">
             {(
               [
-                { id: 'all', label: `All (${mods.length})` },
-                { id: 'outdated', label: `Updates (${outdatedCount})` },
-                { id: 'current', label: `Current (${mods.length - outdatedCount})` },
+                { id: 'all', label: t('updater.allCount', { count: mods.length }) },
+                {
+                  id: 'outdated',
+                  label: t('updater.updatesCount', { count: outdatedCount }),
+                },
+                {
+                  id: 'current',
+                  label: t('updater.currentCount', {
+                    count: mods.length - outdatedCount,
+                  }),
+                },
               ] as const
             ).map((btn) => (
               <button
@@ -293,8 +301,8 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
             onClick={handleUpdateClick}
             title={
               selectedIds.length > 0
-                ? `Update ${selectedIds.length} selected mod${selectedIds.length === 1 ? '' : 's'}`
-                : `Update all ${updatableIds.length} mods with an available update`
+                ? t('updater.updateSelected', { count: selectedIds.length })
+                : t('updater.updateAllHint', { count: updatableIds.length })
             }
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-[12.5px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
           >
@@ -312,7 +320,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
             type="button"
             onClick={handleResetClick}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12.5px] font-medium text-[var(--text-secondary)] whitespace-nowrap transition-colors"
-            title="Refresh and rescan Mods folder"
+            title={t('updater.refreshHint', 'Refresh and rescan Mods folder')}
           >
             <RefreshCw className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
             {t('updater.refresh', 'Refresh')}
@@ -330,20 +338,35 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                   type="checkbox"
                   checked={allVisibleSelected}
                   onChange={() => onToggleSelectAll(visibleIds)}
-                  aria-label="Select all visible mods"
+                  aria-label={t(
+                    'updater.selectAllAria',
+                    'Select all visible mods'
+                  )}
                   className="w-3.5 h-3.5 accent-[var(--accent)] rounded cursor-pointer"
                 />
               </th>
               {(
                 [
-                  { key: 'folder', label: 'Folder', align: 'left' },
-                  { key: 'modName', label: 'Mod Name', align: 'left' },
+                  {
+                    key: 'folder',
+                    label: t('updater.folder', 'Folder'),
+                    align: 'left',
+                  },
+                  {
+                    key: 'modName',
+                    label: t('updater.modName', 'Mod Name'),
+                    align: 'left',
+                  },
                   { key: 'localVersion', label: t('updater.localVersion', 'Local Version'), align: 'left' },
                   // Steam publishes an update time, not a version, so this
                   // column is a date and never the mod's own About.xml version.
                   { key: 'steamVersion', label: t('updater.steamUpdated', 'Steam Updated'), align: 'left' },
                   { key: 'sizeMb', label: t('updater.size', 'Size'), align: 'right' },
-                  { key: 'updated', label: 'Updated', align: 'right' },
+                  {
+                    key: 'updated',
+                    label: t('updater.updated', 'Updated'),
+                    align: 'right',
+                  },
                 ] as const
               ).map((col) => (
                 <th
@@ -363,7 +386,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                 </th>
               ))}
               <th className="w-[104px] px-3 py-2.5 text-right whitespace-nowrap">
-                Actions
+                {t('updater.actions', 'Actions')}
               </th>
             </tr>
           </thead>
@@ -374,7 +397,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                   colSpan={8}
                   className="px-6 py-16 text-center text-[var(--text-muted)]"
                 >
-                  No mods found in <span className="font-mono">{rimWorldFolder}</span>.
+                  {t('updater.noModsFound', { folder: rimWorldFolder })}
                 </td>
               </tr>
             ) : (
@@ -418,7 +441,9 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                         type="checkbox"
                         checked={isSelected}
                         onChange={() => onToggleSelect(mod.id)}
-                        aria-label={`Select ${mod.modName}`}
+                        aria-label={t('updater.selectModAria', {
+                          name: mod.modName,
+                        })}
                         className="w-3.5 h-3.5 accent-[var(--accent)] rounded cursor-pointer"
                       />
                     </td>
@@ -442,11 +467,13 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                         </div>
                         {lockedAt ? (
                           <span
-                            title={`Pinned to v${lockedAt} in Installed Mods - updates skip this mod`}
+                            title={t('updater.pinnedHint', {
+                              version: lockedAt,
+                            })}
                             className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--status-warn)] whitespace-nowrap shrink-0"
                           >
                             <Lock className="w-3 h-3" aria-hidden="true" />
-                            Locked v{lockedAt}
+                            {t('updater.locked', { version: lockedAt })}
                           </span>
                         ) : mod.needsUpdate ? (
                           <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--status-warn)] whitespace-nowrap shrink-0">
@@ -470,7 +497,9 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                             aria-hidden="true"
                           />
                           <span className="break-words">
-                            Broken: {mod.brokenReason}
+                            {t('updater.brokenWith', {
+                              reason: mod.brokenReason,
+                            })}
                           </span>
                         </span>
                       )}
@@ -484,8 +513,12 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                             aria-hidden="true"
                           />
                           <span className="break-words">
-                            Not built for RimWorld {gameLine} · declares{' '}
-                            {unsupportedOnThisGame.declared.join(', ')}
+                            {t('updater.notBuiltFor', {
+                              version: gameLine,
+                              declared: unsupportedOnThisGame.declared.join(
+                                ', '
+                              ),
+                            })}
                           </span>
                         </span>
                       )}
@@ -509,8 +542,13 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                       <span
                         title={
                           mod.steamVersion
-                            ? `Last updated on the Steam Workshop: ${mod.steamVersion}`
-                            : 'No Steam Workshop update date for this mod yet.'
+                            ? t('updater.steamUpdatedHint', {
+                                date: mod.steamVersion,
+                              })
+                            : t(
+                                'updater.noSteamDate',
+                                'No Steam Workshop update date for this mod yet.'
+                              )
                         }
                       >
                         {mod.steamVersion || '—'}
@@ -530,18 +568,27 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                         <span className="inline-flex items-center gap-1">
                           <span
                             className="mr-1 max-w-[190px] text-right text-[10.5px] leading-snug text-[var(--status-warn)]"
-                            title="The folder is deleted from disk and its packageId is removed from ModsConfig.xml"
+                            title={t(
+                              'updater.deleteHint',
+                              'The folder is deleted from disk and its packageId is removed from ModsConfig.xml'
+                            )}
                           >
-                            Delete /{mod.folder} from disk + load order?
+                            {t('updater.deleteConfirm', {
+                              folder: mod.folder,
+                            })}
                           </span>
                           <button
                             type="button"
                             disabled={deletingId === mod.id}
                             onClick={() => void handleConfirmDelete(mod)}
-                            title={`Delete ${mod.folder} from disk and remove its ModsConfig.xml entry`}
+                            title={t('updater.deleteWithLoadOrderHint', {
+                              folder: mod.folder,
+                            })}
                             className="px-2 py-1 rounded bg-[var(--danger)] hover:opacity-90 disabled:opacity-50 text-[11.5px] font-semibold text-white"
                           >
-                            {deletingId === mod.id ? 'Deleting…' : 'Delete'}
+                            {deletingId === mod.id
+                              ? t('updater.deleting', 'Deleting…')
+                              : t('updater.delete', 'Delete')}
                           </button>
                           <button
                             type="button"
@@ -549,15 +596,19 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                             onClick={() => setConfirmDeleteId(null)}
                             className="px-2 py-1 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-primary)] disabled:opacity-50"
                           >
-                            Cancel
+                            {t('common.cancel', 'Cancel')}
                           </button>
                         </span>
                       ) : (
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(mod.id)}
-                          title={`Delete ${mod.folder} from disk`}
-                          aria-label={`Delete ${mod.modName}`}
+                          title={t('updater.deleteRowHint', {
+                            folder: mod.folder,
+                          })}
+                          aria-label={t('updater.deleteAria', {
+                            name: mod.modName,
+                          })}
                           className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--bg-surface-hover)] transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -566,8 +617,12 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                       <button
                         type="button"
                         onClick={() => void desktopApi.openModFolder(mod.folder)}
-                        title={`Open ${mod.folder} in Explorer`}
-                        aria-label={`Open ${mod.modName} folder`}
+                        title={t('updater.openFolderHint', {
+                          folder: mod.folder,
+                        })}
+                        aria-label={t('updater.openFolderAria', {
+                          name: mod.modName,
+                        })}
                         className="ml-1 p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface-hover)] transition-colors"
                       >
                         <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
@@ -608,7 +663,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                   : 'text-[var(--text-muted)]'
             }`}
           >
-            · SteamCMD: {steamCmdLabel}
+            {t('updater.steamCmdStatus', { label: steamCmdLabel })}
           </span>
           {backupEnabled && (
             <span className="hidden sm:inline-flex items-center gap-1 text-[var(--text-muted)] whitespace-nowrap">
@@ -616,7 +671,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                 className="w-3.5 h-3.5 text-[var(--status-ok)]"
                 aria-hidden="true"
               />
-              Backups enabled
+              {t('updater.backupsEnabled', 'Backups enabled')}
             </span>
           )}
         </div>
@@ -628,7 +683,10 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
             ·
           </span>
           <span>
-            {selectedIds.length} selected · {outdatedCount} outdated
+            {t('updater.footerCounts', {
+              selected: selectedIds.length,
+              outdated: outdatedCount,
+            })}
           </span>
         </div>
       </footer>
@@ -645,12 +703,13 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
               id="update-all-title"
               className="break-words text-[14.5px] font-semibold text-[var(--text-heading)]"
             >
-              Update all {updatableIds.length} mod
-              {updatableIds.length === 1 ? '' : 's'} with an available update?
+              {t('updater.confirmAllTitle', { count: updatableIds.length })}
             </h3>
             <p className="mt-1.5 text-[12.5px] text-[var(--text-muted)]">
-              No mods are selected, so RIMU will update every mod that has a
-              newer version. Mods pinned to a version stay as they are.
+              {t(
+                'updater.confirmAllBody',
+                'No mods are selected, so RIMU will update every mod that has a newer version. Mods pinned to a version stay as they are.'
+              )}
             </p>
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <button
@@ -658,7 +717,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                 onClick={() => setConfirmUpdateAllOpen(false)}
                 className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
               >
-                Cancel
+                {t('common.cancel', 'Cancel')}
               </button>
               <button
                 type="button"
@@ -666,7 +725,7 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
               >
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                Update {updatableIds.length}
+                {t('updater.updateCount', { count: updatableIds.length })}
               </button>
             </div>
           </div>

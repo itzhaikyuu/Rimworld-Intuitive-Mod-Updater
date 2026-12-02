@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_WORKSHOP_HOME } from '../data/mockData';
+import { useTranslation } from '../i18n';
 import {
   isBookmarked,
   loadBookmarks,
@@ -101,6 +102,7 @@ const WebviewTabPane: React.FC<WebviewTabPaneProps> = React.memo(
     onSubscribeMod,
     onLoadFailed,
   }) {
+  const { t } = useTranslation();
   const elRef = useRef<WebViewElement | null>(null);
   const initialSrcRef = useRef(tab.url || DEFAULT_WORKSHOP_HOME);
   const onSubscribeModRef = useRef(onSubscribeMod);
@@ -305,7 +307,9 @@ const WebviewTabPane: React.FC<WebviewTabPaneProps> = React.memo(
                 aria-hidden="true"
               />
               <p className="text-[13px]">
-                Loading {tab.title || 'Steam Workshop'}...
+                {t('downloader.loadingPage', {
+                  name: tab.title || t('downloader.steamWorkshop'),
+                })}
               </p>
               <p className="max-w-[80%] truncate font-mono text-[11px] text-[var(--text-muted)]">
                 {tab.url}
@@ -317,7 +321,7 @@ const WebviewTabPane: React.FC<WebviewTabPaneProps> = React.memo(
                 className="w-6 h-6 text-[var(--status-warn)]"
                 aria-hidden="true"
               />
-              <p className="text-[13px]">Could not load this page.</p>
+              <p className="text-[13px]">{t('downloader.loadFailed')}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -328,7 +332,7 @@ const WebviewTabPane: React.FC<WebviewTabPaneProps> = React.memo(
                 }}
                 className="px-3 py-1.5 rounded-md bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold"
               >
-                Retry
+                {t('downloader.retry')}
               </button>
             </>
           )}
@@ -355,7 +359,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   queueOnly,
   onToggleQueueOnly,
 }) => {
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+  const { t } = useTranslation();
+  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
   const lastUsedAtRef = useRef<Record<string, number>>({});
   const [warmLimit, setWarmLimit] = useState<number>(() => readWarmTabs());
   const [warmTabIds, setWarmTabIds] = useState<string[]>(() =>
@@ -625,11 +630,13 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               className="w-3.5 h-3.5 text-[var(--accent)]"
               aria-hidden="true"
             />
-            <span className="tabular-nums">View Queue ({queueCount})</span>
+            <span className="tabular-nums">
+              {t('downloader.viewQueueCount', { count: queueCount })}
+            </span>
           </button>
 
           <label
-            title="Add mods to the queue without starting the download"
+            title={t('downloader.queueOnlyHint')}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-secondary)] cursor-pointer select-none hover:border-[var(--border-strong)] transition-colors"
           >
             <input
@@ -638,7 +645,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               onChange={(e) => onToggleQueueOnly(e.target.checked)}
               className="w-3.5 h-3.5 accent-[var(--accent)] rounded cursor-pointer"
             />
-            <span className="whitespace-nowrap">Queue only</span>
+            <span className="whitespace-nowrap">{t('downloader.queueOnly')}</span>
           </label>
 
           {quickDownloadId ? (
@@ -650,19 +657,23 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               {activeQueueEntry
                 ? activeQueueEntry.status === 'Downloading'
-                  ? `Downloading ${quickDownloadId} (${activeQueueEntry.progress}%)`
-                  : `Queued (${quickDownloadId})`
-                : `Download Mod (${quickDownloadId})`}
+                  ? t('downloader.downloadingMod', {
+                      id: quickDownloadId,
+                      progress: activeQueueEntry.progress,
+                    })
+                  : t('downloader.queuedMod', { id: quickDownloadId })
+                : t('downloader.downloadMod', { id: quickDownloadId })}
             </button>
           ) : (
             <span className="text-[12px] text-[var(--text-muted)] px-2">
-              Open a Workshop item or right-click any mod link to queue for SteamCMD
+              {t('downloader.quickDownloadHint')}
             </span>
           )}
         </div>
 
         <div className="text-[11.5px] font-mono text-[var(--text-muted)] truncate max-w-md">
-          SteamCMD ({steamCmdPath || 'auto-detect'}) → {modsFolderPath || 'no Mods folder yet'}
+          SteamCMD ({steamCmdPath || t('downloader.autoDetect')}) →{' '}
+          {modsFolderPath || t('downloader.noModsFolder')}
         </div>
       </div>
 
@@ -703,12 +714,12 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             ) : (
               <RotateCw className="h-3 w-3" aria-hidden="true" />
             )}
-            Check again
+            {t('downloader.checkAgain')}
           </button>
           <button
             type="button"
             onClick={() => setSteamWarningDismissed(true)}
-            aria-label="Dismiss Steam status warning"
+            aria-label={t('downloader.dismissSteamWarning')}
             className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -728,7 +739,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 title={
                   isActive
                     ? tab.url
-                    : 'Recently used tabs stay loaded; this one reloads when selected'
+                    : t('downloader.inactiveTabHint')
                 }
                 className={`group flex items-center gap-2 max-w-[240px] min-w-[140px] pl-3 pr-2 py-1.5 rounded-t-md border border-b-0 cursor-pointer select-none transition-colors ${
                   isActive
@@ -745,7 +756,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                   aria-hidden="true"
                 />
                 <span className="text-[12px] font-medium truncate flex-1">
-                  {tab.title || 'RimWorld Workshop'}
+                  {tab.title || t('downloader.defaultTabTitle')}
                 </span>
                 <button
                   type="button"
@@ -753,7 +764,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                     e.stopPropagation();
                     onCloseTab(tab.id);
                   }}
-                  aria-label={`Close ${tab.title} tab`}
+                  aria-label={t('downloader.closeTab', { title: tab.title })}
                   className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
                 >
                   <X className="w-3 h-3" />
@@ -765,18 +776,18 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           <button
             type="button"
             onClick={() => onNewTab(DEFAULT_WORKSHOP_HOME)}
-            title="New Tab (RimWorld Workshop)"
+            title={t('downloader.newTabWorkshop')}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 mb-0.5 rounded text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)] whitespace-nowrap shrink-0 transition-colors"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            New Tab
+            {t('downloader.newTab')}
           </button>
 
           <label
-            title="How many tabs stay loaded in memory. Lower uses less RAM; unloaded tabs reload when selected."
+            title={t('downloader.loadedTabsHint')}
             className="inline-flex items-center gap-1 ml-1 mb-0.5 px-2 py-1 rounded text-[11.5px] text-[var(--text-muted)] whitespace-nowrap shrink-0"
           >
-            Loaded
+            {t('downloader.loaded')}
             <select
               value={warmLimit}
               onChange={(e) => {
@@ -784,7 +795,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 setWarmLimit(next);
                 writeWarmTabs(next);
               }}
-              aria-label="Number of tabs kept loaded"
+              aria-label={t('downloader.loadedTabsAria')}
               className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded px-1 py-0.5 text-[11.5px] text-[var(--text-primary)]"
             >
               {WARM_TABS_CHOICES.map((n) => (
@@ -799,7 +810,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             type="button"
             onClick={() => setShowBookmarks((v) => !v)}
             aria-expanded={showBookmarks}
-            title="Bookmarks"
+            title={t('downloader.bookmarks')}
             className={`inline-flex items-center gap-1 px-2.5 py-1.5 mb-0.5 rounded text-[12px] font-medium whitespace-nowrap shrink-0 transition-colors ${
               showBookmarks
                 ? 'bg-[var(--bg-surface-elevated)] text-[var(--text-primary)]'
@@ -807,17 +818,17 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             }`}
           >
             <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
-            Bookmark ({bookmarks.length})
+            {t('downloader.bookmarkCount', { count: bookmarks.length })}
           </button>
 
           <button
             type="button"
             onClick={() => onNewTab('https://www.google.com/')}
-            title="Open Google in a new tab"
+            title={t('downloader.openGoogle')}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 mb-0.5 rounded text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)] whitespace-nowrap shrink-0 transition-colors"
           >
             <Globe className="w-3.5 h-3.5" aria-hidden="true" />
-            Google
+            {t('downloader.google')}
           </button>
         </div>
 
@@ -825,8 +836,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           <div className="px-3 py-2 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-2">
             {bookmarks.length === 0 ? (
               <span className="text-[12px] text-[var(--text-muted)]">
-                No bookmarks yet — open a page and click the star in the address
-                bar.
+                {t('downloader.noBookmarks')}
               </span>
             ) : (
               bookmarks.map((bookmark) => (
@@ -845,7 +855,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleRemoveBookmark(bookmark)}
-                    aria-label={`Remove bookmark ${bookmark.title}`}
+                    aria-label={t('downloader.removeBookmark', {
+                      title: bookmark.title,
+                    })}
                     className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
                   >
                     <X className="w-3 h-3" />
@@ -866,7 +878,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               type="button"
               disabled={!activeTab.canGoBack}
               onClick={handleGoBack}
-              aria-label="Back"
+              aria-label={t('downloader.back')}
               className="p-1.5 rounded text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:pointer-events-none transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -875,7 +887,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               type="button"
               disabled={!activeTab.canGoForward}
               onClick={handleGoForward}
-              aria-label="Forward"
+              aria-label={t('downloader.forward')}
               className="p-1.5 rounded text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:pointer-events-none transition-colors"
             >
               <ArrowRight className="w-4 h-4" />
@@ -883,7 +895,11 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             <button
               type="button"
               onClick={handleReload}
-              aria-label={activeTab.isLoading ? 'Stop loading' : 'Reload page'}
+              aria-label={
+                activeTab.isLoading
+                  ? t('downloader.stopLoading')
+                  : t('downloader.reloadPage')
+              }
               className="p-1.5 rounded text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
             >
               <RotateCw
@@ -893,8 +909,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             <button
               type="button"
               onClick={handleGoHome}
-              title={`Home (${DEFAULT_WORKSHOP_HOME})`}
-              aria-label="Home"
+              title={t('downloader.homeWithUrl', { url: DEFAULT_WORKSHOP_HOME })}
+              aria-label={t('downloader.home')}
               className="p-1.5 rounded text-[var(--accent)] hover:bg-[var(--bg-surface-hover)] transition-colors"
             >
               <Home className="w-4 h-4" />
@@ -910,8 +926,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               type="text"
               value={addressInput}
               onChange={(e) => setAddressInput(e.target.value)}
-              aria-label="Workshop URL, Mod ID, or search query"
-              placeholder="Enter Steam Workshop URL, numeric Mod ID, or search mods..."
+              aria-label={t('downloader.addressAria')}
+              placeholder={t('downloader.addressPlaceholder')}
               className="w-full pl-8 pr-3 py-1.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
             />
           </div>
@@ -920,7 +936,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             type="submit"
             className="px-3 py-1.5 rounded-md bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-primary)] whitespace-nowrap transition-colors"
           >
-            Go
+            {t('downloader.go')}
           </button>
 
           {activeTab.url && (
@@ -928,7 +944,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               href={activeTab.url}
               target="_blank"
               rel="noreferrer"
-              title="Open current URL in system browser"
+              title={t('downloader.openExternal')}
               className="p-1.5 rounded-md bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5" />
@@ -939,7 +955,11 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             type="button"
             onClick={handleToggleBookmark}
             aria-pressed={activeBookmarked}
-            title={activeBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+            title={
+              activeBookmarked
+                ? t('downloader.unbookmark')
+                : t('downloader.bookmarkPage')
+            }
             className={`p-1.5 rounded-md bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] border transition-colors ${
               activeBookmarked
                 ? 'border-[var(--accent)]/60 text-[var(--accent)]'
@@ -982,11 +1002,10 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           <div className="h-full flex flex-col items-center justify-center p-8 text-center">
             <Globe className="w-10 h-10 text-[var(--accent)] mb-3" />
             <h3 className="font-display text-lg font-semibold text-[var(--text-heading)]">
-              Electron Webview Host Required
+              {t('downloader.webviewRequiredTitle')}
             </h3>
             <p className="text-[13px] text-[var(--text-muted)] max-w-md mt-1">
-              Live Steam Workshop browsing via &lt;webview&gt; runs inside the
-              RimWorld Mod Updater Electron desktop window.
+              {t('downloader.webviewRequiredBody')}
             </p>
           </div>
         )}

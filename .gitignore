@@ -16,3 +16,5 @@ data/config.json
 
 # e2e harness build output
 scripts/e2e/.build/
+
+NOTES.txt

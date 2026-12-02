@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Loader2, Trash2, X } from 'lucide-react';
 import { desktopApi } from '../utils/desktopApi';
 import type { UnusedModsScan } from '../types/electron';
+import { useTranslation } from '../i18n';
 
 /**
  * Reclaims <game>/Mods space without deleting anything: the mods listed here are
@@ -20,6 +21,7 @@ export const UnusedModsModal: React.FC<UnusedModsModalProps> = ({
   onClose,
   onRemoved,
 }) => {
+  const { t } = useTranslation();
   const [scan, setScan] = useState<UnusedModsScan | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
@@ -76,10 +78,8 @@ export const UnusedModsModal: React.FC<UnusedModsModalProps> = ({
       setResult({ trashFolder: outcome.trashFolder, moved: outcome.moved.length });
       onRemoved(
         outcome.moved.length > 0
-          ? `Moved ${outcome.moved.length} unused mod${
-              outcome.moved.length === 1 ? '' : 's'
-            } out of the game folder.`
-          : 'Nothing was moved.'
+          ? t('unusedMods.removedSummary', { count: outcome.moved.length })
+          : t('unusedMods.nothingMoved', 'Nothing was moved.')
       );
     } catch (err) {
       setError((err as Error).message);
@@ -102,19 +102,20 @@ export const UnusedModsModal: React.FC<UnusedModsModalProps> = ({
               id="unused-mods-title"
               className="text-[14px] font-semibold text-[var(--text-heading)]"
             >
-              Mods no instance uses
+              {t('unusedMods.title', 'Mods no instance uses')}
             </h3>
             <p className="mt-1 break-words text-[11.5px] text-[var(--text-muted)]">
-              These sit in the game&apos;s Mods folder but no instance loads
-              them. They are moved to RIMU&apos;s removed-mods folder, not
-              deleted.
+              {t(
+                'unusedMods.subtitle',
+                "These sit in the game's Mods folder but no instance loads them. They are moved to RIMU's removed-mods folder, not deleted."
+              )}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={removing}
-            aria-label="Close"
+            aria-label={t('settings.close', 'Close')}
             className="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
           >
             <X className="h-4 w-4" />
@@ -125,21 +126,25 @@ export const UnusedModsModal: React.FC<UnusedModsModalProps> = ({
           {loading ? (
             <p className="flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              Scanning the game Mods folder…
+              {t('unusedMods.scanning', 'Scanning the game Mods folder…')}
             </p>
           ) : !scan ? (
             <p className="text-[12px] text-[var(--text-muted)]">
-              Nothing to show.
+              {t('unusedMods.nothingToShow', 'Nothing to show.')}
             </p>
           ) : scan.mods.length === 0 ? (
             <p className="text-[12px] text-[var(--text-secondary)]">
-              Nothing to remove — every mod in {scan.gameModsFolder} belongs to
-              an instance.
+              {t('unusedMods.nothingToRemove', {
+                folder: scan.gameModsFolder,
+              })}
             </p>
           ) : (
             <>
               <p className="mb-1.5 break-all font-mono text-[10.5px] text-[var(--text-muted)]">
-                {scan.gameModsFolder} · {scan.keptCount} used by an instance
+                {t('unusedMods.folderSummary', {
+                  folder: scan.gameModsFolder,
+                  count: scan.keptCount,
+                })}
               </p>
               <ul className="space-y-1">
                 {scan.mods.map((mod) => {
@@ -170,8 +175,10 @@ export const UnusedModsModal: React.FC<UnusedModsModalProps> = ({
 
         {result && (
           <p className="break-all px-5 pb-2 font-mono text-[10.5px] text-[var(--text-muted)]">
-            Moved {result.moved} to {result.trashFolder} — move them back to
-            restore.
+            {t('unusedMods.movedTo', {
+              count: result.moved,
+              folder: result.trashFolder,
+            })}
           </p>
         )}
         {error && (
@@ -188,7 +195,7 @@ export const UnusedModsModal: React.FC<UnusedModsModalProps> = ({
             disabled={removing}
             className="text-[11.5px] text-[var(--text-muted)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline disabled:opacity-50"
           >
-            Close
+            {t('settings.close', 'Close')}
           </button>
           <button
             type="button"
@@ -201,7 +208,7 @@ export const UnusedModsModal: React.FC<UnusedModsModalProps> = ({
             ) : (
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            Move {selected.size} mod{selected.size === 1 ? '' : 's'} out
+            {t('unusedMods.move', { count: selected.size })}
           </button>
         </div>
       </div>

@@ -65,7 +65,7 @@ export const SideNav: React.FC<SideNavProps> = ({
 
   return (
     <nav
-      aria-label="Main navigation"
+      aria-label={t('nav.mainNavigation', 'Main navigation')}
       className={`flex flex-col shrink-0 h-full bg-[var(--bg-topbar)] border-r border-[var(--border-subtle)] py-3 gap-1 ${
         compact ? 'w-16 items-center' : 'w-52 px-2'
       }`}
@@ -122,8 +122,8 @@ export const SideNav: React.FC<SideNavProps> = ({
         <button
           type="button"
           onClick={onToggleQueue}
-          title={`${t('nav.viewQueue', 'View Queue')} (${queueCount})`}
-          aria-label={`${t('nav.viewQueue', 'View Queue')} (${queueCount})`}
+          title={t('nav.viewQueueCount', { count: queueCount })}
+          aria-label={t('nav.viewQueueCount', { count: queueCount })}
           className={`${boxClass(compact, 'gap-2 text-[12.5px]')} border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-primary)]`}
         >
           <ListOrdered
@@ -145,12 +145,12 @@ export const SideNav: React.FC<SideNavProps> = ({
         <button
           type="button"
           onClick={onOpenSettings}
-          aria-label="Open Settings"
-          title="Settings"
+          aria-label={t('nav.openSettings', 'Open settings')}
+          title={t('settings.title', 'Settings')}
           className={`${boxClass(compact, 'gap-2 text-[12.5px]')} border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-primary)]`}
         >
           <Settings className="w-4 h-4 shrink-0 text-[var(--accent)]" />
-          {!compact && <span>Settings</span>}
+          {!compact && <span>{t('settings.title', 'Settings')}</span>}
         </button>
       </div>
     </nav>

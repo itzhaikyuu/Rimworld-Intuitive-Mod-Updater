@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUp, Check, Folder, Info, X } from 'lucide-react';
 import { desktopApi } from '../utils/desktopApi';
+import { useTranslation } from '../i18n';
 
 interface DirectoryEntry {
   name: string;
@@ -28,6 +29,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
   onClose,
   onSelectPath,
 }) => {
+  const { t } = useTranslation();
   const [pathInput, setPathInput] = useState(initialPath);
   const [listing, setListing] = useState<BrowseResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -75,23 +77,25 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-md p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Select RimWorld Mods Directory"
+      aria-label={t('directoryPicker.ariaLabel', 'Select RimWorld Mods Directory')}
     >
       <div className="w-full max-w-2xl rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-topbar)]">
           <div>
             <h3 className="font-display text-[15px] font-semibold text-[var(--text-heading)]">
-              Select RimWorld or Mods Folder
+              {t('directoryPicker.title', 'Select RimWorld or Mods Folder')}
             </h3>
             <p className="text-[12px] text-[var(--text-muted)]">
-              Selecting a folder containing the RimWorld executable automatically
-              resolves to its Mods subdirectory.
+              {t(
+                'directoryPicker.subtitle',
+                'Selecting a folder containing the RimWorld executable automatically resolves to its Mods subdirectory.'
+              )}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close directory picker"
+            aria-label={t('directoryPicker.close', 'Close directory picker')}
             className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
           >
             <X className="w-4 h-4" />
@@ -105,7 +109,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
               type="button"
               disabled={!listing?.parentDir || loading}
               onClick={() => listing?.parentDir && loadDir(listing.parentDir)}
-              title="Up one level"
+              title={t('directoryPicker.upOneLevel', 'Up one level')}
               className="p-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] disabled:opacity-40"
             >
               <ArrowUp className="w-4 h-4" />
@@ -120,7 +124,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
                   loadDir(pathInput);
                 }
               }}
-              placeholder="Enter folder path..."
+              placeholder={t('directoryPicker.pathPlaceholder', 'Enter folder path...')}
               className="flex-1 min-w-0 px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12.5px] text-[var(--text-primary)]"
             />
             <button
@@ -128,14 +132,14 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
               onClick={() => loadDir(pathInput)}
               className="px-3 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text-primary)]"
             >
-              Browse
+              {t('directoryPicker.browse', 'Browse')}
             </button>
           </div>
 
           {listing?.quickPaths && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11.5px] text-[var(--text-muted)] mr-1">
-                Quick locations:
+                {t('directoryPicker.quickLocations', 'Quick locations:')}
               </span>
               {listing.quickPaths.map((q) => (
                 <button
@@ -156,7 +160,10 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
               <span>
                 <strong className="font-semibold">RimWorld.exe</strong> or{' '}
                 <strong className="font-semibold">RimWorldWin64.exe</strong>{' '}
-                detected here. Selecting this folder will resolve to{' '}
+                {t(
+                  'directoryPicker.exeDetected',
+                  'detected here. Selecting this folder will resolve to'
+                )}{' '}
                 <code className="font-mono text-[11.5px]">
                   {listing.currentDir}/Mods
                 </code>
@@ -174,11 +181,14 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
         <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)] min-h-[220px]">
           {loading ? (
             <div className="p-8 text-center text-[13px] text-[var(--text-muted)]">
-              Scanning directory...
+              {t('directoryPicker.scanning', 'Scanning directory...')}
             </div>
           ) : !listing || listing.directories.length === 0 ? (
             <div className="p-8 text-center text-[13px] text-[var(--text-muted)]">
-              No subdirectories found in this folder.
+              {t(
+                'directoryPicker.empty',
+                'No subdirectories found in this folder.'
+              )}
             </div>
           ) : (
             listing.directories.map((dir) => (
@@ -203,7 +213,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
         {/* Footer */}
         <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-topbar)] flex items-center justify-between gap-3">
           <span className="font-mono text-[11.5px] text-[var(--text-muted)] truncate">
-            Target: {pathInput}
+            {t('directoryPicker.target', { path: pathInput })}
           </span>
           <div className="flex items-center gap-2 shrink-0">
             <button
@@ -211,7 +221,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
               onClick={onClose}
               className="px-3.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[12.5px] font-medium text-[var(--text-primary)]"
             >
-              Cancel
+              {t('directoryPicker.cancel', 'Cancel')}
             </button>
             <button
               type="button"
@@ -220,7 +230,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[12.5px] font-semibold text-[var(--accent-fg)]"
             >
               <Check className="w-3.5 h-3.5" aria-hidden="true" />
-              Select Folder
+              {t('directoryPicker.selectFolder', 'Select Folder')}
             </button>
           </div>
         </div>

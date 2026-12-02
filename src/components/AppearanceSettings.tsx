@@ -15,30 +15,55 @@ import {
   applyAppearance,
   matchLookPreset,
 } from '../utils/appearance';
+import { useTranslation } from '../i18n';
 
 interface Option<T extends string> {
   value: T;
   label: string;
+  labelKey: string;
   hint: string;
+  hintKey: string;
 }
 
 const STYLES: Option<AppearanceStyle>[] = [
   {
     value: 'classic',
     label: 'Classic',
+    labelKey: 'appearance.style.classic.label',
     hint: 'Outlined panels and rows, as the app has always looked.',
+    hintKey: 'appearance.style.classic.hint',
   },
   {
     value: 'minimal',
     label: 'Minimal',
+    labelKey: 'appearance.style.minimal.label',
     hint: 'Flat fills, hairline borders, no shadows. Quieter and softer.',
+    hintKey: 'appearance.style.minimal.hint',
   },
 ];
 
 const CORNERS: Option<AppearanceCorners>[] = [
-  { value: 'sharp', label: 'Sharp', hint: 'Square corners everywhere.' },
-  { value: 'soft', label: 'Soft', hint: 'The default rounding.' },
-  { value: 'round', label: 'Round', hint: 'Pill-ish buttons and panels.' },
+  {
+    value: 'sharp',
+    label: 'Sharp',
+    labelKey: 'appearance.corners.sharp.label',
+    hint: 'Square corners everywhere.',
+    hintKey: 'appearance.corners.sharp.hint',
+  },
+  {
+    value: 'soft',
+    label: 'Soft',
+    labelKey: 'appearance.corners.soft.label',
+    hint: 'The default rounding.',
+    hintKey: 'appearance.corners.soft.hint',
+  },
+  {
+    value: 'round',
+    label: 'Round',
+    labelKey: 'appearance.corners.round.label',
+    hint: 'Pill-ish buttons and panels.',
+    hintKey: 'appearance.corners.round.hint',
+  },
 ];
 
 /** The five preferences the appearance controls own. */
@@ -51,36 +76,74 @@ const APPEARANCE_KEYS = [
 ] as const;
 
 const LAYOUTS: Option<AppearanceLayout>[] = [
-  { value: 'top', label: 'Top bar', hint: 'Tabs along the top, as before.' },
+  {
+    value: 'top',
+    label: 'Top bar',
+    labelKey: 'appearance.layout.top.label',
+    hint: 'Tabs along the top, as before.',
+    hintKey: 'appearance.layout.top.hint',
+  },
   {
     value: 'sidebar',
     label: 'Sidebar',
+    labelKey: 'appearance.layout.sidebar.label',
     hint: 'Tabs down the left side, with labels.',
+    hintKey: 'appearance.layout.sidebar.hint',
   },
   {
     value: 'rail',
     label: 'Rail',
+    labelKey: 'appearance.layout.rail.label',
     hint: 'Icons only down the left, for narrow windows.',
+    hintKey: 'appearance.layout.rail.hint',
   },
 ];
 
 const FONTS: Option<AppearanceFont>[] = [
-  { value: 'jakarta', label: 'Jakarta', hint: 'The default tight geometric sans.' },
-  { value: 'public', label: 'Public', hint: 'A wider, more neutral sans.' },
-  { value: 'system', label: 'System', hint: 'Your OS UI font. No web font needed.' },
-  { value: 'serif', label: 'Serif', hint: 'Georgia-style, easier on long reading.' },
+  {
+    value: 'jakarta',
+    label: 'Jakarta',
+    labelKey: 'appearance.font.jakarta.label',
+    hint: 'The default tight geometric sans.',
+    hintKey: 'appearance.font.jakarta.hint',
+  },
+  {
+    value: 'public',
+    label: 'Public',
+    labelKey: 'appearance.font.public.label',
+    hint: 'A wider, more neutral sans.',
+    hintKey: 'appearance.font.public.hint',
+  },
+  {
+    value: 'system',
+    label: 'System',
+    labelKey: 'appearance.font.system.label',
+    hint: 'Your OS UI font. No web font needed.',
+    hintKey: 'appearance.font.system.hint',
+  },
+  {
+    value: 'serif',
+    label: 'Serif',
+    labelKey: 'appearance.font.serif.label',
+    hint: 'Georgia-style, easier on long reading.',
+    hintKey: 'appearance.font.serif.hint',
+  },
 ];
 
 const DENSITIES: Option<AppearanceDensity>[] = [
   {
     value: 'comfortable',
     label: 'Comfortable',
+    labelKey: 'appearance.density.comfortable.label',
     hint: 'Roomier rows and padding.',
+    hintKey: 'appearance.density.comfortable.hint',
   },
   {
     value: 'compact',
     label: 'Compact',
+    labelKey: 'appearance.density.compact.label',
     hint: 'Fits more rows on screen at once.',
+    hintKey: 'appearance.density.compact.hint',
   },
 ];
 
@@ -95,6 +158,7 @@ function Row<T extends string>({
   value: T;
   onChange: (next: T) => void;
 }) {
+  const { t } = useTranslation();
   const active = options.find((option) => option.value === value) ?? options[0];
   return (
     <div className="space-y-1.5">
@@ -103,7 +167,7 @@ function Row<T extends string>({
           {title}
         </span>
         <span className="text-[11.5px] text-[var(--text-muted)] text-right">
-          {active.hint}
+          {t(active.hintKey, active.hint)}
         </span>
       </div>
       <div
@@ -125,7 +189,7 @@ function Row<T extends string>({
                 : 'bg-[var(--bg-inset)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
             }`}
           >
-            {option.label}
+            {t(option.labelKey, option.label)}
           </button>
         ))}
       </div>
@@ -139,6 +203,7 @@ function Row<T extends string>({
  * user sees the result without closing Settings.
  */
 export default function AppearanceSettings() {
+  const { t } = useTranslation();
   const [prefs, setPrefs] = useState(readUiPrefs);
 
   useEffect(() => {
@@ -171,23 +236,25 @@ export default function AppearanceSettings() {
     <section className="space-y-3">
       <div className="flex items-center justify-between">
         <div className="text-[13px] font-semibold text-[var(--text-heading)]">
-          Interface
+          {t('appearance.interface', 'Interface')}
         </div>
         <button
           type="button"
           onClick={resetToDefaults}
           className="text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
         >
-          Reset
+          {t('appearance.reset', 'Reset')}
         </button>
       </div>
       <div className="space-y-1.5">
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
-            Look
+            {t('appearance.look', 'Look')}
           </span>
           <span className="text-right text-[11.5px] text-[var(--text-muted)]">
-            {activeLook ? 'Bundles layout, font and shape' : 'Custom mix'}
+            {activeLook
+              ? t('appearance.lookBundled', 'Bundles layout, font and shape')
+              : t('appearance.lookCustom', 'Custom mix')}
           </span>
         </div>
         {/* One row of five: all the looks stay visible next to each other. */}
@@ -214,31 +281,31 @@ export default function AppearanceSettings() {
         </div>
       </div>
       <Row
-        title="Layout"
+        title={t('appearance.layoutTitle', 'Layout')}
         options={LAYOUTS}
         value={prefs.appearanceLayout}
         onChange={(next) => update('appearanceLayout', next)}
       />
       <Row
-        title="Style"
+        title={t('appearance.styleTitle', 'Style')}
         options={STYLES}
         value={prefs.appearanceStyle}
         onChange={(next) => update('appearanceStyle', next)}
       />
       <Row
-        title="Corners"
+        title={t('appearance.cornersTitle', 'Corners')}
         options={CORNERS}
         value={prefs.appearanceCorners}
         onChange={(next) => update('appearanceCorners', next)}
       />
       <Row
-        title="Font"
+        title={t('appearance.fontTitle', 'Font')}
         options={FONTS}
         value={prefs.appearanceFont}
         onChange={(next) => update('appearanceFont', next)}
       />
       <Row
-        title="Density"
+        title={t('appearance.densityTitle', 'Density')}
         options={DENSITIES}
         value={prefs.appearanceDensity}
         onChange={(next) => update('appearanceDensity', next)}

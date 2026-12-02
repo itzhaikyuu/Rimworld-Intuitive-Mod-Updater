@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { FcpAvailableMod, FcpInstalledMod } from '../types/mods';
 import { readUiPrefs, writeUiPrefs } from '../utils/uiPrefs';
+import { useTranslation } from '../i18n';
 
 export interface FcpRateLimitInfo {
   limit: string;
@@ -65,6 +66,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
   onRunGitAction,
   onClearLogs,
 }) => {
+  const { t } = useTranslation();
   const [confirmMigrate, setConfirmMigrate] = useState<string | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<'installed' | 'available'>(
     // Remembered per project, so FCP and ESCP each reopen on their own tab.
@@ -149,7 +151,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              Installed Mods ({installed.length})
+              {t('fcp.installedTab', { count: installed.length })}
             </button>
             <button
               type="button"
@@ -160,7 +162,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              Install New ({available.length})
+              {t('fcp.installNewTab', { count: available.length })}
             </button>
           </div>
         </div>
@@ -175,7 +177,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={`Filter ${repoPrefix} repos...`}
+              placeholder={t('fcp.filterPlaceholder', { prefix: repoPrefix })}
               className="w-full pl-8 pr-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
           </div>
@@ -192,7 +194,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
               }`}
               aria-hidden="true"
             />
-            {isCheckingAny ? 'Checking...' : 'Check Updates'}
+            {isCheckingAny ? t('fcp.checking') : t('fcp.checkUpdates')}
           </button>
 
           <button
@@ -206,7 +208,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:bg-[var(--bg-surface-elevated)] disabled:text-[var(--text-muted)] disabled:border disabled:border-[var(--border-subtle)] disabled:opacity-60 disabled:cursor-not-allowed text-[12px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            Update All ({updatesPendingCount})
+            {t('fcp.updateAll', { count: updatesPendingCount })}
           </button>
         </div>
       </div>
@@ -215,23 +217,26 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
       <div className="px-4 lg:px-6 py-2 bg-[var(--bg-topbar)] border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
         <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
           <span>
-            {installed.length} installed ({gitInstalledCount} Git ·{' '}
-            {nonGitCount} Non-Git)
+            {t('fcp.installedSummary', {
+              installed: installed.length,
+              git: gitInstalledCount,
+              nonGit: nonGitCount,
+            })}
           </span>
           <span aria-hidden="true">·</span>
-          <span>{available.length} available on GitHub</span>
+          <span>{t('fcp.availableSummary', { count: available.length })}</span>
           {isCheckingAny ? (
             <>
               <span aria-hidden="true">·</span>
               <span className="text-[var(--status-info)] font-medium">
-                Checking {checkingRepos.length} repo(s) for updates...
+                {t('fcp.checkingRepos', { count: checkingRepos.length })}
               </span>
             </>
           ) : updatesPendingCount > 0 ? (
             <>
               <span aria-hidden="true">·</span>
               <span className="text-[var(--status-warn)] font-semibold">
-                {updatesPendingCount} update(s) behind origin
+                {t('fcp.updatesBehind', { count: updatesPendingCount })}
               </span>
             </>
           ) : null}
@@ -240,8 +245,13 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
         <div className="flex items-center gap-3 font-mono text-[11.5px] tabular-nums">
           {rateLimit && (
             <span>
-              GitHub API: {rateLimit.remaining}/{rateLimit.limit} remaining (
-              {rateLimit.authenticated ? 'PAT Active' : 'Unauthenticated'})
+              {t('fcp.rateLimit', {
+                remaining: rateLimit.remaining,
+                limit: rateLimit.limit,
+                status: rateLimit.authenticated
+                  ? t('fcp.patActive')
+                  : t('fcp.unauthenticated'),
+              })}
             </span>
           )}
           <button
@@ -249,7 +259,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
             onClick={onRefreshRepos}
             className="text-[var(--accent-secondary)] hover:underline"
           >
-            Refresh Repo List
+            {t('fcp.refreshRepoList')}
           </button>
         </div>
       </div>
@@ -262,7 +272,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
             onClick={onRefreshRepos}
             className="underline font-medium shrink-0"
           >
-            Retry
+            {t('fcp.retry')}
           </button>
         </div>
       )}
@@ -271,25 +281,30 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
       <div className="flex-1 overflow-y-auto px-4 lg:px-6 py-4">
         {loading ? (
           <div className="py-16 px-4 text-center text-[13.5px] text-[var(--text-muted)] break-words">
-            Fetching {githubOrgName} repositories and scanning{' '}
+            {t('fcp.fetching', { org: githubOrgName })}{' '}
             <span className="font-mono break-all">{modsFolderPath}</span>...
           </div>
         ) : activeSubTab === 'installed' ? (
           filteredInstalled.length === 0 ? (
             <div className="py-16 text-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6">
               <p className="text-[14px] font-medium text-[var(--text-heading)] break-words">
-                No {repoPrefix} folders installed in {modsFolderPath}
+                {t('fcp.emptyInstalled', {
+                  prefix: repoPrefix,
+                  path: modsFolderPath,
+                })}
               </p>
               <p className="text-[12.5px] text-[var(--text-muted)] mt-1">
-                Switch to Install New (Available on GitHub) to clone {shortCode}
-                {' '}modules directly into your RimWorld Mods folder.
+                {t('fcp.emptyInstalledHint', { code: shortCode })}
               </p>
               <button
                 type="button"
                 onClick={() => setActiveSubTab('available')}
                 className="mt-4 px-4 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12.5px] font-semibold text-[var(--accent-fg)]"
               >
-                Browse Available {repoPrefix} Repos ({available.length})
+                {t('fcp.browseAvailable', {
+                  prefix: repoPrefix,
+                  count: available.length,
+                })}
               </button>
             </div>
           ) : (
@@ -333,7 +348,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                                   className="w-3.5 h-3.5 animate-spin"
                                   aria-hidden="true"
                                 />
-                                Checking origin...
+                                {t('fcp.checkingOrigin')}
                               </span>
                             ) : typeof mod.behind === 'number' ? (
                               <span
@@ -349,7 +364,9 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                                       className="w-3.5 h-3.5"
                                       aria-hidden="true"
                                     />
-                                    {mod.behind} commit(s) behind origin
+                                    {t('fcp.commitsBehind', {
+                                      count: mod.behind,
+                                    })}
                                   </>
                                 ) : (
                                   <>
@@ -357,7 +374,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                                       className="w-3.5 h-3.5"
                                       aria-hidden="true"
                                     />
-                                    Up to date
+                                    {t('fcp.upToDate')}
                                   </>
                                 )}
                               </span>
@@ -369,7 +386,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                               className="w-3.5 h-3.5"
                               aria-hidden="true"
                             />
-                            Non-Git
+                            {t('fcp.nonGit')}
                           </span>
                         )}
                       </div>
@@ -393,17 +410,17 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                             onClick={() => handleManualCheckUpdates([mod.name])}
                             className="px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-45 border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-primary)] whitespace-nowrap"
                           >
-                            {isCheckingRepo ? 'Checking...' : 'Check'}
+                            {isCheckingRepo ? t('fcp.checking') : t('fcp.check')}
                           </button>
                           <button
                             type="button"
                             disabled={updateDisabled}
                             title={
                               isCheckingRepo
-                                ? 'Checking repository for updates...'
+                                ? t('fcp.checkingRepoTitle')
                                 : hasRemoteUpdates
-                                  ? `Pull ${mod.behind} commit(s) from origin`
-                                  : 'Repository is up to date (0 commits behind origin)'
+                                  ? t('fcp.pullCommits', { count: mod.behind })
+                                  : t('fcp.repoUpToDateTitle')
                             }
                             onClick={() =>
                               handleStartGitAction('update', mod.name)
@@ -414,21 +431,25 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                               className="w-3.5 h-3.5"
                               aria-hidden="true"
                             />
-                            Update
+                            {t('updater.update')}
                           </button>
                         </>
                       ) : confirmMigrate === mod.name ? (
                         <div className="flex flex-col items-end gap-1">
                           <span className="break-words text-[11.5px] font-semibold text-[var(--status-warn)]">
-                            Convert {mod.name} to Git?
+                            {t('fcp.convertConfirmTitle', {
+                              name: mod.name,
+                            })}
                           </span>
                           <span className="max-w-[320px] text-right text-[10.5px] leading-snug text-[var(--text-muted)]">
-                            Your current folder is renamed into{' '}
+                            {t('fcp.convertConfirmBody', {
+                              path: modsFolderPath,
+                            })}{' '}
                             <code className="break-all">
                               {modsFolderPath}/.{shortCode.toLowerCase()}
                               -non-git-backups
                             </code>{' '}
-                            before the repository is cloned. Nothing is deleted.
+                            {t('fcp.convertConfirmBodySuffix')}
                           </span>
                           <div className="flex items-center gap-1.5">
                             <button
@@ -439,14 +460,14 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                               }}
                               className="rounded bg-[var(--status-warn)] px-2.5 py-1 text-[11.5px] font-semibold text-black hover:opacity-90"
                             >
-                              Convert
+                              {t('fcp.convert')}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmMigrate(null)}
                               className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                             >
-                              Cancel
+                              {t('fcp.cancel')}
                             </button>
                           </div>
                         </div>
@@ -455,14 +476,14 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                           type="button"
                           disabled={Boolean(runningJob)}
                           onClick={() => setConfirmMigrate(mod.name)}
-                          title="Rename the current folder into a backup folder inside the mods folder, then clone the repository"
+                          title={t('fcp.convertTitle')}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-45 text-[12px] font-semibold text-[var(--accent-fg)] whitespace-nowrap"
                         >
                           <FolderGit2
                             className="w-3.5 h-3.5"
                             aria-hidden="true"
                           />
-                          Convert to Git (keeps a copy)
+                          {t('fcp.convertToGit')}
                         </button>
                       )}
                     </div>
@@ -474,8 +495,8 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
         ) : filteredAvailable.length === 0 ? (
           <div className="py-16 text-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 text-[13px] text-[var(--text-muted)]">
             {available.length === 0 && !githubError
-              ? `All available ${repoPrefix} repositories from GitHub are already installed locally.`
-              : 'No repositories match your filter.'}
+              ? t('fcp.allInstalled', { prefix: repoPrefix })
+              : t('fcp.noMatches')}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -492,7 +513,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                       </h3>
                       {repo.notRecommended && (
                         <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30 whitespace-nowrap">
-                          Not recommended
+                          {t('fcp.notRecommended')}
                         </span>
                       )}
                     </div>
@@ -500,7 +521,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                       href={repo.htmlUrl}
                       target="_blank"
                       rel="noreferrer"
-                      aria-label={`Open ${repo.name} on GitHub`}
+                      aria-label={t('fcp.openOnGithub', { name: repo.name })}
                       className="text-[var(--accent-secondary)] hover:opacity-80 shrink-0 mt-0.5"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -510,8 +531,10 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                     {repo.description}
                   </p>
                   <div className="font-mono text-[11.5px] text-[var(--text-muted)] tabular-nums">
-                    Branch: {repo.defaultBranch} · Updated{' '}
-                    {repo.updatedAt.slice(0, 10)}
+                    {t('fcp.branchUpdated', {
+                      branch: repo.defaultBranch,
+                      date: repo.updatedAt.slice(0, 10),
+                    })}
                   </div>
                 </div>
 
@@ -523,7 +546,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-45 text-[12px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                    Install
+                    {t('fcp.install')}
                   </button>
                 </div>
               </div>
@@ -544,14 +567,14 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
               className="w-3.5 h-3.5 text-[var(--accent)]"
               aria-hidden="true"
             />
-            <span>Git Output Log</span>
+            <span>{t('fcp.logTitle')}</span>
             {runningJob && (
               <span className="font-mono text-[11.5px] text-[var(--status-info)]">
-                ({runningJob} running...)
+                {t('fcp.jobRunning', { job: runningJob })}
               </span>
             )}
             <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
-              [{logs.length} lines]
+              {t('fcp.logLines', { count: logs.length })}
             </span>
             {logOpen ? (
               <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)]" />
@@ -567,7 +590,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
               className="inline-flex items-center gap-1 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             >
               <Trash2 className="w-3 h-3" />
-              Clear Log
+              {t('fcp.clearLog')}
             </button>
           )}
         </div>
@@ -576,8 +599,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
           <div className="h-44 overflow-y-auto px-4 lg:px-6 py-2.5 bg-[var(--bg-inset)] border-t border-[var(--border-subtle)] font-mono text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
             {logs.length === 0 ? (
               <div className="text-[var(--text-muted)]">
-                No Git operations executed yet. Click Install, Check Updates, or
-                Update to stream live git output.
+                {t('fcp.logEmpty')}
               </div>
             ) : (
               logs.map((line, idx) => (

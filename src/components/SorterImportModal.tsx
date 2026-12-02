@@ -11,6 +11,7 @@ import type {
   SorterImportDetection,
 } from '../types/electron';
 import { desktopApi } from '../utils/desktopApi';
+import { useTranslation } from '../i18n';
 
 /**
  * The one-time "bring your RimSort setup into RIMU?" question.
@@ -31,6 +32,7 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
   onDismiss,
   onImported,
 }) => {
+  const { t } = useTranslation();
   const [detection, setDetection] = useState<SorterImportDetection | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
@@ -103,9 +105,9 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
       }
       if (result.deleted.length > 0) {
         setNotice(
-          `Deleted ${result.deleted.length} old RimSort instance folder${
-            result.deleted.length === 1 ? '' : 's'
-          }. This cannot be undone.`
+          t('sorterImport.deletedNotice', {
+            count: result.deleted.length,
+          })
         );
       }
       setConfirmDelete(false);
@@ -134,7 +136,10 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
       if (result.failed.length > 0) {
         setError(
           result.failed
-            .map((item) => `${item.name}: ${item.error ?? 'import failed'}`)
+            .map(
+              (item) =>
+                `${item.name}: ${item.error ?? t('sorterImport.importFailed', 'import failed')}`
+            )
             .join('\n')
         );
       }
@@ -142,9 +147,10 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
       if (result.imported.length > 0) {
         const modCount = result.imported.reduce((sum, i) => sum + i.mods, 0);
         onImported(
-          `Imported ${result.imported.length} setup${
-            result.imported.length === 1 ? '' : 's'
-          } (${modCount} mods). Your RimSort folders were left untouched.`
+          t('sorterImport.importedNotice', {
+            count: result.imported.length,
+            mods: modCount,
+          })
         );
       }
     } catch (err) {
@@ -169,12 +175,13 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
             id="sorter-import-title"
             className="break-words text-[14.5px] font-semibold text-[var(--text-heading)]"
           >
-            Bring your RimSort or RimPy setup into RIMU?
+            {t('sorterImport.title', 'Bring your RimSort or RimPy setup into RIMU?')}
           </h2>
           <p className="mt-0.5 break-words text-[11.5px] text-[var(--text-muted)]">
-            RIMU copies each setup — mods, saves, scenarios and load order — into
-            its own managed folder, so you can stop switching apps. Your RimSort
-            and RimPy folders are only read here, never moved or changed.
+            {t(
+              'sorterImport.subtitle',
+              'RIMU copies each setup — mods, saves, scenarios and load order — into its own managed folder, so you can stop switching apps. Your RimSort and RimPy folders are only read here, never moved or changed.'
+            )}
           </p>
         </div>
 
@@ -182,17 +189,18 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
           {loading && (
             <p className="flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              Looking for RimSort setups…
+              {t('sorterImport.loading', 'Looking for RimSort setups…')}
             </p>
           )}
 
           {!loading && candidates.length === 0 && (
             <p className="break-words text-[12px] text-[var(--text-secondary)]">
               {alreadyImported > 0
-                ? `Nothing new to import — ${alreadyImported} RimSort ${
-                    alreadyImported === 1 ? 'instance is' : 'instances are'
-                  } already set up in RIMU.`
-                : 'Nothing to import was found, so there is nothing to decide. RIMU will keep managing its own instances.'}
+                ? t('sorterImport.nothingNew', { count: alreadyImported })
+                : t(
+                    'sorterImport.nothingFound',
+                    'Nothing to import was found, so there is nothing to decide. RIMU will keep managing its own instances.'
+                  )}
             </p>
           )}
 
@@ -229,10 +237,16 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
                     {candidate.instanceRoot}
                   </span>
                   <span className="block text-[11px] text-[var(--text-muted)]">
-                    {candidate.modCount} mods
-                    {candidate.hasSaves ? ' · saves' : ''}
-                    {candidate.hasScenarios ? ' · scenarios' : ''}
-                    {candidate.hasConfig ? ' · config & load order' : ''}
+                    {t('sorterImport.modCount', { count: candidate.modCount })}
+                    {candidate.hasSaves
+                      ? t('sorterImport.hasSaves', ' · saves')
+                      : ''}
+                    {candidate.hasScenarios
+                      ? t('sorterImport.hasScenarios', ' · scenarios')
+                      : ''}
+                    {candidate.hasConfig
+                      ? t('sorterImport.hasConfig', ' · config & load order')
+                      : ''}
                   </span>
                 </span>
               </button>
@@ -242,8 +256,10 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
           {oldInstances.length > 0 && (
             <div className="mt-3 space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2">
               <p className="break-words text-[11.5px] text-[var(--text-secondary)]">
-                Importing copies what RIMU needs; the old sorter folders stay on
-                your disk until you remove them here.
+                {t(
+                  'sorterImport.oldFoldersNote',
+                  'Importing copies what RIMU needs; the old sorter folders stay on your disk until you remove them here.'
+                )}
               </p>
               <ul className="space-y-0.5">
                 {oldInstances.map((item) => (
@@ -253,7 +269,7 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
                   >
                     {item.path}
                     {item.inUseBy
-                      ? ` — RIMU instance “${item.inUseBy}” still points here, so import it first`
+                      ? t('sorterImport.inUseBy', { name: item.inUseBy })
                       : ''}
                   </li>
                 ))}
@@ -273,7 +289,7 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded border border-[var(--status-err)]/50 px-2.5 py-1 text-[11.5px] font-medium text-[var(--status-err)] hover:bg-[var(--status-err)]/10 disabled:opacity-40"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Delete old RimSort instances…
+                {t('sorterImport.deleteOld', 'Delete old RimSort instances…')}
               </button>
               {notice && (
                 <p className="break-words text-[11px] text-[var(--text-secondary)]">
@@ -301,7 +317,7 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
             disabled={importing}
             className="text-[11.5px] text-[var(--text-muted)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline disabled:opacity-50"
           >
-            Leave it where it is
+            {t('sorterImport.leaveIt', 'Leave it where it is')}
           </button>
           <button
             type="button"
@@ -315,10 +331,10 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
             {importing
               ? importProgress
                 ? `${importProgress.percent}%`
-                : 'Importing…'
+                : t('sorterImport.importing', 'Importing…')
               : selected.size > 0
-                ? `Import ${selected.size} setup${selected.size === 1 ? '' : 's'}`
-                : 'Import setups'}
+                ? t('sorterImport.importN', { count: selected.size })
+                : t('sorterImport.importSetups', 'Import setups')}
           </button>
         </div>
 
@@ -331,7 +347,8 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
               />
             </div>
             <p className="mt-1.5 truncate text-[11px] text-[var(--text-muted)]">
-              {importProgress?.label ?? 'Scanning the setup…'}
+              {importProgress?.label ??
+                t('sorterImport.scanningSetup', 'Scanning the setup…')}
             </p>
           </div>
         )}
@@ -350,12 +367,13 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
                 id="sorter-delete-title"
                 className="break-words text-[14px] font-semibold text-[var(--text-heading)]"
               >
-                Delete old RimSort instances?
+                {t('sorterImport.deleteTitle', 'Delete old RimSort instances?')}
               </h3>
               <p className="mt-1 break-words text-[11.5px] text-[var(--status-err)]">
-                This permanently deletes these folders from this computer,
-                including their mods, saves and config. RIMU’s own copies are not
-                touched, and this cannot be undone.
+                {t(
+                  'sorterImport.deleteBody',
+                  'This permanently deletes these folders from this computer, including their mods, saves and config. RIMU’s own copies are not touched, and this cannot be undone.'
+                )}
               </p>
             </div>
             <div className="max-h-52 space-y-1 overflow-auto px-5 py-3">
@@ -384,7 +402,7 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
                 }}
                 className="rounded border border-[var(--border-strong)] px-3 py-1.5 text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
               >
-                Cancel
+                {t('sorterImport.cancel', 'Cancel')}
               </button>
               <button
                 type="button"
@@ -395,7 +413,9 @@ export const SorterImportModal: React.FC<SorterImportModalProps> = ({
                 {deleting && (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 )}
-                {deleting ? 'Deleting…' : 'Delete permanently'}
+                {deleting
+                  ? t('sorterImport.deleting', 'Deleting…')
+                  : t('sorterImport.deletePermanently', 'Delete permanently')}
               </button>
             </div>
           </div>

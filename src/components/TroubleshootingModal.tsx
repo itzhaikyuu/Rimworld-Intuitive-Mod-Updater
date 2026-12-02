@@ -17,6 +17,7 @@ import type {
   DiagnosticsReport,
 } from '../types/mods';
 import { formatDiagnosticsReport } from '../utils/diagnosticsReport';
+import { useTranslation } from '../i18n';
 
 interface TroubleshootingModalProps {
   isOpen: boolean;
@@ -74,6 +75,7 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
   onClose,
   modsFolderPath,
 }) => {
+  const { t } = useTranslation();
   const [report, setReport] = useState<DiagnosticsReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +93,10 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
     try {
       setReport(await api.runDiagnostics());
     } catch (err) {
-      setError((err as Error).message || 'Could not run the checks.');
+      setError(
+        (err as Error).message ||
+          t('troubleshooting.couldNotRunChecks', 'Could not run the checks.')
+      );
     } finally {
       setLoading(false);
     }
@@ -112,7 +117,9 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
     if (!report) return;
     const text = formatDiagnosticsReport(report);
     await api?.copyText?.(text);
-    setNotice('Report copied to the clipboard.');
+    setNotice(
+      t('troubleshooting.reportCopied', 'Report copied to the clipboard.')
+    );
   };
 
   const cleanStaging = async () => {
@@ -124,13 +131,17 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
       const res = await api.cleanStagingFolders();
       if (res.ok) {
         setNotice(
-          `Removed ${res.removed.length} leftover staging folder${
-            res.removed.length === 1 ? '' : 's'
-          }.`
+          t('troubleshooting.stagingRemoved', { count: res.removed.length })
         );
         await runChecks();
       } else {
-        setNotice(res.error || 'Could not remove the staging folders.');
+        setNotice(
+          res.error ||
+            t(
+              'troubleshooting.couldNotRemoveStaging',
+              'Could not remove the staging folders.'
+            )
+        );
       }
     } finally {
       setCleaning(false);
@@ -139,7 +150,12 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
 
   const openPath = async (target: string) => {
     const res = await api?.openDiagnosticPath?.(target);
-    if (res && !res.ok) setNotice(res.error || 'Could not open that folder.');
+    if (res && !res.ok) {
+      setNotice(
+        res.error ||
+          t('troubleshooting.couldNotOpenFolder', 'Could not open that folder.')
+      );
+    }
   };
 
   const stagingCount = report?.stagingFolders.length ?? 0;
@@ -157,17 +173,20 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
             />
             <div>
               <h2 className="text-[14.5px] font-semibold text-[var(--text-heading)]">
-                Troubleshooting
+                {t('troubleshooting.title', 'Troubleshooting')}
               </h2>
               <p className="text-[11.5px] text-[var(--text-muted)]">
-                Read-only health check. RIMU does not change your mods here.
+                {t(
+                  'troubleshooting.subtitle',
+                  'Read-only health check. RIMU does not change your mods here.'
+                )}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close troubleshooting"
+            aria-label={t('troubleshooting.closeAria', 'Close troubleshooting')}
             className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" />
@@ -179,12 +198,16 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
             <div className="space-y-2 px-5 py-6 text-center">
               <Wrench className="mx-auto h-7 w-7 text-[var(--text-muted)]" />
               <p className="text-[13px] font-medium text-[var(--text-heading)]">
-                These checks run inside the RIMU desktop app
+                {t(
+                  'troubleshooting.desktopOnlyTitle',
+                  'These checks run inside the RIMU desktop app'
+                )}
               </p>
               <p className="mx-auto max-w-md text-[12px] text-[var(--text-muted)]">
-                They inspect the mods folder, ModsConfig.xml, SteamCMD, Git and
-                the RimWorld log on this PC, which a browser preview cannot
-                reach.
+                {t(
+                  'troubleshooting.desktopOnlyBody',
+                  'They inspect the mods folder, ModsConfig.xml, SteamCMD, Git and the RimWorld log on this PC, which a browser preview cannot reach.'
+                )}
               </p>
               <p className="break-words font-mono text-[11px] text-[var(--text-muted)]">
                 {modsFolderPath}
@@ -198,15 +221,21 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] px-5 py-2.5 text-[11.5px]">
                   <span className="inline-flex items-center gap-1 rounded bg-[var(--status-ok)]/10 px-2 py-0.5 font-medium text-[var(--status-ok)]">
                     <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                    {report.summary.ok} ok
+                    {t('troubleshooting.okCount', {
+                      count: report.summary.ok,
+                    })}
                   </span>
                   <span className="inline-flex items-center gap-1 rounded bg-[var(--status-warn)]/10 px-2 py-0.5 font-medium text-[var(--status-warn)]">
                     <TriangleAlert className="h-3 w-3" aria-hidden="true" />
-                    {report.summary.warn} warning
+                    {t('troubleshooting.warnCount', {
+                      count: report.summary.warn,
+                    })}
                   </span>
                   <span className="inline-flex items-center gap-1 rounded bg-[var(--status-err)]/10 px-2 py-0.5 font-medium text-[var(--status-err)]">
                     <XCircle className="h-3 w-3" aria-hidden="true" />
-                    {report.summary.fail} failed
+                    {t('troubleshooting.failCount', {
+                      count: report.summary.fail,
+                    })}
                   </span>
                   <span className="ml-auto font-mono text-[10.5px] text-[var(--text-muted)]">
                     {report.env.appVersion} · {report.env.installKind} ·{' '}
@@ -218,7 +247,7 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
               {loading && !report && (
                 <div className="flex items-center justify-center gap-2 px-5 py-12 text-[12px] text-[var(--text-muted)]">
                   <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
-                  Checking…
+                  {t('troubleshooting.checking', 'Checking…')}
                 </div>
               )}
 
@@ -239,20 +268,41 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
               {report && (
                 <div className="border-t border-[var(--border-subtle)] px-5 py-3">
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                    Where things are
+                    {t('troubleshooting.whereThingsAre', 'Where things are')}
                   </div>
                   <dl className="mt-1.5 space-y-1 font-mono text-[11px] text-[var(--text-muted)]">
                     {[
-                      ['Mods folder', report.paths.modsFolder],
-                      ['ModsConfig.xml', report.paths.modsConfig],
-                      ['RIMU data', report.paths.userData],
-                      ['Backups', report.paths.backups],
-                      ['Player.log', report.paths.playerLog],
-                    ].map(([label, value]) => (
-                      <div key={label} className="flex gap-2">
-                        <dt className="w-28 shrink-0">{label}</dt>
+                      [
+                        'troubleshooting.labelModsFolder',
+                        'Mods folder',
+                        report.paths.modsFolder,
+                      ],
+                      [
+                        'troubleshooting.labelModsConfig',
+                        'ModsConfig.xml',
+                        report.paths.modsConfig,
+                      ],
+                      [
+                        'troubleshooting.labelRimuData',
+                        'RIMU data',
+                        report.paths.userData,
+                      ],
+                      [
+                        'troubleshooting.labelBackups',
+                        'Backups',
+                        report.paths.backups,
+                      ],
+                      [
+                        'troubleshooting.labelPlayerLog',
+                        'Player.log',
+                        report.paths.playerLog,
+                      ],
+                    ].map(([labelKey, label, value]) => (
+                      <div key={labelKey} className="flex gap-2">
+                        <dt className="w-28 shrink-0">{t(labelKey, label)}</dt>
                         <dd className="min-w-0 break-all text-[var(--text-secondary)]">
-                          {value || '(not found)'}
+                          {value ||
+                            t('troubleshooting.notFound', '(not found)')}
                         </dd>
                       </div>
                     ))}
@@ -282,7 +332,7 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
                   className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
                   aria-hidden="true"
                 />
-                Re-run
+                {t('troubleshooting.rerun', 'Re-run')}
               </button>
               <button
                 type="button"
@@ -291,7 +341,7 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
               >
                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                Copy report
+                {t('troubleshooting.copyReport', 'Copy report')}
               </button>
               <button
                 type="button"
@@ -300,7 +350,7 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded border border-[var(--border-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
                 <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                RIMU data
+                {t('troubleshooting.rimuData', 'RIMU data')}
               </button>
               <button
                 type="button"
@@ -309,14 +359,17 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded border border-[var(--border-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
                 <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                Player.log
+                {t('troubleshooting.playerLog', 'Player.log')}
               </button>
               {stagingCount > 0 && !confirmClean && (
                 <button
                   type="button"
                   onClick={() => setConfirmClean(true)}
                   disabled={cleaning}
-                  title="Deletes only the hidden staging folders RIMU itself created"
+                  title={t(
+                    'troubleshooting.cleanStagingHint',
+                    'Deletes only the hidden staging folders RIMU itself created'
+                  )}
                   className="inline-flex items-center gap-1.5 rounded border border-[var(--status-warn)]/50 px-2.5 py-1.5 text-[12px] font-medium text-[var(--status-warn)] hover:bg-[var(--status-warn)]/10 disabled:opacity-50"
                 >
                   {cleaning ? (
@@ -324,27 +377,28 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
                   ) : (
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
-                  Clean staging ({stagingCount})
+                  {t('troubleshooting.cleanStaging', { count: stagingCount })}
                 </button>
               )}
               {stagingCount > 0 && confirmClean && (
                 <span className="inline-flex flex-wrap items-center gap-1.5 rounded border border-[var(--status-warn)]/60 bg-[var(--status-warn)]/10 px-2 py-1 text-[11.5px] text-[var(--text-secondary)]">
-                  Delete {stagingCount} staging folder
-                  {stagingCount === 1 ? '' : 's'}? No mod files are touched.
+                  {t('troubleshooting.confirmDeleteStaging', {
+                    count: stagingCount,
+                  })}
                   <button
                     type="button"
                     onClick={() => void cleanStaging()}
                     disabled={cleaning}
                     className="rounded bg-[var(--status-warn)] px-2 py-0.5 text-[11px] font-semibold text-black hover:opacity-90 disabled:opacity-50"
                   >
-                    Delete
+                    {t('troubleshooting.delete', 'Delete')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClean(false)}
                     className="rounded px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] hover:underline"
                   >
-                    Cancel
+                    {t('troubleshooting.cancel', 'Cancel')}
                   </button>
                 </span>
               )}
@@ -355,7 +409,7 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
             onClick={onClose}
             className="ml-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
           >
-            Close
+            {t('settings.close', 'Close')}
           </button>
         </div>
       </div>
