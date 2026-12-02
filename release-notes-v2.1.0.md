@@ -1,12 +1,15 @@
 # RIMU 2.1.0
 
-Updates are dependable again.
+The Install button should work again.
 
-Pressing Install used to start setup at the same moment RIMU began closing. Setup refuses to touch an install while the app is still running and exits as if it had finished, so on a slow shutdown the update quietly went nowhere. RIMU now leaves a small helper behind that waits until it has actually closed, then runs setup. The app comes back on its own, like it's supposed to.
+On 2.0.0 it closed RIMU and then nothing happened. The setup it started refuses to run while RIMU is still open, and it exits as if it had installed anyway, so the update quietly went nowhere. RIMU now leaves a small helper behind that waits for it to actually close, then runs setup. The app comes back on its own.
 
-If Install still does nothing for you, run the installer below by hand once — that path has no timing to get wrong.
+**If you're on 1.2.1 or 2.0.0, this fix might not reach you. It was tested and successfully updated from v2.0.0 to v2.1.0, mileage may vary.** The updater in those versions is the one that's broken, so if Install does nothing, grab the installer below once by hand. From 2.1.0 on, in-app updates work again.
 
 Also in this release:
 
 - Deleting a mod from the download queue no longer starts the next download behind your back.
-- "Sync to RimSort" only shows up when RimSort is the instance manager you picked.
+- "Sync to RimSort" only shows up when the instance manager you picked is RimSort.
+- The Google button in the browser opens Google again instead of reloading the Workshop page.
+
+Nothing else changed, so this one is small on purpose.
