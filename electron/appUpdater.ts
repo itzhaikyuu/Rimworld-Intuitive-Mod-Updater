@@ -148,37 +148,20 @@ async function fetchLatestYml(): Promise<LatestYmlInfo | null> {
 
 const UPDATE_HELPER_NAME = 'rimu-update-run.vbs';
 const PORTABLE_HELPER_NAME = 'rimu-portable-update.vbs';
-/** Give up on the wait after this long rather than spinning forever. */
-const HELPER_MAX_WAIT_MS = 5 * 60 * 1000;
+/**
+ * How long the helper pauses before starting the installer.
+ *
+ * Deliberately a plain pause rather than a process check. The installer waits
+ * for a running RIMU and closes it itself, so the helper only has to give this
+ * process a moment to exit. The previous version polled WMI for the process
+ * id, and on machines whose WMI repository cannot enumerate processes that
+ * query fails outright — the helper died without ever starting the installer,
+ * so those users silently never updated.
+ */
+const HELPER_START_DELAY_MS = 3000;
 
 function vbsString(value: string): string {
   return `"${value.replace(/"/g, '""')}"`;
-}
-
-/**
- * Windows Script Host lines that block until RIMU has ended.
- *
- * This used to be a generated .cmd. Every console program such a batch starts
- * can open a terminal window on the user's desktop, and Windows reuses process
- * ids, so a wait keyed on a bare PID could outlive the app and keep opening
- * those windows forever. wscript.exe has no console to show, the image-name
- * check ends the wait as soon as the PID belongs to something else, and the
- * loop gives up after a few minutes instead of running until reboot.
- */
-function waitForRimuExitVbs(imageName: string): string[] {
-  return [
-    'waited = 0',
-    'Do',
-    '  Set svc = GetObject("winmgmts:\\.\root\cimv2")',
-    // WQL wants single quotes around the image name; double quotes here would
-    // close the VBS string literal and break the whole script.
-    `  Set procs = svc.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE ProcessId=" & targetPid & " AND Name='${imageName.replace(/'/g, "''")}'")`,
-    '  If procs.Count = 0 Then Exit Do',
-    '  WScript.Sleep 500',
-    '  waited = waited + 500',
-    `  If waited >= ${HELPER_MAX_WAIT_MS} Then Exit Do`,
-    'Loop',
-  ];
 }
 
 /**
@@ -206,10 +189,9 @@ async function launchInstaller(
   const argText = args.join(' ');
   const script = [
     'Option Explicit',
-    'Dim targetPid, installer, svc, procs, shell, fso, waited',
-    `targetPid = ${process.pid}`,
+    'Dim installer, shell, fso',
     `installer = ${vbsString(installerPath)}`,
-    ...waitForRimuExitVbs(path.basename(process.execPath)),
+    `WScript.Sleep ${HELPER_START_DELAY_MS}`,
     'Set shell = CreateObject("WScript.Shell")',
     `shell.Run """" & installer & """ ${argText}", 1, False`,
     'On Error Resume Next',
@@ -257,18 +239,24 @@ async function launchPortableReplace(newExePath: string): Promise<boolean> {
   );
   const script = [
     'Option Explicit',
-    'Dim targetPid, sourcePath, targetPath, copied',
-    'Dim svc, procs, shell, fso, waited',
-    `targetPid = ${process.pid}`,
+    'Dim sourcePath, targetPath, copied, tries, shell, fso',
     `sourcePath = ${vbsString(newExePath)}`,
     `targetPath = ${vbsString(target)}`,
-    ...waitForRimuExitVbs(path.basename(process.execPath)),
     'Set fso = CreateObject("Scripting.FileSystemObject")',
-    'copied = True',
-    'On Error Resume Next',
-    'fso.CopyFile sourcePath, targetPath, True',
-    'If Err.Number <> 0 Then copied = False',
-    'On Error GoTo 0',
+    // The old executable stays locked until this process is gone, so retry the
+    // copy instead of guessing how long that takes (up to a minute).
+    'copied = False',
+    'tries = 0',
+    'Do',
+    '  Err.Clear',
+    '  On Error Resume Next',
+    '  fso.CopyFile sourcePath, targetPath, True',
+    '  If Err.Number = 0 Then copied = True',
+    '  On Error GoTo 0',
+    '  If copied Then Exit Do',
+    '  WScript.Sleep 500',
+    '  tries = tries + 1',
+    'Loop While tries < 120',
     'Set shell = CreateObject("WScript.Shell")',
     'If copied Then',
     '  shell.Run """" & targetPath & """", 1, False',
