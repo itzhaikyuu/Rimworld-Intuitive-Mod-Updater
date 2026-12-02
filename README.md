@@ -102,7 +102,6 @@ Modules that import from `electron` can't be loaded by a plain Node test, which 
 npm run dev          # Vite + Electron with hot reload
 npm run dev:sandbox  # same, on a throwaway user-data folder, with writing IPC refused
 npm run dev:mock     # runs the first-launch settings-conflict prompt without a second folder
-npm run dev:server   # loopback-only Express + Vite server, for working on the UI in a browser
 npm test             # the test suite
 npm run lint         # type check and lint
 npm run e2e          # scripted end-to-end run
