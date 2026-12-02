@@ -164,6 +164,10 @@ export default function App() {
     releaseUrl: string;
   } | null>(null);
   const [installingAppUpdate, setInstallingAppUpdate] = useState(false);
+  const [appUpdateProgress, setAppUpdateProgress] = useState<{
+    phase: 'download' | 'verify' | 'launch';
+    percent: number;
+  } | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -413,13 +417,34 @@ export default function App() {
     const downloadUrl = appUpdateInfo?.downloadUrl;
     if (!downloadUrl || installingAppUpdate) return;
     setInstallingAppUpdate(true);
+    setAppUpdateProgress({ phase: 'download', percent: 0 });
     showToast('Downloading update and restarting...');
     const res = await desktopApi.installAppUpdate(downloadUrl);
     if (!res.ok) {
       setInstallingAppUpdate(false);
+      setAppUpdateProgress(null);
       showToast(res.error || 'Failed to install update.');
     }
   }, [appUpdateInfo?.downloadUrl, installingAppUpdate, showToast]);
+
+  // The main process streams the download, so the Install button can say what
+  // it is doing instead of looking frozen until the app closes.
+  useEffect(() => {
+    if (!window.electronAPI?.onAppUpdateProgress) return;
+    return window.electronAPI.onAppUpdateProgress((progress) =>
+      setAppUpdateProgress({ phase: progress.phase, percent: progress.percent })
+    );
+  }, []);
+
+  const installProgressLabel = !installingAppUpdate
+    ? 'Install'
+    : appUpdateProgress?.phase === 'launch'
+      ? 'Restarting…'
+      : appUpdateProgress?.phase === 'verify'
+        ? 'Verifying…'
+        : appUpdateProgress && appUpdateProgress.percent > 0
+          ? `Downloading ${appUpdateProgress.percent}%`
+          : 'Downloading…';
 
   // Where the main navigation lives. Kept in state so the shell can render the
   // top bar or the sidebar without remounting the views inside it.
@@ -2002,7 +2027,10 @@ export default function App() {
 
   // Enqueue Workshop 294100 mod (and missing prerequisite dependencies ahead of main mod when enabled)
   const handleDownloadWorkshopId = useCallback(
-    async (rawWorkshopId: string, options?: { force?: boolean }) => {
+    async (
+      rawWorkshopId: string,
+      options?: { force?: boolean; startNow?: boolean }
+    ) => {
       const workshopId = extractWorkshopId(rawWorkshopId) ?? rawWorkshopId.trim();
       if (!/^\d{5,12}$/.test(workshopId)) {
         showToast(`Invalid Workshop ID: ${rawWorkshopId}`);
@@ -2072,8 +2100,14 @@ export default function App() {
         dispatchQueue({
           type: 'ENQUEUE',
           items,
-          paused: queuePausedRef.current || queueOnlyRef.current,
+          paused: options?.startNow
+            ? false
+            : queuePausedRef.current || queueOnlyRef.current,
         });
+        if (options?.startNow && items[0]) {
+          setQueuePaused(false);
+          dispatchQueue({ type: 'START_ITEM', id: items[0].id });
+        }
         const depCount = items.filter((item) => item.isDependency).length;
         const skipped = plan.orderedIds.length - items.length;
         const msg = `Queued ${items.length} mod(s) from “${label}”${
@@ -2208,8 +2242,14 @@ export default function App() {
       dispatchQueue({
         type: 'ENQUEUE',
         items: itemsToEnqueue,
-        paused: queuePausedRef.current || queueOnlyRef.current,
+        paused: options?.startNow
+          ? false
+          : queuePausedRef.current || queueOnlyRef.current,
       });
+      if (options?.startNow && itemsToEnqueue[0]) {
+        setQueuePaused(false);
+        dispatchQueue({ type: 'START_ITEM', id: itemsToEnqueue[0].id });
+      }
 
       if (queuedDepItems.length > 0) {
         const depListText = queuedDepItems
@@ -2248,6 +2288,22 @@ export default function App() {
       appendQueueLog,
       showToast,
     ]
+  );
+
+  /** Right-click "Queue download": adds to the queue, honoring pause/queue-only. */
+  const handleQueueWorkshopDownload = useCallback(
+    (workshopId: string) => {
+      void handleDownloadWorkshopId(workshopId, { force: true });
+    },
+    [handleDownloadWorkshopId]
+  );
+
+  /** Right-click "Download now": starts this mod straight away, queue or not. */
+  const handleDownloadWorkshopNow = useCallback(
+    (workshopId: string) => {
+      void handleDownloadWorkshopId(workshopId, { force: true, startNow: true });
+    },
+    [handleDownloadWorkshopId]
   );
 
   useEffect(() => {
@@ -2293,6 +2349,11 @@ export default function App() {
   };
 
   const handleRemoveQueueItem = (id: string) => {
+    // A queued item that is downloading owns a SteamCMD process. Removing it
+    // has to stop that process, or the mod still lands on disk afterwards.
+    if (activeDownloadId === id) {
+      void desktopApi.cancelWorkshopDownload(id).catch(() => {});
+    }
     dispatchQueue({ type: 'REMOVE_ITEM', id });
   };
 
@@ -2409,8 +2470,14 @@ export default function App() {
     showToast(`Deleted ${mod.modName} from ${effectiveModsFolderPath}`);
   };
 
-  const activeDownloadCount = queue.filter(
+  // Finished downloads stay in the drawer as history, so the badge counts only
+  // what is still pending — otherwise a mod that just finished makes the header
+  // look like something is still queued.
+  const pendingQueueCount = queue.filter(
     (q) => q.status === 'Downloading' || q.status === 'Queued'
+  ).length;
+  const activeDownloadCount = queue.filter(
+    (q) => q.status === 'Downloading'
   ).length;
 
   return (
@@ -2426,7 +2493,7 @@ export default function App() {
           onSelectTab={setActiveTab}
           instanceMode={config.instanceMode}
           showCollabProjects={Boolean(config.showCollabProjects)}
-          queueCount={queue.length}
+          queueCount={pendingQueueCount}
           activeDownloadCount={activeDownloadCount}
           onToggleQueue={() => setQueueOpen((v) => !v)}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -2440,7 +2507,7 @@ export default function App() {
           onSelectTab={setActiveTab}
           instanceMode={config.instanceMode}
           showCollabProjects={Boolean(config.showCollabProjects)}
-          queueCount={queue.length}
+          queueCount={pendingQueueCount}
           activeDownloadCount={activeDownloadCount}
           onToggleQueue={() => setQueueOpen((v) => !v)}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -2489,9 +2556,15 @@ export default function App() {
                 type="button"
                 disabled={installingAppUpdate}
                 onClick={() => void handleInstallAppUpdate()}
-                className="px-2.5 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[11.5px] font-semibold text-[var(--accent-fg)] transition-colors"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-70 text-[11.5px] font-semibold text-[var(--accent-fg)] transition-colors"
               >
-                {installingAppUpdate ? 'Installing...' : 'Install'}
+                {installingAppUpdate && (
+                  <span
+                    className="inline-block h-3 w-3 rounded-full border-2 border-[var(--accent-fg)]/40 border-t-[var(--accent-fg)] animate-spin"
+                    aria-hidden="true"
+                  />
+                )}
+                {installProgressLabel}
               </button>
             )}
             <button
@@ -2527,6 +2600,8 @@ export default function App() {
             steamCmdPhase={steamCmdPhase}
             steamCmdLabel={steamCmdLabel}
             onOpenWorkshopInRimu={handleOpenWorkshopInRimu}
+            onQueueWorkshopDownload={handleQueueWorkshopDownload}
+            onDownloadWorkshopNow={handleDownloadWorkshopNow}
           />
         )}
 
@@ -2541,7 +2616,7 @@ export default function App() {
             onNewTab={handleNewBrowserTab}
             onCloseTab={handleCloseBrowserTab}
             onUpdateTab={handleUpdateBrowserTab}
-            queueCount={queue.length}
+            queueCount={pendingQueueCount}
             onToggleQueue={() => setQueueOpen((v) => !v)}
             onDownloadWorkshopId={handleDownloadWorkshopId}
             queueOnly={queueOnlyMode}
@@ -2564,6 +2639,8 @@ export default function App() {
             onToggleHideOlderWarnings={handleToggleHideOlderWarnings}
             onSetVersionLock={handleSetVersionLock}
             onOpenWorkshopInRimu={handleOpenWorkshopInRimu}
+            onQueueWorkshopDownload={handleQueueWorkshopDownload}
+            onDownloadWorkshopNow={handleDownloadWorkshopNow}
             onOpenInstall={(tab) => {
               setInstallTab(tab);
               setInstallOpen(true);

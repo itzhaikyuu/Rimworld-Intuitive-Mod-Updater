@@ -262,6 +262,14 @@ export const desktopApi = {
     return res.json();
   },
 
+  /** Stops the SteamCMD run behind a queue item; the browser build has none. */
+  async cancelWorkshopDownload(queueItemId: string): Promise<{ ok: boolean }> {
+    if (window.electronAPI) {
+      return window.electronAPI.cancelWorkshopDownload(queueItemId);
+    }
+    return { ok: false };
+  },
+
   async fetchWorkshopDetails(workshopId: string): Promise<WorkshopItemDetails> {
     if (window.electronAPI) {
       return window.electronAPI.fetchWorkshopDetails(workshopId);

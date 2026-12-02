@@ -1,5 +1,5 @@
 import { app } from 'electron';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -52,6 +52,25 @@ async function withSteamCmdLock<T>(task: () => Promise<T>): Promise<T> {
 
 const STEAMCMD_ZIP_URL =
   'https://client-update.steamstatic.com/installer/steamcmd.zip';
+
+/**
+ * SteamCMD runs that are still alive, keyed by the queue item that started
+ * them. Removing a queued item has to stop its process, otherwise the download
+ * carries on and drops the mod on disk after the user cancelled it.
+ */
+const activeSteamCmdDownloads = new Map<string, ChildProcess>();
+
+export function cancelWorkshopDownload(queueItemId: string): boolean {
+  const key = String(queueItemId ?? '').trim();
+  const child = activeSteamCmdDownloads.get(key);
+  if (!child) return false;
+  activeSteamCmdDownloads.delete(key);
+  try {
+    return child.kill();
+  } catch {
+    return false;
+  }
+}
 
 export function getSteamCmdCandidatePaths(savedPath: string): string[] {
   const candidates: string[] = [];
@@ -519,6 +538,12 @@ export async function downloadWorkshopModWithSteamCmd(params: {
       windowsHide: true,
       shell: false,
     });
+    activeSteamCmdDownloads.set(queueItemId, child);
+    const releaseSlot = () => {
+      if (activeSteamCmdDownloads.get(queueItemId) === child) {
+        activeSteamCmdDownloads.delete(queueItemId);
+      }
+    };
 
     const handleChunk = (chunk: Buffer) => {
       const text = chunk.toString('utf-8');
@@ -586,6 +611,7 @@ export async function downloadWorkshopModWithSteamCmd(params: {
     child.stderr?.on('data', handleChunk);
 
     child.on('error', (err) => {
+      releaseSlot();
       resolve({
         code: 1,
         errorMessage: err.message,
@@ -596,6 +622,7 @@ export async function downloadWorkshopModWithSteamCmd(params: {
     });
 
     child.on('close', (code) => {
+      releaseSlot();
       resolve({ code, outputLines, sawSuccess, sawFailure });
     });
   });

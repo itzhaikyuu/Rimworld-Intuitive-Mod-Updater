@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isNumericFolderName,
+  isSafeModFolderName,
   pickModFolderName,
   sanitizeModFolderName,
 } from '../electron/modFolderName';
@@ -35,6 +36,18 @@ test('numeric workshop folder names are recognised', () => {
   assert.equal(isNumericFolderName('Harmony'), false);
   assert.equal(isNumericFolderName('818773962 extra'), false);
   assert.equal(isNumericFolderName('123'), false);
+});
+
+test('folder names with spaces stay deletable, paths do not', () => {
+  assert.equal(isSafeModFolderName('Location Matters'), true);
+  assert.equal(isSafeModFolderName('[LFS] UI Rethemed - Main Bar'), true);
+  assert.equal(isSafeModFolderName('818773962'), true);
+  assert.equal(isSafeModFolderName('../escape'), false);
+  assert.equal(isSafeModFolderName('nested/mod'), false);
+  assert.equal(isSafeModFolderName('nested\\mod'), false);
+  assert.equal(isSafeModFolderName('C:\\Mods'), false);
+  assert.equal(isSafeModFolderName('..'), false);
+  assert.equal(isSafeModFolderName('   '), false);
 });
 
 test('a folder name already in use gets a suffix instead of a clash', () => {

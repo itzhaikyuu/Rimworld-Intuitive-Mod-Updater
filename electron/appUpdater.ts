@@ -1,4 +1,4 @@
-import { app } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { spawn } from 'node:child_process';
 import { getInstallerArgs } from './installerArgs';
 import { pickReleaseAsset, type InstallKind } from './releaseAssets';
@@ -19,6 +19,24 @@ const RELEASE_REPO = 'Rimworld-Intuitive-Mod-Updater';
 const GITHUB_LATEST_RELEASE_URL = `https://api.github.com/repos/${RELEASE_OWNER}/${RELEASE_REPO}/releases/latest`;
 const LATEST_YML_URL = `https://github.com/${RELEASE_OWNER}/${RELEASE_REPO}/releases/latest/download/latest.yml`;
 const MAX_UPDATE_BYTES = 512 * 1024 * 1024;
+
+export interface AppUpdateProgress {
+  phase: 'download' | 'verify' | 'launch';
+  /** 0-100, and 0 while the size is still unknown. */
+  percent: number;
+  receivedBytes?: number;
+  totalBytes?: number;
+}
+
+/**
+ * Tells the window how far the update has got. Without this the Install button
+ * sat on "Installing..." for the whole download with nothing moving.
+ */
+function sendUpdateProgress(progress: AppUpdateProgress): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('app:updateProgress', progress);
+  }
+}
 
 export interface AppUpdateCheckResult {
   updateAvailable: boolean;
@@ -323,10 +341,41 @@ export async function downloadAndInstallAppUpdate(
       };
     }
 
-    const buffer = Buffer.from(await res.arrayBuffer());
+    const totalBytes = Number(res.headers.get('content-length') ?? '') || 0;
+    const chunks: Buffer[] = [];
+    let receivedBytes = 0;
+    if (res.body) {
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        receivedBytes += value.byteLength;
+        if (receivedBytes > MAX_UPDATE_BYTES) {
+          return {
+            ok: false,
+            error: 'Update download exceeded the size limit; aborted.',
+          };
+        }
+        chunks.push(Buffer.from(value));
+        sendUpdateProgress({
+          phase: 'download',
+          percent:
+            totalBytes > 0
+              ? Math.min(99, Math.round((receivedBytes / totalBytes) * 100))
+              : 0,
+          receivedBytes,
+          totalBytes: totalBytes || undefined,
+        });
+      }
+    }
+
+    const buffer = Buffer.concat(chunks);
     if (buffer.byteLength > MAX_UPDATE_BYTES) {
       return { ok: false, error: 'Update download exceeded the size limit; aborted.' };
     }
+
+    sendUpdateProgress({ phase: 'verify', percent: 100 });
 
     const verification = expected
       ? verifyUpdatePayload(buffer, expected)
@@ -349,6 +398,7 @@ export async function downloadAndInstallAppUpdate(
     await fsp.writeFile(downloadedPath, buffer);
 
     if (portable) {
+      sendUpdateProgress({ phase: 'launch', percent: 100 });
       const started = await launchPortableReplace(downloadedPath);
       if (!started) {
         return {
@@ -360,6 +410,7 @@ export async function downloadAndInstallAppUpdate(
       return { ok: true };
     }
 
+    sendUpdateProgress({ phase: 'launch', percent: 100 });
     return launchInstaller(downloadedPath);
   } catch (err) {
     return { ok: false, error: (err as Error).message };

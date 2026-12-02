@@ -291,6 +291,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   } | null>(null);
   const [appVersion, setAppVersion] = useState(pkg.version);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [installPercent, setInstallPercent] = useState(0);
   const [updateResult, setUpdateResult] = useState<{
     checked: boolean;
     updateAvailable: boolean;
@@ -298,6 +300,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     downloadUrl: string | null;
   } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  // Same stream the update banner uses, so this Install button is not silent.
+  useEffect(() => {
+    if (!window.electronAPI?.onAppUpdateProgress) return;
+    return window.electronAPI.onAppUpdateProgress((progress) =>
+      setInstallPercent(progress.percent)
+    );
+  }, []);
   // General first: it holds the behaviour toggles most people come here for.
   // Deep links (a broken path, say) pass their own starting section.
   const [activeSection, setActiveSection] =
@@ -1642,12 +1652,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {updateResult?.updateAvailable && updateResult.downloadUrl && (
                 <button
                   type="button"
-                  onClick={() =>
-                    void desktopApi.installAppUpdate(updateResult.downloadUrl!)
-                  }
-                  className="px-2.5 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[11.5px] font-semibold text-[var(--accent-fg)]"
+                  disabled={installingUpdate}
+                  onClick={async () => {
+                    const url = updateResult.downloadUrl;
+                    if (!url) return;
+                    setInstallingUpdate(true);
+                    setInstallPercent(0);
+                    const res = await desktopApi.installAppUpdate(url);
+                    if (!res.ok) {
+                      setInstallingUpdate(false);
+                      setFeedback(res.error || 'Failed to install update.');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-70 text-[11.5px] font-semibold text-[var(--accent-fg)]"
                 >
-                  Install Update
+                  {installingUpdate && (
+                    <span
+                      className="inline-block h-3 w-3 rounded-full border-2 border-[var(--accent-fg)]/40 border-t-[var(--accent-fg)] animate-spin"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {installingUpdate
+                    ? installPercent > 0
+                      ? `Downloading ${installPercent}%`
+                      : 'Downloading…'
+                    : 'Install Update'}
                 </button>
               )}
               <button

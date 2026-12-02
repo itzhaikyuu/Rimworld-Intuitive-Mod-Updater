@@ -51,6 +51,16 @@ const electronAPI: ElectronAPI = {
   scanMods: () => ipcRenderer.invoke('mods:scan'),
   deleteModFolder: (folder: string) =>
     ipcRenderer.invoke('mods:delete', folder),
+  cancelWorkshopDownload: (queueItemId: string) =>
+    ipcRenderer.invoke('steamcmd:cancelDownload', queueItemId),
+  onAppUpdateProgress: (cb) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: Parameters<typeof cb>[0]
+    ) => cb(payload);
+    ipcRenderer.on('app:updateProgress', listener);
+    return () => ipcRenderer.removeListener('app:updateProgress', listener);
+  },
   setModEnabled: (packageId: string, enabled: boolean) =>
     ipcRenderer.invoke('mods:setEnabled', { packageId, enabled }),
   enableDownloadedMods: (input: {

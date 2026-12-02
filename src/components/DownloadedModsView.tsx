@@ -47,6 +47,10 @@ interface DownloadedModsViewProps {
   onSetVersionLock: (packageId: string, version: string) => void | Promise<void>;
   /** Right-click action: open the mod's Workshop page inside RIMU. */
   onOpenWorkshopInRimu?: (workshopId: string) => void;
+  /** Right-click action: add the mod to the download queue. */
+  onQueueWorkshopDownload?: (workshopId: string) => void;
+  /** Right-click action: download the mod right now, queue or not. */
+  onDownloadWorkshopNow?: (workshopId: string) => void;
 }
 
 export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
@@ -64,6 +68,8 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
   onToggleHideOlderWarnings,
   onSetVersionLock,
   onOpenWorkshopInRimu,
+  onQueueWorkshopDownload,
+  onDownloadWorkshopNow,
 }) => {
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
@@ -793,6 +799,8 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
         onClose={() => setContextMenu(null)}
         onOpenFolder={(folder) => void desktopApi.openModFolder(folder)}
         onOpenWorkshop={onOpenWorkshopInRimu}
+        onQueueDownload={onQueueWorkshopDownload}
+        onDownloadNow={onDownloadWorkshopNow}
       />
     </div>
   );

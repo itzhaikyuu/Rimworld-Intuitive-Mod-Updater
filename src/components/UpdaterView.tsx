@@ -40,6 +40,10 @@ interface UpdaterViewProps {
   steamCmdLabel: string;
   /** Right-click action: open the mod's Workshop page inside RIMU. */
   onOpenWorkshopInRimu?: (workshopId: string) => void;
+  /** Right-click action: add the mod's update to the download queue. */
+  onQueueWorkshopDownload?: (workshopId: string) => void;
+  /** Right-click action: download the mod's update right now. */
+  onDownloadWorkshopNow?: (workshopId: string) => void;
 }
 
 type SortKey =
@@ -69,6 +73,8 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
   steamCmdPhase,
   steamCmdLabel,
   onOpenWorkshopInRimu,
+  onQueueWorkshopDownload,
+  onDownloadWorkshopNow,
 }) => {
   const { t } = useTranslation();
   const gameLine = gameVersionLine(gameVersion);
@@ -672,6 +678,8 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
         onClose={() => setContextMenu(null)}
         onOpenFolder={(folder) => void desktopApi.openModFolder(folder)}
         onOpenWorkshop={onOpenWorkshopInRimu}
+        onQueueDownload={onQueueWorkshopDownload}
+        onDownloadNow={onDownloadWorkshopNow}
       />
     </div>
   );

@@ -296,6 +296,7 @@ export interface ElectronAPI {
     mods: DiskScannedMod[];
   }>;
   deleteModFolder: (folder: string) => Promise<{ ok: boolean; removed: string }>;
+  cancelWorkshopDownload: (queueItemId: string) => Promise<{ ok: boolean }>;
   enableDownloadedMods: (input: {
     workshopIds: string[];
     modsFolderPath?: string;
@@ -614,6 +615,14 @@ export interface ElectronAPI {
   installAppUpdate: (
     downloadUrl: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  onAppUpdateProgress: (
+    cb: (progress: {
+      phase: 'download' | 'verify' | 'launch';
+      percent: number;
+      receivedBytes?: number;
+      totalBytes?: number;
+    }) => void
+  ) => () => void;
   migrateSingleInstall: (input?: {
     name?: string;
     backend?: 'auto' | 'rimsort' | 'rimpy' | 'standalone';

@@ -34,6 +34,22 @@ export function isNumericFolderName(name: string): boolean {
 }
 
 /**
+ * True for a single folder name that can be joined onto a Mods folder.
+ *
+ * Spaces and punctuation are legal and common ("Location Matters", "[LFS] UI
+ * Rethemed"); what is not legal is anything that walks out of the Mods folder,
+ * which is why separators and drive letters are refused here.
+ */
+export function isSafeModFolderName(name: string): boolean {
+  const trimmed = name.trim();
+  if (!trimmed) return false;
+  if (trimmed === '.' || trimmed === '..') return false;
+  if (trimmed.includes('/') || trimmed.includes('\\')) return false;
+  if (/^[A-Za-z]:/.test(trimmed)) return false;
+  return true;
+}
+
+/**
  * Picks a folder name that does not collide with one already in the Mods
  * folder, using " (2)", " (3)" instead of overwriting another mod.
  */

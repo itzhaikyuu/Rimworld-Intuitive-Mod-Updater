@@ -57,6 +57,7 @@ import {
   type ProvisionInstanceInput,
 } from './instanceProvisioner';
 import { checkSteamStatus } from './steamStatus';
+import { cancelWorkshopDownload } from './steamcmd';
 import {
   backupInstance,
   cloneInstance,
@@ -1133,6 +1134,11 @@ function registerIpcHandlers(): void {
       foundPath: detected.foundPath,
       checkedPaths: detected.checkedPaths,
     };
+  });
+
+  // Stops a SteamCMD run that belongs to a queue item the user removed.
+  ipcMain.handle('steamcmd:cancelDownload', (_event, queueItemId: string) => {
+    return { ok: cancelWorkshopDownload(String(queueItemId ?? '')) };
   });
 
   ipcMain.handle('steamcmd:autoSetup', async (event) => {

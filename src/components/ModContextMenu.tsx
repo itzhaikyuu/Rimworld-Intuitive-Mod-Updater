@@ -1,12 +1,12 @@
 import React, { useEffect } from 'react';
-import { Compass, FolderOpen } from 'lucide-react';
+import { Compass, Download, FolderOpen, ListPlus } from 'lucide-react';
 
 /**
  * Small right-click menu for a mod row.
  *
- * Opened from Installed Mods and Updater so a mod's folder, or its own Steam
- * Workshop page inside RIMU, can be reached without hunting through the Mods
- * directory.
+ * Opened from Installed Mods and Updater so a mod can be downloaded or queued
+ * without leaving the list, and so its folder or its own Steam Workshop page
+ * inside RIMU can be reached without hunting through the Mods directory.
  */
 
 export interface ModContextTarget {
@@ -25,13 +25,22 @@ interface ModContextMenuProps {
   onOpenFolder: (folder: string) => void;
   /** Opens the mod's Workshop page in RIMU's own browser. */
   onOpenWorkshop?: (workshopId: string) => void;
+  /** Adds the mod to the download queue and leaves the queue as it is. */
+  onQueueDownload?: (workshopId: string) => void;
+  /** Starts the mod's download immediately, ignoring a paused or queue-only. */
+  onDownloadNow?: (workshopId: string) => void;
   onClose: () => void;
 }
+
+const ITEM_HEIGHT = 36;
+const HEADING_HEIGHT = 40;
 
 export const ModContextMenu: React.FC<ModContextMenuProps> = ({
   target,
   onOpenFolder,
   onOpenWorkshop,
+  onQueueDownload,
+  onDownloadNow,
   onClose,
 }) => {
   useEffect(() => {
@@ -45,10 +54,15 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
 
   if (!target) return null;
 
+  const workshopId = target.workshopId;
+  const showWorkshop = Boolean(workshopId && onOpenWorkshop);
+  const showDownload = Boolean(workshopId && onDownloadNow);
+  const showQueue = Boolean(workshopId && onQueueDownload);
+
   // Keep the menu inside the window when the row is near the right/bottom edge.
-  const width = 224;
-  const showWorkshop = Boolean(target.workshopId && onOpenWorkshop);
-  const height = showWorkshop ? 112 : 76;
+  const width = 232;
+  const rows = 1 + (showDownload ? 1 : 0) + (showQueue ? 1 : 0) + (showWorkshop ? 1 : 0);
+  const height = HEADING_HEIGHT + rows * ITEM_HEIGHT;
   const left = Math.min(target.x, window.innerWidth - width - 8);
   const top = Math.min(target.y, window.innerHeight - height - 8);
 
@@ -71,12 +85,40 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
         <div className="truncate border-b border-[var(--border-subtle)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-muted)]">
           {target.label}
         </div>
+        {showDownload && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onDownloadNow?.(workshopId!);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-left text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+          >
+            <Download className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+            Download now
+          </button>
+        )}
+        {showQueue && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onQueueDownload?.(workshopId!);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-left text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+          >
+            <ListPlus className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+            Queue download
+          </button>
+        )}
         {showWorkshop && (
           <button
             type="button"
             role="menuitem"
             onClick={() => {
-              onOpenWorkshop?.(target.workshopId!);
+              onOpenWorkshop?.(workshopId!);
               onClose();
             }}
             className="flex w-full items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-left text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"

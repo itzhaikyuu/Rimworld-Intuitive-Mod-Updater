@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isConfinedChild, readPublishedFileId } from './aboutXml';
 import { installModFolder } from './installMod';
 import { brokenModReason } from './modHealth';
+import { isSafeModFolderName } from './modFolderName';
 import { detectDefaultModsFolder, ensureDir, getUserDataDir } from './config';
 import { isRimWorldExeName } from './rimWorldExe';
 import { parseAboutXml, type ParsedAboutXml } from './aboutParse';
@@ -351,7 +352,11 @@ export async function deleteModFolder(
   folder: string
 ): Promise<string> {
   const trimmed = folder.trim();
-  if (!/^[A-Za-z0-9._-]+$/.test(trimmed)) {
+  // Mods are installed under their display name, so folders routinely contain
+  // spaces and punctuation ("Location Matters", "RimHUD 1.5"). Only a path is
+  // invalid here — isConfinedChild below is what keeps the target inside the
+  // Mods folder.
+  if (!isSafeModFolderName(trimmed)) {
     throw new Error('Invalid mod folder name.');
   }
   const target = isConfinedChild(modsFolderPath, trimmed);
