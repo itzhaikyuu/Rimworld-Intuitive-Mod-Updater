@@ -376,7 +376,15 @@ export default function App() {
 
   // Patch notes are fetched the first time the panel is opened.
   useEffect(() => {
-    if (!patchNotesOpen || releaseInfo) return;
+    if (!patchNotesOpen) return;
+    // The startup update check can fill this in while the panel's own request
+    // is still in flight. Clearing the flag here keeps the panel from sitting
+    // on "Loading notes..." forever, since the guard stops the effect from
+    // ever reaching the code that would finish it.
+    if (releaseInfo) {
+      setPatchNotesLoading(false);
+      return;
+    }
     let active = true;
     setPatchNotesLoading(true);
     setPatchNotesError(null);
@@ -404,7 +412,9 @@ export default function App() {
         if (active) setPatchNotesError('Could not load patch notes.');
       })
       .finally(() => {
-        if (active) setPatchNotesLoading(false);
+        // Always cleared: the request may have been superseded by the startup
+        // check, and that path never reaches this effect again.
+        setPatchNotesLoading(false);
       });
     return () => {
       active = false;
