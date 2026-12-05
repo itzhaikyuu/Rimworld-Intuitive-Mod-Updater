@@ -1,10 +1,28 @@
 {
-  "name": "rimworld-mod-updater",
+  "name": "rimu",
   "private": true,
   "version": "2.3.0",
-  "description": "RimWorld Mod Updater desktop application with multi-tab Steam Workshop browser, sequential SteamCMD queue, and silent Git FCP manager.",
-  "author": "itzHaikyuu",
+  "description": "Desktop mod manager for RimWorld: browse the Steam Workshop in-app, keep Mods folders and load orders current through SteamCMD, and run separate instances side by side.",
+  "author": "itzHaikyuu (https://github.com/itzhaikyuu)",
   "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater.git"
+  },
+  "bugs": {
+    "url": "https://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater/issues"
+  },
+  "keywords": [
+    "rimworld",
+    "mod-manager",
+    "steam-workshop",
+    "steamcmd",
+    "electron"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "type": "module",
   "main": "dist-electron/main.cjs",
   "scripts": {
