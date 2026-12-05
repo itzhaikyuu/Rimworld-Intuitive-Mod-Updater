@@ -77,6 +77,13 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
   const lineMismatch = Boolean(
     packLine && currentGameLine && packLine !== currentGameLine
   );
+  // Mods with no Workshop id can never be downloaded, so the warning belongs
+  // here, before the user commits to an install, not only in the result.
+  const notOnWorkshop = pack
+    ? pack.mods.filter(
+        (mod) => !mod.workshopId && !mod.packageId.startsWith('ludeon.')
+      )
+    : [];
 
   return (
     <div
@@ -168,6 +175,22 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                             : t('modpack.copyAnyway', 'Copy them anyway')}
                         </button>
                       )}
+                    </div>
+                  )}
+                  {(result.notOnWorkshop?.length ?? 0) > 0 && (
+                    <div className="space-y-1 rounded border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/10 px-3 py-2">
+                      <p className="font-medium text-[var(--text-primary)]">
+                        {t('modpack.notOnWorkshop', {
+                          count: result.notOnWorkshop?.length ?? 0,
+                        })}
+                      </p>
+                      <ul className="space-y-0.5">
+                        {result.notOnWorkshop?.map((item) => (
+                          <li key={item.packageId} className="break-words">
+                            {item.name}
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   )}
                   {result.warning && (
@@ -323,6 +346,32 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                       current: currentGameLine,
                     })}
                   </p>
+                )}
+                {notOnWorkshop.length > 0 && (
+                  <div className="space-y-1 rounded border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/10 px-3 py-2">
+                    <p className="flex items-start gap-1.5 break-words text-[11.5px] font-medium text-[var(--text-primary)]">
+                      <AlertTriangle
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-warn)]"
+                        aria-hidden="true"
+                      />
+                      {t('modpack.previewNotOnWorkshop', {
+                        count: notOnWorkshop.length,
+                      })}
+                    </p>
+                    <ul className="space-y-0.5 pl-5 text-[11.5px] text-[var(--text-secondary)]">
+                      {notOnWorkshop.map((item) => (
+                        <li key={item.packageId} className="break-words">
+                          {item.name || item.packageId}
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      {t(
+                        'modpack.previewNotOnWorkshopHint',
+                        'Turn on “Reuse mods I already have” and pick a folder that contains them, or they will be left out.'
+                      )}
+                    </p>
+                  </div>
                 )}
                 {copySources.length > 0 && (
                   <div className="space-y-1.5">

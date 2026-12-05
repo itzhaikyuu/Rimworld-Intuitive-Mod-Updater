@@ -61,6 +61,7 @@ interface DownloaderViewProps {
   queueOnly: boolean;
   onToggleQueueOnly: (value: boolean) => void;
   /** Opens the modpack import; available outside instance mode too. */
+  onImportModpack?: () => void;
 }
 
 interface BrowserTabSurfaceProps {
@@ -287,6 +288,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   onDownloadWorkshopId,
   queueOnly,
   onToggleQueueOnly,
+  onImportModpack,
 }) => {
   const { t } = useTranslation();
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
@@ -575,6 +577,24 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             />
             <span className="whitespace-nowrap">{t('downloader.queueOnly')}</span>
           </label>
+
+          {onImportModpack && (
+            <button
+              type="button"
+              onClick={onImportModpack}
+              title={t(
+                'instances.importModpackHint',
+                'Install a .rimu-modpack file as a new instance'
+              )}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12.5px] font-medium text-[var(--text-primary)] whitespace-nowrap transition-colors"
+            >
+              <PackageOpen
+                className="w-3.5 h-3.5 text-[var(--accent)]"
+                aria-hidden="true"
+              />
+              {t('downloader.importModpack', 'Import modpack…')}
+            </button>
+          )}
 
           {quickDownloadId ? (
             <button

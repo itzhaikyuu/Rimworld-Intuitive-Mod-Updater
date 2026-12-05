@@ -119,6 +119,8 @@ export interface ModpackOutOfDateMod {
 }
 
 export interface ModpackInstallResult {
+  /** Mods the pack lists without a Workshop id that had no copy to reuse. */
+  notOnWorkshop?: { name: string; packageId: string }[];
   ok: boolean;
   instanceId?: string;
   instanceName?: string;

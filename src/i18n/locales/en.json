@@ -159,6 +159,7 @@
     "selectMod": "Select a mod to inspect its About.xml manifest."
   },
   "downloader": {
+    "importModpack": "Import modpack…",
     "download": "Download",
     "back": "Back",
     "forward": "Forward",
@@ -689,6 +690,11 @@
     "closeOptions": "Close launch options"
   },
   "modpack": {
+    "previewNotOnWorkshop_one": "{{count}} mod in this pack is not on the Workshop, so it cannot be downloaded:",
+    "previewNotOnWorkshop_other": "{{count}} mods in this pack are not on the Workshop, so they cannot be downloaded:",
+    "previewNotOnWorkshopHint": "Turn on “Reuse mods I already have” and pick a folder that contains them, or they will be left out.",
+    "notOnWorkshop_one": "{{count}} mod is not on the Workshop, so it was left out:",
+    "notOnWorkshop_other": "{{count}} mods are not on the Workshop, so they were left out:",
     "stopped": "Modpack import stopped",
     "installed": "Modpack installed",
     "failed": "Modpack could not be installed",

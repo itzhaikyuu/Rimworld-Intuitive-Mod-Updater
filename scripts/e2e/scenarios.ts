@@ -31,6 +31,13 @@ import { enableDownloadedWorkshopMods } from '../../electron/downloadedMods';
 import { listUnusedGameMods, removeUnusedGameMods } from '../../electron/unusedMods';
 import { runDiagnostics } from '../../electron/diagnostics';
 import { listArchiveEntries } from '../../electron/zipSafety';
+import { exportInstanceModpack, installModpack } from '../../electron/modpackFiles';
+import {
+  gameLineOf,
+  parseModpack,
+  serializeModpack,
+} from '../../electron/modpack';
+import { listActiveModIds } from '../../electron/modsConfigXml';
 import { buildFakeWorld, MODS_CONFIG_XML, type FakeWorld } from './fakeWorld';
 
 export interface Check {
@@ -445,6 +452,109 @@ export async function run(sandboxRoot: string): Promise<Report> {
       'paths-follow-active-instance',
       (await resolveEffectivePaths()).modsFolderPath === target!.modsFolderPath,
       (await resolveEffectivePaths()).modsFolderPath
+    );
+  });
+
+  await report.step('modpack-round-trip', async () => {
+    // Back to a single Mods folder, the way someone who has never used
+    // instances has it: the import has to migrate that setup and still work.
+    const cfg = await readConfig();
+    await writeConfig({
+      ...cfg,
+      instanceMode: false,
+      activeInstanceId: '',
+      modsFolderPath: world.modsDir,
+      modsConfigPath: world.modsConfigPath,
+    });
+    const source = (await listInstances()).instances.find(
+      (instance) => instance.id === provisionedId
+    );
+    report.check('modpack-source-instance', Boolean(source), String(provisionedId));
+
+    const packPath = path.join(sandboxRoot, 'roundtrip.rimu-modpack');
+    const exported = await exportInstanceModpack(provisionedId, {
+      targetPath: packPath,
+    });
+    report.check(
+      'modpack-exported-file',
+      exported.ok === true && fs.existsSync(packPath),
+      JSON.stringify(exported)
+    );
+    const pack = parseModpack(fs.readFileSync(packPath, 'utf-8'));
+    report.check(
+      'modpack-holds-workshop-ids',
+      pack.mods.some((mod) => mod.workshopId === '2009463077'),
+      JSON.stringify(pack.mods)
+    );
+
+    // RIMU resolves the real RimWorld install on this machine (1.7) while the
+    // sandbox mods declare 1.5, so a faithful import would set every mod aside
+    // as out of date. The pack's game line is aligned with its mods so this
+    // step exercises the copy path; the mods and load order stay as exported.
+    if (gameLineOf(pack.gameVersion) !== '1.5') {
+      pack.gameVersion = '1.5.4104 rev435';
+      fs.writeFileSync(packPath, serializeModpack(pack), 'utf-8');
+    }
+
+    const result = await installModpack({
+      importId: 'e2e-roundtrip',
+      filePath: packPath,
+      importCurrentSetup: true,
+      copyFromModsFolder: source!.modsFolderPath,
+      isCancelled: () => false,
+      onProgress: () => {},
+    });
+    report.check('modpack-import-succeeded', result.ok === true, JSON.stringify(result));
+    report.check(
+      'modpack-import-kept-old-setup',
+      Boolean(result.importedSetupName),
+      JSON.stringify({ name: result.importedSetupName, warning: result.warning })
+    );
+    const imported = (await listInstances()).instances.find(
+      (instance) => instance.id === result.instanceId
+    );
+    report.check(
+      'modpack-import-created-instance',
+      Boolean(imported) && imported!.id !== source!.id,
+      JSON.stringify({ id: result.instanceId, sourceId: source!.id })
+    );
+    report.check(
+      'modpack-import-left-source-alone',
+      Boolean(source) && list(source!.modsFolderPath).includes('Harmony'),
+      source?.modsFolderPath ?? ''
+    );
+    const copiedFolders = imported ? list(imported.modsFolderPath) : [];
+    report.check(
+      'modpack-round-trip-copied-mods',
+      copiedFolders.includes('Harmony') &&
+        copiedFolders.includes('1508850027') &&
+        copiedFolders.includes('FCP-TestMod'),
+      copiedFolders.join(',')
+    );
+    const writtenOrder = imported
+      ? listActiveModIds(fs.readFileSync(imported.modsConfigPath, 'utf-8'))
+      : [];
+    const packOrderKept = writtenOrder.filter((id) => pack.loadOrder.includes(id));
+    report.check(
+      'modpack-round-trip-kept-load-order',
+      packOrderKept.join(',') === pack.loadOrder.join(','),
+      `${packOrderKept.join(',')} vs ${pack.loadOrder.join(',')}`
+    );
+    report.check(
+      'modpack-round-trip-did-not-download',
+      result.copied === pack.mods.length &&
+        result.installed === 0 &&
+        (result.notOnWorkshop?.length ?? 0) === 0,
+      JSON.stringify({
+        copied: result.copied,
+        installed: result.installed,
+        notOnWorkshop: result.notOnWorkshop,
+      })
+    );
+    report.check(
+      'modpack-round-trip-switched-to-instance-mode',
+      (await readConfig()).instanceMode === true,
+      String((await readConfig()).instanceMode)
     );
   });
 

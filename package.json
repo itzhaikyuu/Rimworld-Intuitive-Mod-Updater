@@ -1,7 +1,7 @@
 {
   "name": "rimu",
   "private": true,
-  "version": "2.3.1",
+  "version": "2.3.2",
   "description": "Desktop mod manager for RimWorld: browse the Steam Workshop in-app, keep Mods folders and load orders current through SteamCMD, and run separate instances side by side.",
   "author": "itzHaikyuu (https://github.com/itzhaikyuu)",
   "license": "AGPL-3.0-only",

@@ -159,6 +159,7 @@
     "selectMod": "Wähle einen Mod, um sein About.xml-Manifest zu sehen."
   },
   "downloader": {
+    "importModpack": "Modpack importieren…",
     "download": "Herunterladen",
     "back": "Zurück",
     "forward": "Vorwärts",
@@ -689,6 +690,11 @@
     "closeOptions": "Startoptionen schließen"
   },
   "modpack": {
+    "previewNotOnWorkshop_one": "{{count}} Mod in diesem Modpack ist nicht im Workshop und kann nicht heruntergeladen werden:",
+    "previewNotOnWorkshop_other": "{{count}} Mods in diesem Modpack sind nicht im Workshop und können nicht heruntergeladen werden:",
+    "previewNotOnWorkshopHint": "Aktiviere „Vorhandene Mods wiederverwenden“ und wähle einen Ordner, der sie enthält, sonst werden sie ausgelassen.",
+    "notOnWorkshop_one": "{{count}} Mod ist nicht im Workshop und wurde ausgelassen:",
+    "notOnWorkshop_other": "{{count}} Mods sind nicht im Workshop und wurden ausgelassen:",
     "stopped": "Modpack-Import gestoppt",
     "installed": "Modpack installiert",
     "failed": "Modpack konnte nicht installiert werden",

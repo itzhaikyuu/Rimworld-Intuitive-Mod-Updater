@@ -159,6 +159,7 @@
     "selectMod": "选择一个模组以查看其 About.xml 信息。"
   },
   "downloader": {
+    "importModpack": "导入模组包…",
     "download": "下载",
     "back": "后退",
     "forward": "前进",
@@ -689,6 +690,11 @@
     "closeOptions": "关闭启动选项"
   },
   "modpack": {
+    "previewNotOnWorkshop_one": "此模组包中有 {{count}} 个模组不在创意工坊，无法下载：",
+    "previewNotOnWorkshop_other": "此模组包中有 {{count}} 个模组不在创意工坊，无法下载：",
+    "previewNotOnWorkshopHint": "请勾选「复用我已有的模组」并选择一个包含它们的文件夹，否则它们会被跳过。",
+    "notOnWorkshop_one": "{{count}} 个模组不在创意工坊，已被跳过：",
+    "notOnWorkshop_other": "{{count}} 个模组不在创意工坊，已被跳过：",
     "stopped": "模组包导入已停止",
     "installed": "模组包已安装",
     "failed": "模组包无法安装",

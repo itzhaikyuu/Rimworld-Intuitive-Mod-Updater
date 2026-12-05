@@ -2813,6 +2813,7 @@ export default function App() {
             onDownloadWorkshopId={handleDownloadWorkshopId}
             queueOnly={queueOnlyMode}
             onToggleQueueOnly={setQueueOnlyMode}
+            onImportModpack={() => void handleImportModpack()}
           />
         )}
 
@@ -2912,6 +2913,7 @@ export default function App() {
             onRestoreInstanceBackup={handleRestoreInstanceBackup}
             onOpenBackupsFolder={handleOpenBackupsFolder}
             onExportModpack={(instance) => void handleExportModpack(instance)}
+            onImportModpack={() => void handleImportModpack()}
           />
         )}
 

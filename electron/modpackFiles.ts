@@ -51,7 +51,8 @@ export interface ModpackExportResult {
 }
 
 export async function exportInstanceModpack(
-  instanceId: string
+  instanceId: string,
+  options?: { targetPath?: string }
 ): Promise<ModpackExportResult> {
   const cfg = await readConfig();
   const instances = await loadInstancesFromFolder(cfg.instancesFolder);
@@ -72,7 +73,12 @@ export async function exportInstanceModpack(
   }
 
   const mods = scanned
-    .filter((mod) => !mod.isDlc && !mod.folder.startsWith('.'))
+    .filter(
+      (mod) =>
+        !mod.isDlc &&
+        mod.packageId !== 'ludeon.rimworld' &&
+        !mod.folder.startsWith('.')
+    )
     .map((mod) => ({
       workshopId: mod.workshopId ?? '',
       packageId: mod.packageId,
@@ -108,25 +114,47 @@ export async function exportInstanceModpack(
     loadOrder,
   });
 
-  const target = await dialog.showSaveDialog({
-    title: 'Export modpack',
-    defaultPath: path.join(
-      app.getPath('documents'),
-      modpackFileName(instance.name, '')
-    ),
-    filters: [
-      { name: 'RIMU modpack', extensions: [MODPACK_EXTENSION.slice(1)] },
-      { name: 'JSON', extensions: ['json'] },
-    ],
-  });
-  if (target.canceled || !target.filePath) return { ok: false, canceled: true };
+  // The e2e harness passes a path so the round trip can run without a dialog.
+  let filePath = options?.targetPath?.trim() ?? '';
+  if (!filePath) {
+    const target = await dialog.showSaveDialog({
+      title: 'Export modpack',
+      defaultPath: path.join(
+        app.getPath('documents'),
+        modpackFileName(instance.name, '')
+      ),
+      filters: [
+        { name: 'RIMU modpack', extensions: [MODPACK_EXTENSION.slice(1)] },
+        { name: 'JSON', extensions: ['json'] },
+      ],
+    });
+    if (target.canceled || !target.filePath) {
+      return { ok: false, canceled: true };
+    }
+    filePath = target.filePath;
+  }
 
   try {
-    await fsp.writeFile(target.filePath, serializeModpack(pack), 'utf-8');
+    await fsp.writeFile(filePath, serializeModpack(pack), 'utf-8');
   } catch (err) {
     return { ok: false, error: (err as Error).message };
   }
-  return { ok: true, path: target.filePath, mods: pack.mods.length };
+  return { ok: true, path: filePath, mods: pack.mods.length };
+}
+
+/** `base`, or "base 2", "base 3"… — whichever is not already an instance. */
+function uniqueInstanceName(
+  base: string,
+  existing: { name: string }[]
+): string {
+  const trimmed = base.trim() || 'Modpack';
+  const taken = new Set(existing.map((item) => item.name.trim().toLowerCase()));
+  if (!taken.has(trimmed.toLowerCase())) return trimmed;
+  for (let n = 2; n < 1000; n += 1) {
+    const candidate = `${trimmed} ${n}`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+  return `${trimmed} ${Date.now().toString(36)}`;
 }
 
 export interface ModpackPreview {
@@ -251,6 +279,8 @@ export interface ModpackInstallResult {
   skipped?: number;
   /** Mods copied from the chosen existing folder instead of downloaded. */
   copied?: number;
+  /** Mods the pack lists without a Workshop id that had no copy to reuse. */
+  notOnWorkshop?: { name: string; packageId: string }[];
   /** Copies held back because they are too old for the pack's game line. */
   outOfDate?: {
     name: string;
@@ -300,7 +330,14 @@ export async function installModpack(params: {
   });
 
   const gameLine = gameLineOf(pack.gameVersion);
-  const instanceName = `${pack.name}${pack.version ? ` v${pack.version}` : ''}`.slice(
+  const wantedName = `${pack.name}${pack.version ? ` v${pack.version}` : ''}`;
+  // An instance name is also its folder, and provisionInstance would otherwise
+  // reuse a matching instance, rewriting that instance's load order with the
+  // pack's. A pack always gets an instance of its own instead.
+  const existingInstances = await loadInstancesFromFolder(
+    (await readConfig()).instancesFolder
+  );
+  const instanceName = uniqueInstanceName(wantedName, existingInstances).slice(
     0,
     120
   );
@@ -362,8 +399,9 @@ export async function installModpack(params: {
     return { ok: false, error: (err as Error).message };
   }
 
-  const downloadList = pack.mods.filter((mod) => Boolean(mod.workshopId));
   const failed: { name: string; error: string }[] = [];
+  /** Mods with no Workshop id that no folder could provide a copy of. */
+  const notOnWorkshop: { name: string; packageId: string }[] = [];
   /** Copies held back because they are too old for the pack. */
   const outOfDate: {
     name: string;
@@ -376,7 +414,9 @@ export async function installModpack(params: {
   let copied = 0;
   let cancelled = false;
 
-  for (const [index, mod] of downloadList.entries()) {
+  // Every mod in the pack is walked, not only the Workshop ones: a pack may
+  // list a local or git mod that only a folder the user already has can supply.
+  for (const [index, mod] of pack.mods.entries()) {
     if (isCancelled()) {
       cancelled = true;
       break;
@@ -386,16 +426,23 @@ export async function installModpack(params: {
       importId,
       phase: 'downloading',
       index: index + 1,
-      total: downloadList.length,
-      percent: Math.round((index / downloadList.length) * 100),
+      total: pack.mods.length,
+      percent: Math.round((index / pack.mods.length) * 100),
       modName: label,
-      log: `Downloading ${label} (${mod.workshopId})...`,
+      log: mod.workshopId
+        ? `Downloading ${label} (${mod.workshopId})...`
+        : `Looking for ${label}...`,
     });
 
-    const alreadyThere = await findInstalledWorkshopMod(
-      provisioned.modsDir,
-      mod.workshopId
-    ).catch(() => null);
+    const alreadyThere = mod.workshopId
+      ? await findInstalledWorkshopMod(
+          provisioned.modsDir,
+          mod.workshopId
+        ).catch(() => null)
+      : await findModFolderByPackageId(
+          provisioned.modsDir,
+          mod.packageId
+        ).catch(() => null);
     if (alreadyThere) {
       skipped += 1;
       continue;
@@ -420,8 +467,8 @@ export async function installModpack(params: {
         importId,
         phase: 'downloading',
         index: index + 1,
-        total: downloadList.length,
-        percent: Math.round((index / downloadList.length) * 100),
+        total: pack.mods.length,
+        percent: Math.round((index / pack.mods.length) * 100),
         modName: label,
         log,
       });
@@ -458,6 +505,16 @@ export async function installModpack(params: {
       );
     }
 
+    if (!mod.workshopId) {
+      // Core and the DLC ship with the game, so they need no copy at all.
+      if (mod.packageId.startsWith('ludeon.')) continue;
+      // Nothing can fetch a mod that is not on the Workshop, so it is reported
+      // instead of disappearing from the pack silently.
+      notOnWorkshop.push({ name: label, packageId: mod.packageId });
+      reportCopyLog(`${label} is not on the Workshop, so it was left out.`);
+      continue;
+    }
+
     const result = await downloadWorkshopModWithSteamCmd({
       queueItemId: `modpack-${importId}-${mod.workshopId}`,
       workshopId: mod.workshopId,
@@ -483,8 +540,8 @@ export async function installModpack(params: {
   onProgress({
     importId,
     phase: 'finishing',
-    index: downloadList.length,
-    total: downloadList.length,
+    index: pack.mods.length,
+    total: pack.mods.length,
     percent: 100,
     log: 'Writing the load order...',
   });
@@ -526,6 +583,7 @@ export async function installModpack(params: {
     skipped,
     copied,
     outOfDate,
+    notOnWorkshop,
     failed,
     cancelled,
     warning,

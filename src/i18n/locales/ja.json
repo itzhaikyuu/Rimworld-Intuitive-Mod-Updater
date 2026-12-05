@@ -159,6 +159,7 @@
     "selectMod": "MODを選ぶと About.xml の内容を確認できます。"
   },
   "downloader": {
+    "importModpack": "MODパックをインポート…",
     "download": "ダウンロード",
     "back": "戻る",
     "forward": "進む",
@@ -689,6 +690,11 @@
     "closeOptions": "起動オプションを閉じる"
   },
   "modpack": {
+    "previewNotOnWorkshop_one": "このMODパックには Steam ワークショップにないMODが {{count}} 個あり、ダウンロードできません：",
+    "previewNotOnWorkshop_other": "このMODパックには Steam ワークショップにないMODが {{count}} 個あり、ダウンロードできません：",
+    "previewNotOnWorkshopHint": "「既にあるMODを再利用する」をオンにして、それらが入っているフォルダを選択してください。そうしないと除外されます。",
+    "notOnWorkshop_one": "{{count}} 個のMODは Steam ワークショップにないため除外されました：",
+    "notOnWorkshop_other": "{{count}} 個のMODは Steam ワークショップにないため除外されました：",
     "stopped": "MODパックのインポートを中止しました",
     "installed": "MODパックをインストールしました",
     "failed": "MODパックをインストールできませんでした",
