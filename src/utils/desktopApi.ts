@@ -1,5 +1,8 @@
 import type {
   AppConfig,
+  BrowserTabBounds,
+  BrowserTabEventPayload,
+  CollabHistoryResult,
   ConfigUpdatePatch,
   DiskScannedMod,
   FcpCheckUpdatesResult,
@@ -83,6 +86,73 @@ export const desktopApi = {
       return window.electronAPI.checkSteamStatus();
     }
     return null;
+  },
+
+  // Steam pages are Chromium views owned by the main process; the renderer
+  // only places them on its browser pane.
+  /** Opens a page, creating its view the first time. */
+  async createBrowserTab(params: {
+    tabId: string;
+    url: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    if (!window.electronAPI?.createBrowserTab) {
+      return { ok: false, error: 'Only the desktop app can show Steam pages.' };
+    }
+    return window.electronAPI.createBrowserTab(params);
+  },
+  /** Closes a page, which is what frees its Chromium renderer. */
+  async closeBrowserTab(tabId: string): Promise<void> {
+    if (!window.electronAPI?.closeBrowserTab) return;
+    await window.electronAPI.closeBrowserTab(tabId);
+  },
+  async setActiveBrowserTab(tabId: string): Promise<void> {
+    if (!window.electronAPI?.setActiveBrowserTab) return;
+    await window.electronAPI.setActiveBrowserTab(tabId);
+  },
+  /** The pane's rectangle in window DIPs; 0x0 hides the page. */
+  async setBrowserBounds(bounds: BrowserTabBounds): Promise<void> {
+    if (!window.electronAPI?.setBrowserBounds) return;
+    await window.electronAPI.setBrowserBounds(bounds);
+  },
+  async navigateBrowserTab(params: {
+    tabId: string;
+    url: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    if (!window.electronAPI?.navigateBrowserTab) {
+      return { ok: false, error: 'Only the desktop app can show Steam pages.' };
+    }
+    return window.electronAPI.navigateBrowserTab(params);
+  },
+  async browserGoBack(tabId: string): Promise<boolean> {
+    if (!window.electronAPI?.browserGoBack) return false;
+    return window.electronAPI.browserGoBack(tabId);
+  },
+  async browserGoForward(tabId: string): Promise<boolean> {
+    if (!window.electronAPI?.browserGoForward) return false;
+    return window.electronAPI.browserGoForward(tabId);
+  },
+  async browserReload(tabId: string): Promise<void> {
+    if (!window.electronAPI?.browserReload) return;
+    await window.electronAPI.browserReload(tabId);
+  },
+  async browserStop(tabId: string): Promise<void> {
+    if (!window.electronAPI?.browserStop) return;
+    await window.electronAPI.browserStop(tabId);
+  },
+  onBrowserTabEvent(cb: (event: BrowserTabEventPayload) => void): () => void {
+    return window.electronAPI?.onBrowserTabEvent?.(cb) ?? (() => {});
+  },
+  /** The window moved the pane; measure it again and send fresh bounds. */
+  onBrowserRelayout(cb: () => void): () => void {
+    return window.electronAPI?.onBrowserRelayout?.(cb) ?? (() => {});
+  },
+  /** Sets the Steam page size; the answer is the clamped value applied. */
+  async setBrowserPageScale(scale: number): Promise<number> {
+    if (!window.electronAPI?.setBrowserPageScale) return scale;
+    return window.electronAPI.setBrowserPageScale(scale);
+  },
+  onBrowserPageScale(cb: (scale: number) => void): () => void {
+    return window.electronAPI?.onBrowserPageScale?.(cb) ?? (() => {});
   },
 
   async selectDirectory(defaultPath?: string): Promise<string | null> {
@@ -330,6 +400,20 @@ export const desktopApi = {
     throw new Error('ESCP requires Electron desktop mode.');
   },
 
+  async getFcpHistory(repo: string): Promise<CollabHistoryResult> {
+    if (window.electronAPI) {
+      return window.electronAPI.getFcpHistory(repo);
+    }
+    throw new Error('FCP history requires Electron desktop mode.');
+  },
+
+  async getEscpHistory(repo: string): Promise<CollabHistoryResult> {
+    if (window.electronAPI) {
+      return window.electronAPI.getEscpHistory(repo);
+    }
+    throw new Error('ESCP history requires Electron desktop mode.');
+  },
+
   async checkEscpUpdates(repos?: string[]): Promise<FcpCheckUpdatesResult> {
     if (window.electronAPI) {
       return window.electronAPI.checkEscpUpdates(repos);
@@ -468,6 +552,49 @@ export const desktopApi = {
       };
     }
     return window.electronAPI.readGameLog();
+  },
+
+  async listModBackups() {
+    if (!window.electronAPI) return [];
+    return window.electronAPI.listModBackups();
+  },
+
+  async restoreModBackup(backupName: string) {
+    if (!window.electronAPI) {
+      throw new Error('Restoring a mod backup requires desktop mode.');
+    }
+    return window.electronAPI.restoreModBackup(backupName);
+  },
+
+  async listSaves() {
+    if (!window.electronAPI) return { savesDir: '', saves: [] };
+    return window.electronAPI.listSaves();
+  },
+
+  async compareSave(saveName: string) {
+    if (!window.electronAPI) {
+      throw new Error('Comparing a save requires desktop mode.');
+    }
+    return window.electronAPI.compareSave(saveName);
+  },
+
+  async applySaveModList(packageIds: string[]) {
+    if (!window.electronAPI) {
+      throw new Error('Changing the load order requires desktop mode.');
+    }
+    return window.electronAPI.applySaveModList(packageIds);
+  },
+
+  async checkLoadOrder() {
+    if (!window.electronAPI) return [];
+    return window.electronAPI.checkLoadOrder();
+  },
+
+  async quarantineOrphanConfigs(input: { configDir: string; files: string[] }) {
+    if (!window.electronAPI) {
+      return { moved: [], error: 'Moving settings files requires desktop mode.' };
+    }
+    return window.electronAPI.quarantineOrphanConfigs(input);
   },
 
   async setActiveInstance(id: string) {

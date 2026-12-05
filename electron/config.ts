@@ -24,6 +24,8 @@ export interface StoredAppConfig {
   githubToken: string;
   backupUpdatedMods: boolean;
   autoDownloadDependencies: boolean;
+  /** Check for mod updates at startup and queue them without asking. */
+  autoUpdateMods: boolean;
   instanceMode: boolean;
   activeInstanceId: string;
   instancesFolder: string;
@@ -54,6 +56,7 @@ export interface PublicAppConfig {
   theme: ThemeId;
   backupUpdatedMods: boolean;
   autoDownloadDependencies: boolean;
+  autoUpdateMods: boolean;
   hasGithubToken: boolean;
   githubTokenMasked: string;
   instanceMode: boolean;
@@ -171,6 +174,8 @@ export function getDefaultConfig(): StoredAppConfig {
     githubToken: '',
     backupUpdatedMods: true,
     autoDownloadDependencies: true,
+    // Updating mods without being asked is never the default.
+    autoUpdateMods: false,
     instanceMode: false,
     activeInstanceId: '',
     instancesFolder: getDefaultInstancesFolder(),
@@ -291,6 +296,7 @@ export function sanitizePublicConfig(cfg: StoredAppConfig): PublicAppConfig {
     theme: cfg.theme,
     backupUpdatedMods: cfg.backupUpdatedMods,
     autoDownloadDependencies: cfg.autoDownloadDependencies,
+    autoUpdateMods: cfg.autoUpdateMods,
     hasGithubToken: hasToken,
     githubTokenMasked: masked,
     instanceMode: cfg.instanceMode,

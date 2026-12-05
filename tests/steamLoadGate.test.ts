@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SteamLoadGate } from '../src/utils/steamLoadGate';
+import { SteamLoadGate } from '../electron/steamLoadGate';
 
 const tick = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms));
 

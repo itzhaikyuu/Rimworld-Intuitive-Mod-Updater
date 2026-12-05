@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { DownloadedMod } from '../types/mods';
 import { ModContextMenu, ModContextTarget } from './ModContextMenu';
+import { RestoreModModal } from './RestoreModModal';
 import { useTranslation } from '../i18n';
 import { gameVersionLine, modCompat } from '../utils/modCompat';
 import {
@@ -81,6 +82,10 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ModContextTarget | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<{
+    folder: string;
+    name: string;
+  } | null>(null);
   // Restored from the last session so the table opens with the same ordering.
   const [sortKey, setSortKey] = useState<InstalledSortKey>(
     () => readUiPrefs().installedSortKey
@@ -392,7 +397,7 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
             onClick={() => onOpenInstall('file')}
             title={t(
               'downloaded.fromFileTitle',
-              'Install a mod from a .zip archive or folder'
+              'Install a mod from an archive or folder'
             )}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0"
           >
@@ -899,6 +904,21 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
         onOpenWorkshop={onOpenWorkshopInRimu}
         onQueueDownload={onQueueWorkshopDownload}
         onDownloadNow={onDownloadWorkshopNow}
+        onRestoreBackup={(folder) => {
+          const mod = mods.find((entry) => entry.folder === folder);
+          setRestoreTarget({ folder, name: mod?.name ?? folder });
+        }}
+      />
+
+      <RestoreModModal
+        isOpen={restoreTarget !== null}
+        modFolder={restoreTarget?.folder ?? ''}
+        modName={restoreTarget?.name ?? ''}
+        onClose={() => setRestoreTarget(null)}
+        onRestored={() => {
+          setRestoreTarget(null);
+          void onRefresh();
+        }}
       />
     </div>
   );

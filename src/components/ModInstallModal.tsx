@@ -41,7 +41,7 @@ const MODE_COPY: Record<
     title: 'Install from file',
     subtitleKey: 'modInstall.fileSubtitle',
     subtitle:
-      'Copy a .zip archive or an unpacked folder into the mods folder.',
+      'Copy a .zip, .7z, .rar or other archive, or an unpacked folder, into the mods folder.',
   },
 };
 
@@ -397,7 +397,8 @@ export const ModInstallModal: React.FC<ModInstallModalProps> = ({
           {initialTab === 'file' && (
             <>
               <p className="text-[12px] text-[var(--text-secondary)]">
-                {t('modInstall.fileHelpStart')} <code>.zip</code>{' '}
+                {t('modInstall.fileHelpStart')}{' '}
+                <code>.zip, .7z, .rar, .tar.gz</code>{' '}
                 {t('modInstall.fileHelpMiddle')} <code>About/About.xml</code>.
               </p>
 

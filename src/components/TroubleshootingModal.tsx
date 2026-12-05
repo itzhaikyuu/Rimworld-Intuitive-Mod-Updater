@@ -82,6 +82,8 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
   const [cleaning, setCleaning] = useState(false);
   const [confirmClean, setConfirmClean] = useState(false);
+  const [confirmQuarantine, setConfirmQuarantine] = useState(false);
+  const [quarantining, setQuarantining] = useState(false);
 
   const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
   const desktopAvailable = Boolean(api?.runDiagnostics);
@@ -108,6 +110,7 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
     setReport(null);
     setError(null);
     setConfirmClean(false);
+    setConfirmQuarantine(false);
     void runChecks();
   }, [isOpen, runChecks]);
 
@@ -158,7 +161,47 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
     }
   };
 
+  // Leftover config files are only ever moved aside, never deleted, so a mod
+  // that is re-subscribed later still finds its old settings.
+  const quarantineOrphans = async () => {
+    const orphans = report?.orphanConfigs;
+    if (!orphans || orphans.files.length === 0 || quarantining) return;
+    const bridge = window.electronAPI as unknown as {
+      quarantineOrphanConfigs?: (input: {
+        configDir: string;
+        files: string[];
+      }) => Promise<{ ok: boolean; moved: string[]; error?: string }>;
+    };
+    if (!bridge?.quarantineOrphanConfigs) return;
+    setQuarantining(true);
+    setNotice(null);
+    setConfirmQuarantine(false);
+    try {
+      const res = await bridge.quarantineOrphanConfigs({
+        configDir: orphans.configDir,
+        files: orphans.files,
+      });
+      setNotice(
+        res.ok
+          ? t(
+              'troubleshooting.orphansMoved',
+              `Moved ${res.moved.length} settings file(s) to the quarantine folder.`
+            )
+          : res.error ||
+              t(
+                'troubleshooting.couldNotQuarantine',
+                'Could not move those settings files.'
+              )
+      );
+      if (res.ok) await runChecks();
+    } finally {
+      setQuarantining(false);
+    }
+  };
+
   const stagingCount = report?.stagingFolders.length ?? 0;
+  const duplicateGroups = report?.duplicatePackageIdGroups ?? [];
+  const orphanFiles = report?.orphanConfigs?.files ?? [];
 
   return (
     // Opened from Settings, which is mounted later in the DOM: it needs to sit
@@ -263,6 +306,72 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
                     <CheckRow key={entry.id} check={entry} />
                   ))}
                 </ul>
+              )}
+
+              {report && (
+                <div className="border-t border-[var(--border-subtle)] px-5 py-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                    {t(
+                      'troubleshooting.duplicatesTitle',
+                      'Duplicates and leftover config'
+                    )}
+                  </div>
+                  {duplicateGroups.length === 0 && orphanFiles.length === 0 ? (
+                    <p className="mt-1.5 text-[11.5px] text-[var(--text-muted)]">
+                      {t(
+                        'troubleshooting.noDuplicatesOrOrphans',
+                        'No packageId is installed twice, and every settings file in Config matches an installed mod.'
+                      )}
+                    </p>
+                  ) : (
+                    <div className="mt-2 space-y-2.5">
+                      {duplicateGroups.map((group) => (
+                        <div
+                          key={group.packageId}
+                          className="rounded border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/5 px-2.5 py-2"
+                        >
+                          <div className="flex items-start gap-1.5">
+                            <TriangleAlert
+                              className="mt-0.5 h-3 w-3 shrink-0 text-[var(--status-warn)]"
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0">
+                              <p className="break-all font-mono text-[11.5px] text-[var(--text-heading)]">
+                                {group.packageId}
+                              </p>
+                              <p className="mt-0.5 break-words text-[11.5px] text-[var(--text-secondary)]">
+                                {t(
+                                  'troubleshooting.duplicateInFolders',
+                                  'Installed in more than one folder:'
+                                )}{' '}
+                                <span className="font-mono">
+                                  {group.folders.join(', ')}
+                                </span>
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+
+                      {orphanFiles.length > 0 && (
+                        <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-2">
+                          <p className="text-[11.5px] text-[var(--text-secondary)]">
+                            {t(
+                              'troubleshooting.orphanConfigs',
+                              'Settings files that match no installed mod (they only take space):'
+                            )}{' '}
+                            <span className="font-mono text-[var(--text-muted)]">
+                              {orphanFiles.length}
+                            </span>
+                          </p>
+                          <p className="mt-1 max-h-24 overflow-y-auto break-all font-mono text-[11px] text-[var(--text-muted)]">
+                            {orphanFiles.join(', ')}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
 
               {report && (
@@ -379,6 +488,51 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
                   )}
                   {t('troubleshooting.cleanStaging', { count: stagingCount })}
                 </button>
+              )}
+              {orphanFiles.length > 0 && !confirmQuarantine && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmQuarantine(true)}
+                  disabled={quarantining}
+                  title={t(
+                    'troubleshooting.quarantineHint',
+                    'Moves the settings files out of Config. Nothing is deleted, so a re-installed mod still finds them.'
+                  )}
+                  className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
+                >
+                  {quarantining ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {t(
+                    'troubleshooting.quarantineOrphans',
+                    `Move ${orphanFiles.length} settings file(s) aside`
+                  )}
+                </button>
+              )}
+              {orphanFiles.length > 0 && confirmQuarantine && (
+                <span className="inline-flex flex-wrap items-center gap-1.5 rounded border border-[var(--status-warn)]/60 bg-[var(--status-warn)]/10 px-2 py-1 text-[11.5px] text-[var(--text-secondary)]">
+                  {t(
+                    'troubleshooting.confirmQuarantine',
+                    `Move ${orphanFiles.length} settings file(s) out of Config?`
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void quarantineOrphans()}
+                    disabled={quarantining}
+                    className="rounded bg-[var(--status-warn)] px-2 py-0.5 text-[11px] font-semibold text-black hover:opacity-90 disabled:opacity-50"
+                  >
+                    {t('troubleshooting.moveAside', 'Move aside')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmQuarantine(false)}
+                    className="rounded px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] hover:underline"
+                  >
+                    {t('troubleshooting.cancel', 'Cancel')}
+                  </button>
+                </span>
               )}
               {stagingCount > 0 && confirmClean && (
                 <span className="inline-flex flex-wrap items-center gap-1.5 rounded border border-[var(--status-warn)]/60 bg-[var(--status-warn)]/10 px-2 py-1 text-[11.5px] text-[var(--text-secondary)]">

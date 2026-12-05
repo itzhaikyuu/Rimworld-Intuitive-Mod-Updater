@@ -10,25 +10,29 @@ import {
   isConfinedChild,
   readModAboutXml,
 } from './mods';
-import { unsafeArchiveReason } from './zipSafety';
+import {
+  ARCHIVE_FORMATS_LABEL,
+  detectArchiveFormat,
+  stripArchiveExtension,
+  type ArchiveFormat,
+} from './archiveFormats';
+import {
+  resolveSevenZip,
+  resolveTar,
+  resolveUnrar,
+  unsafeArchiveReason,
+} from './zipSafety';
 
 /**
- * Local mod installer: takes a .zip archive or an unpacked folder, validates
- * that it really is a RimWorld mod, then installs it into the active mods
- * folder. Nothing is ever moved out of the user's folders: the source is only
- * read, and a replaced mod is copied to RIMU's backups folder when the
- * "back up updated mods" setting is on.
+ * Local mod installer: takes an archive or an unpacked folder, validates that
+ * it really is a RimWorld mod, then installs it into the active mods folder.
+ * Nothing is ever moved out of the user's folders: the source is only read,
+ * and a replaced mod is copied to RIMU's backups folder when the "back up
+ * updated mods" setting is on.
  */
 
-const ZIP_MAGIC = [
-  Buffer.from([0x50, 0x4b, 0x03, 0x04]),
-  Buffer.from([0x50, 0x4b, 0x05, 0x06]),
-  Buffer.from([0x50, 0x4b, 0x07, 0x08]),
-];
-
-function isZipArchive(buffer: Buffer): boolean {
-  return ZIP_MAGIC.some((magic) => buffer.subarray(0, 4).equals(magic));
-}
+/** Enough of the file to cover every magic number, including tar's 257th byte. */
+const HEADER_BYTES = 512;
 
 function sanitizeFolderName(raw: string): string {
   const cleaned = raw
@@ -100,52 +104,100 @@ function runCommand(
   });
 }
 
+interface ExtractAttempt {
+  label: string;
+  command: string;
+  args: string[];
+}
+
+function sevenZipArgs(archivePath: string, targetDir: string): string[] {
+  // `-p` is an empty password: an encrypted archive fails instead of prompting.
+  return ['x', '-y', '-p', `-o${targetDir}`, archivePath];
+}
+
 /**
- * Extracts a zip into `targetDir`. Windows 10+ ships bsdtar as `tar.exe`,
- * which also reads zip files; PowerShell's Expand-Archive is the fallback.
+ * Extracts an archive into `targetDir` with the first tool that succeeds.
+ *
+ * Windows 10+ ships bsdtar as `System32\tar.exe`, which reads zip, 7z and rar
+ * as well as tarballs; a 7-Zip or WinRAR install covers the rest, and
+ * PowerShell's Expand-Archive is the last resort for zip files.
  */
-async function extractZip(
+async function extractArchive(
   archivePath: string,
+  format: ArchiveFormat,
   targetDir: string,
   log: (line: string) => void
 ): Promise<boolean> {
   await ensureDir(targetDir);
   log('Extracting archive...');
 
-  // A picked zip is untrusted: an entry like `..\..\evil.dll` would otherwise
-  // be written outside the staging folder.
+  // A picked archive is untrusted: an entry like `..\..\evil.dll` would
+  // otherwise be written outside the staging folder.
   const unsafe = await unsafeArchiveReason(archivePath);
   if (unsafe) {
     log(unsafe);
     return false;
   }
 
-  let code = await runCommand('tar', ['-xf', archivePath, '-C', targetDir], log);
+  const sevenZip = resolveSevenZip();
+  const tarAttempt: ExtractAttempt = {
+    label: 'tar',
+    command: resolveTar(),
+    args: ['-xf', archivePath, '-C', targetDir],
+  };
+  const sevenZipAttempt: ExtractAttempt | null = sevenZip
+    ? {
+        label: '7-Zip',
+        command: sevenZip,
+        args: sevenZipArgs(archivePath, targetDir),
+      }
+    : null;
+  const attempts: ExtractAttempt[] = [];
 
-  if (code === 127 && process.platform === 'win32') {
-    log('tar was not available; using PowerShell Expand-Archive...');
+  // 7-Zip reads 7z and rar more reliably than the bundled bsdtar does.
+  if ((format === '7z' || format === 'rar') && sevenZipAttempt) {
+    attempts.push(sevenZipAttempt);
+  }
+  attempts.push(tarAttempt);
+  if (sevenZipAttempt && !attempts.includes(sevenZipAttempt)) {
+    attempts.push(sevenZipAttempt);
+  }
+  if (format === 'rar') {
+    const unrar = resolveUnrar();
+    if (unrar) {
+      attempts.push({
+        label: 'UnRAR',
+        command: unrar,
+        args: ['x', '-y', '-p-', archivePath, `${targetDir}${path.sep}`],
+      });
+    }
+  }
+  if (format === 'zip' && process.platform === 'win32') {
     const escapedArchive = archivePath.replace(/'/g, "''");
     const escapedTarget = targetDir.replace(/'/g, "''");
-    code = await runCommand(
-      'powershell.exe',
-      [
+    attempts.push({
+      label: 'PowerShell Expand-Archive',
+      command: 'powershell.exe',
+      args: [
         '-NoProfile',
         '-NonInteractive',
         '-Command',
         `Expand-Archive -LiteralPath '${escapedArchive}' -DestinationPath '${escapedTarget}' -Force`,
       ],
-      log
-    );
+    });
   }
 
-  if (code !== 0) {
-    return false;
+  for (const attempt of attempts) {
+    const code = await runCommand(attempt.command, attempt.args, log);
+    if (code === 0) {
+      await fsp
+        .rm(path.join(targetDir, '__MACOSX'), { recursive: true, force: true })
+        .catch(() => {});
+      return true;
+    }
+    log(`${attempt.label} could not extract the archive; trying another tool...`);
   }
-
-  await fsp
-    .rm(path.join(targetDir, '__MACOSX'), { recursive: true, force: true })
-    .catch(() => {});
-  return true;
+  return false;
 }
 
 interface InstallTarget {
@@ -190,7 +242,7 @@ export async function installLocalModArchive(
   const trimmed = archivePath.trim();
 
   if (!trimmed || !path.isAbsolute(trimmed)) {
-    const error = 'Choose a .zip archive to install.';
+    const error = 'Choose an archive to install.';
     done(false, error);
     return { ok: false, error };
   }
@@ -199,8 +251,9 @@ export async function installLocalModArchive(
   try {
     const handle = await fsp.open(trimmed, 'r');
     try {
-      header = Buffer.alloc(4);
-      await handle.read(header, 0, 4, 0);
+      header = Buffer.alloc(HEADER_BYTES);
+      const { bytesRead } = await handle.read(header, 0, HEADER_BYTES, 0);
+      header = header.subarray(0, bytesRead);
     } finally {
       await handle.close();
     }
@@ -210,9 +263,9 @@ export async function installLocalModArchive(
     return { ok: false, error };
   }
 
-  if (!isZipArchive(header)) {
-    const error =
-      'Only .zip archives are supported. Extract .rar/.7z files first, or pick the mod folder instead.';
+  const format = detectArchiveFormat(header, trimmed);
+  if (format === 'unknown') {
+    const error = `That file is not a supported archive. Use ${ARCHIVE_FORMATS_LABEL}, or pick the mod folder instead.`;
     done(false, error);
     return { ok: false, error };
   }
@@ -230,7 +283,7 @@ export async function installLocalModArchive(
   }
 
   try {
-    const extracted = await extractZip(trimmed, staging, log);
+    const extracted = await extractArchive(trimmed, format, staging, log);
     if (!extracted) {
       const error =
         'Could not extract the archive. It may be damaged, or a file inside it could not be written.';
@@ -246,7 +299,7 @@ export async function installLocalModArchive(
       return { ok: false, error };
     }
 
-    const baseName = path.basename(trimmed).replace(/\.zip$/i, '');
+    const baseName = stripArchiveExtension(path.basename(trimmed));
     const target = await resolveInstallTarget(modRoot, staging, baseName);
     const about = await readModAboutXml(target.stagingModDir, target.folderName);
     const dest = isConfinedChild(modsFolderPath, target.folderName);

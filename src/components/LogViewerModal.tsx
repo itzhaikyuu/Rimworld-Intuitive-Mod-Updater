@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Bug,
+  Copy,
   FolderOpen,
   Loader2,
   RefreshCw,
@@ -8,14 +10,21 @@ import {
   X,
 } from 'lucide-react';
 import { desktopApi } from '../utils/desktopApi';
+import {
+  analyzeLog,
+  summarize,
+  type LogModRef,
+  type LogReport,
+} from '../utils/logAnalysis';
 import { useTranslation } from '../i18n';
 
 /**
  * Read-only viewer for RimWorld's Player.log.
  *
- * Troubleshooting answers "is my setup configured correctly?" by running
- * checks; this viewer only shows the game's own log lines, with search and
- * error/warning filters.
+ * Two views over the same file: "Problems" groups the log into distinct
+ * errors and warnings and names the mod each one points at, and "Full log"
+ * is the untouched file with the original search and level filters, because
+ * an explained log is only useful if the raw one is still reachable.
  */
 
 interface GameLog {
@@ -59,6 +68,8 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [level, setLevel] = useState<'all' | 'warn' | 'error'>('all');
+  const [view, setView] = useState<'problems' | 'raw'>('problems');
+  const [modRefs, setModRefs] = useState<LogModRef[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -67,6 +78,18 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
       const result = await desktopApi.readGameLog();
       setLog(result);
       if (result.error) setError(result.error);
+      // Attribution needs the installed mods; a failure here just means the
+      // problems are grouped without saying which mod they belong to.
+      const scanned = await desktopApi.scanMods().catch(() => null);
+      if (scanned?.mods) {
+        setModRefs(
+          scanned.mods.map((mod) => ({
+            packageId: mod.packageId,
+            folder: mod.folder,
+            name: mod.name,
+          }))
+        );
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -78,6 +101,7 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
     if (!isOpen) return;
     setQuery('');
     setLevel('all');
+    setView('problems');
     void load();
   }, [isOpen, load]);
 
@@ -89,6 +113,11 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
   const warnCount = useMemo(
     () => lines.filter((line) => isWarningLine(line) && !isErrorLine(line)).length,
     [lines]
+  );
+
+  const report: LogReport | null = useMemo(
+    () => (lines.length > 0 ? analyzeLog(lines, modRefs) : null),
+    [lines, modRefs]
   );
 
   const filtered = useMemo(() => {
@@ -120,6 +149,21 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
       );
     }
   };
+
+  const showInFullLog = (needle: string) => {
+    // A short, distinctive slice of the message finds the line again without
+    // needing to keep the whole grouping model in the raw view.
+    setQuery(needle.slice(0, 60).trim());
+    setLevel('all');
+    setView('raw');
+  };
+
+  const copySummary = async () => {
+    if (!report) return;
+    await window.electronAPI?.copyText?.(summarize(report));
+  };
+
+  const issueCount = report ? report.errors.length + report.warnings.length : 0;
 
   return (
     <div
@@ -198,53 +242,96 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] px-5 py-2">
-          <div className="relative min-w-[200px] flex-1 max-w-sm">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('logViewer.filterPlaceholder', 'Filter log lines…')}
-              className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] py-1 pl-8 pr-2 text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-            />
-          </div>
           <div className="flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-0.5">
-            {(
-              [
-                {
-                  id: 'all',
-                  label: t('logViewer.filterAll', { count: lines.length }),
-                },
-                {
-                  id: 'warn',
-                  label: t('logViewer.filterWarnings', { count: warnCount }),
-                },
-                {
-                  id: 'error',
-                  label: t('logViewer.filterErrors', { count: errorCount }),
-                },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setLevel(item.id)}
-                className={`whitespace-nowrap rounded px-2.5 py-1 text-[12px] font-medium tabular-nums transition-colors ${
-                  level === item.id
-                    ? 'bg-[var(--bg-surface-elevated)] text-[var(--text-heading)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => setView('problems')}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                view === 'problems'
+                  ? 'bg-[var(--bg-surface-elevated)] text-[var(--text-heading)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Bug className="h-3.5 w-3.5" aria-hidden="true" />
+              {t('logViewer.problemsTab', 'Problems')}
+              <span className="tabular-nums">({issueCount})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('raw')}
+              className={`whitespace-nowrap rounded px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                view === 'raw'
+                  ? 'bg-[var(--bg-surface-elevated)] text-[var(--text-heading)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {t('logViewer.fullLogTab', 'Full log')}
+              <span className="ml-1.5 tabular-nums">({lines.length})</span>
+            </button>
           </div>
-          <span className="text-[11.5px] text-[var(--text-muted)] tabular-nums">
-            {t('logViewer.shown', { count: filtered.length })}
-          </span>
+
+          {view === 'raw' && (
+            <>
+              <div className="relative min-w-[200px] flex-1 max-w-sm">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t('logViewer.filterPlaceholder', 'Filter log lines…')}
+                  className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] py-1 pl-8 pr-2 text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-0.5">
+                {(
+                  [
+                    {
+                      id: 'all',
+                      label: t('logViewer.filterAll', { count: lines.length }),
+                    },
+                    {
+                      id: 'warn',
+                      label: t('logViewer.filterWarnings', { count: warnCount }),
+                    },
+                    {
+                      id: 'error',
+                      label: t('logViewer.filterErrors', { count: errorCount }),
+                    },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setLevel(item.id)}
+                    className={`whitespace-nowrap rounded px-2.5 py-1 text-[12px] font-medium tabular-nums transition-colors ${
+                      level === item.id
+                        ? 'bg-[var(--bg-surface-elevated)] text-[var(--text-heading)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11.5px] text-[var(--text-muted)] tabular-nums">
+                {t('logViewer.shown', { count: filtered.length })}
+              </span>
+            </>
+          )}
+
+          {view === 'problems' && report && issueCount > 0 && (
+            <button
+              type="button"
+              onClick={() => void copySummary()}
+              className="ml-auto inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              {t('logViewer.copySummary', 'Copy summary')}
+            </button>
+          )}
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg-inset)] px-4 py-3">
@@ -261,6 +348,91 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
                 'No Player.log yet. Start RimWorld once, then reopen this viewer.'
               )}
             </div>
+          ) : view === 'problems' ? (
+            !report || issueCount === 0 ? (
+              <div className="py-10 text-center text-[12.5px] text-[var(--text-muted)]">
+                {report
+                  ? t(
+                      'logViewer.noProblems',
+                      'No errors or warnings found in this log.'
+                    )
+                  : t('logViewer.reading', 'Reading the log…')}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {(
+                  [
+                    { key: 'errors', label: t('logViewer.errorsHeading', 'Errors'), issues: report.errors },
+                    { key: 'warnings', label: t('logViewer.warningsHeading', 'Warnings'), issues: report.warnings },
+                  ] as const
+                ).map((section) =>
+                  section.issues.length === 0 ? null : (
+                    <div key={section.key}>
+                      <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                        {section.label} ({section.issues.length})
+                      </h3>
+                      <ul className="space-y-1.5">
+                        {section.issues.map((issue, index) => (
+                          <li
+                            key={`${issue.firstLine}-${index}`}
+                            className={`rounded border bg-[var(--bg-surface)] px-3 py-2 ${
+                              issue.level === 'error'
+                                ? 'border-[var(--status-err)]/40'
+                                : 'border-[var(--border-subtle)]'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`text-[10px] font-semibold uppercase tracking-wide ${
+                                  issue.level === 'error'
+                                    ? 'text-[var(--status-err)]'
+                                    : 'text-[var(--status-warn)]'
+                                }`}
+                              >
+                                {issue.kind}
+                              </span>
+                              {issue.count > 1 && (
+                                <span className="rounded bg-[var(--bg-inset)] px-1.5 py-0.5 text-[10px] tabular-nums text-[var(--text-muted)]">
+                                  ×{issue.count}
+                                </span>
+                              )}
+                              <span className="text-[10px] tabular-nums text-[var(--text-muted)]">
+                                {t('logViewer.lineRange', {
+                                  first: issue.firstLine,
+                                  last: issue.lastLine,
+                                  count: issue.count,
+                                })}
+                              </span>
+                              <div className="ml-auto flex flex-wrap items-center gap-1">
+                                {issue.mods.map((mod) => (
+                                  <span
+                                    key={mod.packageId}
+                                    className="rounded bg-[var(--accent)]/12 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--accent)]"
+                                    title={mod.packageId}
+                                  >
+                                    {mod.name}
+                                  </span>
+                                ))}
+                                <button
+                                  type="button"
+                                  onClick={() => showInFullLog(issue.message)}
+                                  className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                                >
+                                  {t('logViewer.showInLog', 'Show in log')}
+                                </button>
+                              </div>
+                            </div>
+                            <p className="mt-1 break-words font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                              {issue.message}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )
+                )}
+              </div>
+            )
           ) : filtered.length === 0 ? (
             <div className="py-10 text-center text-[12.5px] text-[var(--text-muted)]">
               {t('logViewer.noMatches', 'No lines match the current filter.')}
@@ -289,7 +461,7 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
           <p className="text-[11px] text-[var(--text-muted)]">
             {t(
               'logViewer.readOnlyNote',
-              'Read-only. For path and setup checks use Troubleshooting instead.'
+              'Read-only. The full log is always under its own tab.'
             )}
           </p>
           <button

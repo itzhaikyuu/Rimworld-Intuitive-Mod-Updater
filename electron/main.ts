@@ -16,10 +16,12 @@ import {
   checkAppUpdate,
   downloadAndInstallAppUpdate,
 } from './appUpdater';
+import { ARCHIVE_EXTENSIONS } from './archiveFormats';
 import {
   detectGameInstall,
   ensureDir,
   getConfigFilePath,
+  getUserDataDir,
   readConfig,
   resolveRimWorldExePath,
   resolveRimWorldModsFolder,
@@ -29,7 +31,9 @@ import {
 import {
   checkEscpUpdates,
   checkFcpUpdates,
+  getEscpHistory,
   getEscpRepos,
+  getFcpHistory,
   getFcpRepos,
   runEscpGitAction,
   runFcpGitAction,
@@ -45,8 +49,13 @@ import {
   setActiveInstance,
   updateInstance,
 } from './instances';
+import { listModBackups, restoreModBackup } from './modBackups';
+import { compareSaveToActive, normalizePackageId, parseSaveModsFromFile } from './saveMods';
+import { checkLoadOrderFromDisk } from './loadOrderCheck';
+import { quarantineConfigFiles } from './orphanConfigs';
+import { replaceActiveModsInXml } from './loadOrder';
 import {
-  backfillMigratedInstanceScenarios,
+  backfillInstanceConfigAndScenarios,
   collectPackageIdsFromModsFolder,
   importAndSyncFromRimSort,
   migrateSingleInstallToInstance,
@@ -68,12 +77,14 @@ import {
 import { readGameLog } from './logs';
 import { copyModsToInstance, listInstanceMods } from './instanceMods';
 import type { TransferProgress } from './transferProgress';
-import { detectGamePackages } from './dlc';
+import { detectGamePackages, findRimWorldGameFolder } from './dlc';
 import { mirrorModsConfig, pruneModsConfigToAvailable } from './modsConfigXml';
 import { writePathsReference } from './pathsDoc';
 import { detectRimPy } from './rimpy';
 import { isAppUrl } from './appUrl';
 import { enableDownloadedWorkshopMods } from './downloadedMods';
+import { isManagedPath } from './managedPaths';
+import { normalizePathForCompare } from './pathGuard';
 import {
   installGithubMod,
   listGithubMods,
@@ -106,9 +117,28 @@ import {
 } from './mods';
 import {
   detectExistingSteamCmd,
+  downloadWorkshopBatchWithSteamCmd,
   downloadWorkshopModWithSteamCmd,
   runSteamCmdAutoSetup,
 } from './steamcmd';
+import {
+  closeBrowserTab,
+  createOrNavigateBrowserTab,
+  goBackBrowserTab,
+  goForwardBrowserTab,
+  initBrowserTabs,
+  reloadBrowserTab,
+  setActiveBrowserTab,
+  setBrowserPageScale,
+  setBrowserPaneBounds,
+  setEnabledDlcProvider,
+  stopBrowserTab,
+} from './browserTabs';
+import {
+  NORMAL_TAB_PACING_MS,
+  steamLoadGate,
+  THROTTLED_TAB_PACING_MS,
+} from './steamLoadGate';
 import {
   migrateUserDataDir,
   type UserDataMigrationResult,
@@ -138,7 +168,6 @@ import { isAllowedLaunchArg } from '../src/utils/launchOptions';
 import { syncModsToGameFolder } from './modsSync';
 import {
   checkWorkshopModUpdates,
-  extractWorkshopIdFromUrl,
   fetchWorkshopItemDetails,
   planWorkshopCollection,
   resolveWorkshopDependencyTree,
@@ -146,7 +175,7 @@ import {
 
 let mainWindow: BrowserWindow | null = null;
 
-/** Result of the one-time scenario backfill, read by the renderer on startup. */
+/** Result of the one-time settings/scenario backfill, read by the renderer. */
 let scenariosRestoredInfo: { instances: number; files: number } = {
   instances: 0,
   files: 0,
@@ -350,25 +379,14 @@ function createMainWindow(): BrowserWindow {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      webviewTag: true,
+      // Steam pages are WebContentsViews owned below, not <webview> elements,
+      // so the renderer cannot create a guest page of its own.
+      webviewTag: false,
       sandbox: false,
     },
   });
 
   win.setMenuBarVisibility(false);
-
-  // Steam pages run inside a <webview>. A guest must never receive the preload
-  // bridge or Node access, whatever the page asks for.
-  win.webContents.on(
-    'will-attach-webview',
-    (_event, webPreferences) => {
-      delete (webPreferences as { preload?: string }).preload;
-      webPreferences.nodeIntegration = false;
-      webPreferences.contextIsolation = true;
-      webPreferences.webSecurity = true;
-      webPreferences.allowRunningInsecureContent = false;
-    }
-  );
 
   win.once('ready-to-show', () => {
     win.show();
@@ -406,14 +424,59 @@ function createMainWindow(): BrowserWindow {
     }
   });
 
-  // The Steam <webview> is a browsable guest. It has no preload and no Node, and
-  // it has no reason to ask for the camera, microphone, location or
-  // notifications, so every permission request is refused.
+  // Steam pages have no preload and no Node, and no reason to ask for the
+  // camera, microphone, location or notifications, so every permission request
+  // is refused.
   session
     .fromPartition('persist:steam-workshop')
     .setPermissionRequestHandler((_webContents, _permission, callback) => {
       callback(false);
     });
+
+  // Steam pages are Chromium views owned here, so a resize, maximize or
+  // unmaximize places the page on the pane's rectangle directly.
+  initBrowserTabs(win);
+
+  // Resolving the load order reads the config, the instance list and
+  // ModsConfig.xml, and a tab asks for it on every page, so the answer is kept
+  // for a few seconds. It changes only when the user edits DLC in the app, and
+  // a stale answer lasts no longer than this.
+  const ENABLED_DLC_CACHE_MS = 10_000;
+  let enabledDlcCache: { at: number; ids: readonly string[] } | null = null;
+
+  // A Workshop item's DLC bar is marked from this: the DLC the game's Data
+  // folder holds *and* the active ModsConfig.xml enables. A DLC that is here
+  // but switched off cannot satisfy a mod, so it must not read as present.
+  setEnabledDlcProvider(async () => {
+    if (
+      enabledDlcCache &&
+      Date.now() - enabledDlcCache.at < ENABLED_DLC_CACHE_MS
+    ) {
+      return enabledDlcCache.ids;
+    }
+    const cfg = await readConfig();
+    const gameFolder = findRimWorldGameFolder(
+      cfg.rimWorldExePath,
+      cfg.modsFolderPath
+    );
+    const packages = await detectGamePackages(gameFolder);
+    const installed = packages
+      .filter((pkg) => !pkg.isCore)
+      .map((pkg) => pkg.packageId.trim().toLowerCase());
+    // Nothing is created here: reading where the load order lives must not
+    // provision or touch the instance's Mods folder.
+    const effective = await resolveEffectivePaths(cfg, { createDirs: false });
+    const { found, activePackageIds } = await readActiveModPackageIds(
+      effective.modsConfigPath
+    );
+    // With no ModsConfig.xml there is no load order to follow, and a DLC that
+    // is on disk is the most useful answer left.
+    const ids = found
+      ? installed.filter((id) => activePackageIds.has(id))
+      : installed;
+    enabledDlcCache = { at: Date.now(), ids };
+    return ids;
+  });
 
   win.on('closed', () => {
     if (mainWindow === win) {
@@ -422,47 +485,6 @@ function createMainWindow(): BrowserWindow {
   });
 
   return win;
-}
-
-function registerWebviewHooks(): void {
-  app.on('web-contents-created', (_event, contents) => {
-    if (contents.getType() !== 'webview') {
-      return;
-    }
-
-    // Open target="_blank" Workshop links in a new in-app browser tab instead of external popups
-    contents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith('http://') || url.startsWith('https://')) {
-        const workshopId = extractWorkshopIdFromUrl(url) ?? '';
-        mainWindow?.webContents.send('workshop:context-action', {
-          workshopId,
-          url,
-          action: 'open-tab',
-        });
-      }
-      return { action: 'deny' };
-    });
-
-    contents.on('context-menu', (_ctxEvent, params) => {
-      const linkWorkshopId = params.linkURL
-        ? extractWorkshopIdFromUrl(params.linkURL)
-        : null;
-      const pageWorkshopId = params.pageURL
-        ? extractWorkshopIdFromUrl(params.pageURL)
-        : null;
-
-      mainWindow?.webContents.send('workshop:context-menu', {
-        x: params.x,
-        y: params.y,
-        linkUrl: params.linkURL || '',
-        pageUrl: params.pageURL || '',
-        linkWorkshopId,
-        pageWorkshopId,
-        canGoBack: contents.canGoBack(),
-        canGoForward: contents.canGoForward(),
-      });
-    });
-  });
 }
 
 /**
@@ -493,12 +515,103 @@ function readInstalledGameVersion(params: {
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle('config:get', async () => {
+  /**
+   * Registers an IPC handler only the app's own window may call.
+   *
+   * Every channel is reachable from the renderer, and a renderer bug is the most
+   * likely way an unexpected path or argument reaches one of them. Comparing the
+   * sender against the single window RIMU creates keeps any other web contents
+   * out and records the refusal in the log instead of failing deeper inside a
+   * handler.
+   */
+  type InvokeListener = Parameters<typeof ipcMain.handle>[1];
+  const registerRawHandler = ipcMain.handle.bind(ipcMain);
+  const ipcHandle = (channel: string, listener: InvokeListener): void => {
+    registerRawHandler(channel, (event, ...args) => {
+      if (
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        event.sender !== mainWindow.webContents
+      ) {
+        console.warn(`[ipc] refused "${channel}" from an unrecognized sender`);
+        throw new Error(`Refused "${channel}" from an unrecognized sender.`);
+      }
+      return listener(event, ...args);
+    });
+  };
+
+  /**
+   * Paths the user just chose in a native dialog, for this session.
+   *
+   * A dialog is the one place a path outside RIMU's folders is legitimate: a mod
+   * archive in Downloads, a backup on another drive. Remembering the answer
+   * lets the install handlers accept it without asking the user again, while a
+   * path that never went through a picker is still confirmed before use.
+   */
+  const pickedPaths = new Set<string>();
+  const rememberPick = <T>(value: T): T => {
+    if (typeof value === 'string' && value.trim()) {
+      pickedPaths.add(normalizePathForCompare(value));
+    }
+    return value;
+  };
+  const isRememberedPick = (value: unknown): boolean =>
+    typeof value === 'string' && pickedPaths.has(normalizePathForCompare(value));
+
+  /**
+   * The source path a local install should read from.
+   *
+   * A picker answer is trusted, and so is anything inside a folder RIMU owns
+   * (staging, temp, an instance's Mods folder). Any other path is not refused
+   * outright: the user is asked to confirm it in a native dialog first, which
+   * also covers paths typed or dropped in rather than browsed to. That keeps a
+   * bug in the window from silently reading an arbitrary file, without tying
+   * installs to whichever picker answer this session happens to remember.
+   */
+  const confirmInstallSource = async (
+    rawPath: unknown,
+    kind: 'archive' | 'folder' | 'modpack'
+  ): Promise<string | null> => {
+    const candidate = typeof rawPath === 'string' ? rawPath.trim() : '';
+    if (!candidate) return null;
+    if (isRememberedPick(candidate)) return candidate;
+
+    const insideManaged = await isManagedPath(candidate, {
+      includeTemp: true,
+    }).catch(() => false);
+    if (insideManaged) return candidate;
+
+    const options: Electron.OpenDialogOptions = {
+      title:
+        kind === 'folder'
+          ? 'Choose the mod folder'
+          : kind === 'archive'
+            ? 'Choose the mod archive'
+            : 'Choose the modpack file',
+      defaultPath: fs.existsSync(candidate)
+        ? candidate
+        : path.dirname(candidate),
+      properties: kind === 'folder' ? ['openDirectory'] : ['openFile'],
+      filters:
+        kind === 'archive'
+          ? [{ name: 'Mod archives', extensions: ARCHIVE_EXTENSIONS }]
+          : undefined,
+    };
+    const owner =
+      mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const result = owner
+      ? await dialog.showOpenDialog(owner, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return rememberPick(result.filePaths[0]);
+  };
+
+  ipcHandle('config:get', async () => {
     const cfg = await readConfig();
     return sanitizePublicConfig(cfg);
   });
 
-  ipcMain.handle('config:save', async (_event, patch: ConfigUpdatePatch) => {
+  ipcHandle('config:save', async (_event, patch: ConfigUpdatePatch) => {
     const current = await readConfig();
     let nextModsPath = current.modsFolderPath;
     let autoResolvedFromExe = false;
@@ -560,6 +673,10 @@ function registerIpcHandlers(): void {
         typeof patch.autoDownloadDependencies === 'boolean'
           ? patch.autoDownloadDependencies
           : current.autoDownloadDependencies,
+      autoUpdateMods:
+        typeof patch.autoUpdateMods === 'boolean'
+          ? patch.autoUpdateMods
+          : current.autoUpdateMods,
       instanceMode:
         typeof patch.instanceMode === 'boolean'
           ? patch.instanceMode
@@ -626,7 +743,7 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle(
+  ipcHandle(
     'dialog:selectDirectory',
     async (_event, requestedDefaultPath?: string) => {
       const cfg = await readConfig();
@@ -648,11 +765,11 @@ function registerIpcHandlers(): void {
       if (result.canceled || result.filePaths.length === 0) {
         return null;
       }
-      return result.filePaths[0];
+      return rememberPick(result.filePaths[0]);
     }
   );
 
-  ipcMain.handle('dialog:selectSteamCmdFile', async () => {
+  ipcHandle('dialog:selectSteamCmdFile', async () => {
     const cfg = await readConfig();
     const defaultDir =
       cfg.steamCmdPath && fs.existsSync(path.dirname(cfg.steamCmdPath))
@@ -673,7 +790,7 @@ function registerIpcHandlers(): void {
     return result.filePaths[0];
   });
 
-  ipcMain.handle(
+  ipcHandle(
     'dialog:selectModsConfigFile',
     async (_event, requestedPath?: string) => {
     const cfg = await readConfig();
@@ -704,7 +821,7 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('dialog:selectRimWorldExe', async () => {
+  ipcHandle('dialog:selectRimWorldExe', async () => {
     const cfg = await readConfig();
     const current = resolveRimWorldExePath(cfg.rimWorldExePath);
     const defaultDir =
@@ -745,7 +862,7 @@ function registerIpcHandlers(): void {
     return fs.existsSync(fallback) ? fallback : '';
   }
 
-  ipcMain.handle('game:launch', async (_event, requestedArgs: unknown) => {
+  ipcHandle('game:launch', async (_event, requestedArgs: unknown) => {
     const cfg = await readConfig();
     const exePath = resolveRimWorldExePath(cfg.rimWorldExePath);
     if (!exePath) {
@@ -858,7 +975,7 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle(
+  ipcHandle(
     'mods:resolveFolder',
     async (
       _event,
@@ -881,10 +998,19 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('mods:openFolder', async (_event, target?: string) => {
+  // `shell.openPath` runs an executable when the path names one, so a
+  // renderer-supplied path is only opened when it is a folder RIMU manages.
+  ipcHandle('mods:openFolder', async (_event, target?: string) => {
     const effective = await resolveEffectivePaths();
     const folderPath = target?.trim() || effective.modsFolderPath;
-    await ensureDir(folderPath);
+    if (!(await isManagedPath(folderPath)) && !isRememberedPick(folderPath)) {
+      return {
+        ok: false,
+        path: folderPath,
+        message: 'That folder is outside the folders RIMU manages.',
+      };
+    }
+    await ensureDir(folderPath).catch(() => {});
     const errText = await shell.openPath(folderPath);
     if (errText) {
       return { ok: false, path: folderPath, message: errText };
@@ -894,7 +1020,7 @@ function registerIpcHandlers(): void {
 
   // Opens one mod's folder inside whichever Mods folder is active, so the
   // name the row shows is all the renderer has to send.
-  ipcMain.handle('mods:openModFolder', async (_event, folderName: unknown) => {
+  ipcHandle('mods:openModFolder', async (_event, folderName: unknown) => {
     const effective = await resolveEffectivePaths();
     const target = isConfinedChild(
       effective.modsFolderPath,
@@ -914,7 +1040,7 @@ function registerIpcHandlers(): void {
 
   // Checked before setup finishes, so a typo in the exe path is caught while
   // the user is still looking at the field instead of on the next launch.
-  ipcMain.handle('app:checkRimWorldExePath', async (_event, target: string) => {
+  ipcHandle('app:checkRimWorldExePath', async (_event, target: string) => {
     if (typeof target !== 'string' || !target.trim()) {
       return { ok: false as const, isEmpty: true as const };
     }
@@ -941,7 +1067,7 @@ function registerIpcHandlers(): void {
 
   // Used by setup to warn about an empty mods folder instead of silently
   // creating a first instance that would start with nothing in it.
-  ipcMain.handle('app:countModsInFolder', async (_event, dir: string) => {
+  ipcHandle('app:countModsInFolder', async (_event, dir: string) => {
     if (typeof dir !== 'string' || !dir.trim()) {
       return { ok: false as const, count: 0, error: 'No folder given.' };
     }
@@ -964,7 +1090,7 @@ function registerIpcHandlers(): void {
 
   // Measured separately from the scan: walking every mod folder is seconds of
   // disk I/O, so the Updater table renders first and these fill in afterwards.
-  ipcMain.handle('mods:folderSizes', async () => {
+  ipcHandle('mods:folderSizes', async () => {
     const effective = await resolveEffectivePaths();
     let entries: fs.Dirent[];
     try {
@@ -983,15 +1109,15 @@ function registerIpcHandlers(): void {
   // Finds the game for a user-facing auto-detect action. It spawns `reg`
   // queries, so it runs when the user asks (setup, settings) and never during
   // startup.
-  ipcMain.handle('app:detectGameInstall', () => detectGameInstall());
+  ipcHandle('app:detectGameInstall', () => detectGameInstall());
 
 
-  ipcMain.handle('fs:browse', async (_event, dir?: string) => {
+  ipcHandle('fs:browse', async (_event, dir?: string) => {
     const effective = await resolveEffectivePaths();
     return browseDirectory(effective.modsFolderPath, dir);
   });
 
-  ipcMain.handle('mods:scan', async () => {
+  ipcHandle('mods:scan', async () => {
     const effective = await resolveEffectivePaths();
     const cfg = await readConfig();
     const mods = await scanModsFolder(
@@ -1012,7 +1138,7 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle('mods:delete', async (_event, folder: string) => {
+  ipcHandle('mods:delete', async (_event, folder: string) => {
     const effective = await resolveEffectivePaths();
     // Read the package id first: deleting the folder would also remove the only
     // record of which load-order entry belongs to it.
@@ -1039,35 +1165,25 @@ function registerIpcHandlers(): void {
   // disk, so the only remaining step is switching them on in ModsConfig.xml.
   // Queue items carry their destination Mods folder, never the new folder name,
   // so the Workshop ID is resolved back to whatever folder SteamCMD created.
-  ipcMain.handle(
+  ipcHandle(
     'mods:enableDownloaded',
     async (
       _event,
-      input: {
-        workshopIds?: string[];
-        modsFolderPath?: string;
-        /** Instance mode passes the instance's own ModsConfig.xml. */
-        modsConfigPath?: string;
-      }
+      // Both paths come from the resolved config and the active instance, never
+      // from the window: a ModsConfig.xml path is a file RIMU rewrites, so it
+      // must be the one the app already decided on.
+      input: { workshopIds?: string[] }
     ) => {
       const effective = await resolveEffectivePaths();
-      const requestedFolder =
-        typeof input?.modsFolderPath === 'string'
-          ? input.modsFolderPath.trim()
-          : '';
-      const requestedConfig =
-        typeof input?.modsConfigPath === 'string'
-          ? input.modsConfigPath.trim()
-          : '';
       return enableDownloadedWorkshopMods({
-        modsFolderPath: requestedFolder || effective.modsFolderPath,
-        modsConfigPath: requestedConfig || effective.modsConfigPath,
+        modsFolderPath: effective.modsFolderPath,
+        modsConfigPath: effective.modsConfigPath,
         workshopIds: Array.isArray(input?.workshopIds) ? input.workshopIds : [],
       });
     }
   );
 
-  ipcMain.handle(
+  ipcHandle(
     'mods:setEnabled',
     async (_event, input: { packageId: string; enabled: boolean }) => {
       const effective = await resolveEffectivePaths();
@@ -1079,7 +1195,7 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('mods:sortLoadOrder', async () => {
+  ipcHandle('mods:sortLoadOrder', async () => {
     const effective = await resolveEffectivePaths();
     const sortConfig = await loadRimSortSortConfig(effective.modsConfigPath);
     return sortModsLoadOrder({
@@ -1091,7 +1207,7 @@ function registerIpcHandlers(): void {
 
   // Cheap check the renderer polls so changes made in RimSort or RimWorld show
   // up without reloading the whole mods folder.
-  ipcMain.handle('mods:activeModIds', async () => {
+  ipcHandle('mods:activeModIds', async () => {
     const effective = await resolveEffectivePaths();
     const active = await readActiveModPackageIds(effective.modsConfigPath);
     let signature = '';
@@ -1109,7 +1225,7 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle('mods:parseAbout', async (_event, folder: string) => {
+  ipcHandle('mods:parseAbout', async (_event, folder: string) => {
     const effective = await resolveEffectivePaths();
     const modDir = isConfinedChild(effective.modsFolderPath, folder);
     if (!modDir) {
@@ -1123,9 +1239,61 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle('steam:status', async () => checkSteamStatus());
+  ipcHandle('steam:status', async () => {
+    const status = await checkSteamStatus();
+    // A throttled Steam slows every later page load down for the session.
+    steamLoadGate.setMinGapMs(
+      status.level === 'issues' ? THROTTLED_TAB_PACING_MS : NORMAL_TAB_PACING_MS
+    );
+    return status;
+  });
 
-  ipcMain.handle('steamcmd:status', async () => {
+  // Steam pages live in the main process, so every navigation and layout
+  // change is a command rather than a DOM call.
+  ipcHandle(
+    'browser:create',
+    async (_event, params: { tabId: string; url: string }) =>
+      createOrNavigateBrowserTab(params)
+  );
+  ipcHandle('browser:close', async (_event, tabId: string) => {
+    closeBrowserTab(tabId);
+  });
+  ipcHandle('browser:activate', async (_event, tabId: string) => {
+    setActiveBrowserTab(tabId);
+  });
+  ipcHandle(
+    'browser:bounds',
+    async (
+      _event,
+      bounds: { x: number; y: number; width: number; height: number }
+    ) => {
+      setBrowserPaneBounds(bounds);
+    }
+  );
+  ipcHandle(
+    'browser:navigate',
+    async (_event, params: { tabId: string; url: string }) =>
+      createOrNavigateBrowserTab(params)
+  );
+  ipcHandle('browser:back', async (_event, tabId: string) =>
+    goBackBrowserTab(tabId)
+  );
+  ipcHandle('browser:forward', async (_event, tabId: string) =>
+    goForwardBrowserTab(tabId)
+  );
+  ipcHandle('browser:reload', async (_event, tabId: string) => {
+    reloadBrowserTab(tabId);
+  });
+  ipcHandle('browser:stop', async (_event, tabId: string) => {
+    stopBrowserTab(tabId);
+  });
+  // The pages are drawn at the size a window gives them times this factor, so
+  // the browser's size control reaches the views owned here.
+  ipcHandle('browser:pageScale', async (_event, scale: number) =>
+    setBrowserPageScale(scale)
+  );
+
+  ipcHandle('steamcmd:status', async () => {
     const cfg = await readConfig();
     const detected = await detectExistingSteamCmd(cfg.steamCmdPath);
     return {
@@ -1137,11 +1305,11 @@ function registerIpcHandlers(): void {
   });
 
   // Stops a SteamCMD run that belongs to a queue item the user removed.
-  ipcMain.handle('steamcmd:cancelDownload', (_event, queueItemId: string) => {
+  ipcHandle('steamcmd:cancelDownload', (_event, queueItemId: string) => {
     return { ok: cancelWorkshopDownload(String(queueItemId ?? '')) };
   });
 
-  ipcMain.handle('steamcmd:autoSetup', async (event) => {
+  ipcHandle('steamcmd:autoSetup', async (event) => {
     await runSteamCmdAutoSetup((payload) => {
       if (!event.sender.isDestroyed()) {
         event.sender.send('steamcmd:setup-event', payload);
@@ -1149,7 +1317,7 @@ function registerIpcHandlers(): void {
     });
   });
 
-  ipcMain.handle(
+  ipcHandle(
     'steamcmd:downloadMod',
     async (
       event,
@@ -1171,39 +1339,67 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('workshop:fetchDetails', async (_event, workshopId: string) => {
+  // Batched download: one SteamCMD process (and one anonymous login) for a
+  // whole group of queue items, so a full update queue is not rate-limited on
+  // repeated logins.
+  ipcHandle(
+    'steamcmd:downloadBatch',
+    async (
+      event,
+      params: {
+        items: Array<{
+          queueItemId: string;
+          workshopId: string;
+          skipIfInstalled?: boolean;
+        }>;
+        targetFolder?: string;
+        backupUpdatedMods?: boolean;
+      }
+    ) => {
+      return downloadWorkshopBatchWithSteamCmd({
+        ...params,
+        onProgress: (progressEvent) => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send('steamcmd:download-progress', progressEvent);
+          }
+        },
+      });
+    }
+  );
+
+  ipcHandle('workshop:fetchDetails', async (_event, workshopId: string) => {
     return fetchWorkshopItemDetails(workshopId);
   });
 
   // A collection is expanded into its members plus their missing dependencies;
   // SteamCMD cannot download a collection itself. Read-only.
-  ipcMain.handle('workshop:planCollection', async (_event, workshopId: string) =>
+  ipcHandle('workshop:planCollection', async (_event, workshopId: string) =>
     planWorkshopCollection(workshopId)
   );
 
-  ipcMain.handle(
+  ipcHandle(
     'workshop:resolveDependencies',
     async (_event, workshopId: string) => {
       return resolveWorkshopDependencyTree(workshopId);
     }
   );
 
-  ipcMain.handle(
+  ipcHandle(
     'workshop:checkUpdates',
     async (_event, workshopIds: string[]) => {
       return checkWorkshopModUpdates(workshopIds);
     }
   );
 
-  ipcMain.handle('clipboard:writeText', async (_event, text: string) => {
+  ipcHandle('clipboard:writeText', async (_event, text: string) => {
     clipboard.writeText(text);
   });
 
-  ipcMain.handle('github:lookupRepo', async (_event, input: string) => {
+  ipcHandle('github:lookupRepo', async (_event, input: string) => {
     return lookupGithubRepo(input);
   });
 
-  ipcMain.handle('github:installMod', async (event, input: string) => {
+  ipcHandle('github:installMod', async (event, input: string) => {
     return installGithubMod(input, (gitEvent) => {
       if (!event.sender.isDestroyed()) {
         event.sender.send('github:mod-event', gitEvent);
@@ -1211,7 +1407,7 @@ function registerIpcHandlers(): void {
     });
   });
 
-  ipcMain.handle('github:updateMod', async (event, folder: string) => {
+  ipcHandle('github:updateMod', async (event, folder: string) => {
     return updateGithubMod(folder, (gitEvent) => {
       if (!event.sender.isDestroyed()) {
         event.sender.send('github:mod-event', gitEvent);
@@ -1219,33 +1415,40 @@ function registerIpcHandlers(): void {
     });
   });
 
-  ipcMain.handle('github:listMods', async () => {
+  ipcHandle('github:listMods', async () => {
     return listGithubMods();
   });
 
-  ipcMain.handle('localMods:pickArchive', async (event) => {
+  ipcHandle('localMods:pickArchive', async (event) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
     const options: Electron.OpenDialogOptions = {
       title: 'Choose a mod archive',
       properties: ['openFile'],
-      filters: [{ name: 'Mod archives', extensions: ['zip'] }],
+      filters: [{ name: 'Mod archives', extensions: ARCHIVE_EXTENSIONS }],
     };
     const result = owner
       ? await dialog.showOpenDialog(owner, options)
       : await dialog.showOpenDialog(options);
     if (result.canceled || result.filePaths.length === 0) return null;
-    return result.filePaths[0];
+    return rememberPick(result.filePaths[0]);
   });
 
-  ipcMain.handle(
+  ipcHandle(
     'localMods:installArchive',
     async (
       event,
       filePath: string,
       options?: { replaceExisting?: boolean }
     ) => {
+      const source = await confirmInstallSource(filePath, 'archive');
+      if (!source) {
+        return {
+          ok: false as const,
+          error: 'No mod archive was chosen.',
+        };
+      }
       return installLocalModArchive(
-        filePath,
+        source,
         (modEvent) => {
           if (!event.sender.isDestroyed()) {
             event.sender.send('localMods:mod-event', modEvent);
@@ -1256,15 +1459,22 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle(
+  ipcHandle(
     'localMods:installFolder',
     async (
       event,
       folderPath: string,
       options?: { replaceExisting?: boolean }
     ) => {
+      const source = await confirmInstallSource(folderPath, 'folder');
+      if (!source) {
+        return {
+          ok: false as const,
+          error: 'No mod folder was chosen.',
+        };
+      }
       return installLocalModFolder(
-        folderPath,
+        source,
         (modEvent) => {
           if (!event.sender.isDestroyed()) {
             event.sender.send('localMods:mod-event', modEvent);
@@ -1276,27 +1486,32 @@ function registerIpcHandlers(): void {
   );
 
   // Troubleshooting: read-only checks, plus cleanup of RIMU's own staging.
-  ipcMain.handle('diagnostics:run', async () => {
+  ipcHandle('diagnostics:run', async () => {
     return runDiagnostics();
   });
 
-  ipcMain.handle('diagnostics:cleanStaging', async () => {
+  ipcHandle('diagnostics:cleanStaging', async () => {
     return cleanStagingFolders();
   });
 
-  ipcMain.handle('diagnostics:openPath', async (_event, target: string) => {
+  ipcHandle('diagnostics:openPath', async (_event, target: string) => {
     return openDiagnosticPath(target);
   });
 
-  ipcMain.handle('fcp:getRepos', async () => {
+  ipcHandle('fcp:getRepos', async () => {
     return getFcpRepos();
   });
 
-  ipcMain.handle('fcp:checkUpdates', async (_event, repos?: string[]) => {
+  ipcHandle('fcp:checkUpdates', async (_event, repos?: string[]) => {
     return checkFcpUpdates(repos);
   });
 
-  ipcMain.handle(
+  // One repo's recent commits, fetched only when its changelog is opened.
+  ipcHandle('fcp:getHistory', async (_event, repo: string) => {
+    return getFcpHistory(String(repo ?? ''));
+  });
+
+  ipcHandle(
     'fcp:runGitAction',
     async (
       event,
@@ -1313,15 +1528,19 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('escp:getRepos', async () => {
+  ipcHandle('escp:getRepos', async () => {
     return getEscpRepos();
   });
 
-  ipcMain.handle('escp:checkUpdates', async (_event, repos?: string[]) => {
+  ipcHandle('escp:checkUpdates', async (_event, repos?: string[]) => {
     return checkEscpUpdates(repos);
   });
 
-  ipcMain.handle(
+  ipcHandle('escp:getHistory', async (_event, repo: string) => {
+    return getEscpHistory(String(repo ?? ''));
+  });
+
+  ipcHandle(
     'escp:runGitAction',
     async (
       event,
@@ -1338,7 +1557,7 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('instances:list', async () => {
+  ipcHandle('instances:list', async () => {
     return listInstances();
   });
 
@@ -1351,22 +1570,22 @@ function registerIpcHandlers(): void {
     }
   };
 
-  ipcMain.handle('instances:backup', async (event, id: string) => {
+  ipcHandle('instances:backup', async (event, id: string) => {
     return backupInstance(id, reportTransfer(event));
   });
 
-  ipcMain.handle(
+  ipcHandle(
     'instances:clone',
     async (event, payload: { id: string; name?: string }) => {
       return cloneInstance(payload.id, payload.name, reportTransfer(event));
     }
   );
 
-  ipcMain.handle('instances:listMods', async (_event, id?: string) => {
+  ipcHandle('instances:listMods', async (_event, id?: string) => {
     return listInstanceMods(id);
   });
 
-  ipcMain.handle(
+  ipcHandle(
     'instances:copyMods',
     async (
       event,
@@ -1381,11 +1600,11 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('instances:listBackups', async () => {
+  ipcHandle('instances:listBackups', async () => {
     return listInstanceBackups();
   });
 
-  ipcMain.handle(
+  ipcHandle(
     'instances:restoreBackup',
     async (
       event,
@@ -1403,7 +1622,15 @@ function registerIpcHandlers(): void {
         if (pick.canceled || pick.filePaths.length === 0) {
           return { ok: false, canceled: true };
         }
-        archivePath = pick.filePaths[0];
+        archivePath = rememberPick(pick.filePaths[0]);
+      }
+      // Backups live in RIMU's own folder; the other accepted case is a file the
+      // user picked a moment ago in the dialog above.
+      if (!(await isManagedPath(archivePath)) && !isRememberedPick(archivePath)) {
+        return {
+          ok: false,
+          error: 'That backup is outside the folders RIMU manages.',
+        };
       }
       return restoreInstanceBackup(archivePath, reportTransfer(event), {
         instanceId: payload?.instanceId,
@@ -1411,7 +1638,7 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('instances:openBackups', async () => {
+  ipcHandle('instances:openBackups', async () => {
     const backupsDir = getInstanceBackupsDir();
     await ensureDir(backupsDir);
     const error = await shell.openPath(backupsDir);
@@ -1422,24 +1649,187 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle('logs:readGameLog', async () => {
+  ipcHandle('logs:readGameLog', async () => {
     return readGameLog();
   });
 
-  ipcMain.handle('instances:scenariosRestored', async () => {
+  // ---------------------------------------------------------------------
+  // Undoing a mod update: the copies `installModFolder` writes before a mod
+  // is replaced are only useful if the app can list and restore them.
+  // ---------------------------------------------------------------------
+  const modBackupsRoot = () => path.join(getUserDataDir(), 'backups');
+
+  ipcHandle('modBackups:list', async () => listModBackups(modBackupsRoot()));
+
+  ipcHandle('modBackups:restore', async (_event, backupName: unknown) => {
+    if (typeof backupName !== 'string' || !backupName.trim()) {
+      throw new Error('No backup was chosen.');
+    }
+    const effective = await resolveEffectivePaths();
+    return restoreModBackup({
+      backupRoot: modBackupsRoot(),
+      backupName: backupName.trim(),
+      modsFolderPath: effective.modsFolderPath,
+    });
+  });
+
+  // ---------------------------------------------------------------------
+  // Saves: the mod list a colony was played with lives inside the .rws file,
+  // one level above ModsConfig.xml's Config folder.
+  // ---------------------------------------------------------------------
+  const instanceSavesDir = (modsConfigPath: string) =>
+    path.join(path.dirname(path.dirname(modsConfigPath)), 'Saves');
+
+  ipcHandle('saves:list', async () => {
+    const effective = await resolveEffectivePaths();
+    const savesDir = instanceSavesDir(effective.modsConfigPath);
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = await fs.promises.readdir(savesDir, { withFileTypes: true });
+    } catch {
+      return { savesDir, saves: [] };
+    }
+    const saves: Array<{ name: string; modifiedAt: string; sizeBytes: number }> = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !/\.rws$/i.test(entry.name)) continue;
+      const full = path.join(savesDir, entry.name);
+      const stat = await fs.promises.stat(full).catch(() => null);
+      if (!stat) continue;
+      saves.push({
+        name: entry.name,
+        modifiedAt: stat.mtime.toISOString(),
+        sizeBytes: stat.size,
+      });
+    }
+    saves.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+    return { savesDir, saves };
+  });
+
+  ipcHandle('saves:compare', async (_event, saveName: unknown) => {
+    if (typeof saveName !== 'string' || !saveName.trim()) {
+      throw new Error('No save was chosen.');
+    }
+    const effective = await resolveEffectivePaths();
+    const savesDir = instanceSavesDir(effective.modsConfigPath);
+    // The name comes from the window, so it has to stay inside Saves/.
+    const savePath = isConfinedChild(savesDir, saveName.trim());
+    if (!savePath) throw new Error('Invalid save file.');
+    const save = await parseSaveModsFromFile(savePath);
+    if (!save) {
+      throw new Error(
+        'That file has no mod list. RimWorld writes one into every colony save, so this is probably not a save file.'
+      );
+    }
+    const [installed, active] = await Promise.all([
+      collectPackageIdsFromModsFolder(effective.modsFolderPath),
+      readActiveModPackageIds(effective.modsConfigPath),
+    ]);
+    return {
+      save,
+      comparison: compareSaveToActive(
+        save,
+        [...active.activePackageIds],
+        new Set(installed)
+      ),
+    };
+  });
+
+  // Rewrites the active list to the save's order. Only mods that are actually
+  // installed can be written: a missing packageId in ModsConfig.xml makes the
+  // game complain on every launch. The write goes through a temp file so a
+  // failure never leaves ModsConfig.xml half written.
+  ipcHandle('saves:applyList', async (_event, rawIds: unknown) => {
+    const effective = await resolveEffectivePaths();
+    const ids = Array.isArray(rawIds)
+      ? rawIds.filter((value): value is string => typeof value === 'string')
+      : [];
+    if (ids.length === 0) throw new Error('No mods to apply.');
+    const installed = new Set(
+      await collectPackageIdsFromModsFolder(effective.modsFolderPath)
+    );
+    const applied: string[] = [];
+    const skipped: string[] = [];
+    for (const raw of ids) {
+      const id = normalizePackageId(raw);
+      if (!id) continue;
+      // Core and the DLC ship with the game rather than this Mods folder, so
+      // they are never "missing" and must stay in the written list.
+      if (installed.has(id) || id.startsWith('ludeon.')) applied.push(id);
+      else skipped.push(id);
+    }
+    if (applied.length === 0) {
+      throw new Error('None of that save\'s mods are installed in this instance.');
+    }
+    const xml = await fs.promises.readFile(effective.modsConfigPath, 'utf-8');
+    const next = replaceActiveModsInXml(xml, applied);
+    const temp = `${effective.modsConfigPath}.rimu-tmp`;
+    await fs.promises.mkdir(path.dirname(effective.modsConfigPath), {
+      recursive: true,
+    });
+    await fs.promises.writeFile(temp, next, 'utf-8');
+    await fs.promises.rename(temp, effective.modsConfigPath);
+    return { applied, skipped };
+  });
+
+  // ---------------------------------------------------------------------
+  // Load-order problems: dependencies that are off or absent, mods that
+  // declare each other incompatible, active folders that cannot load.
+  // ---------------------------------------------------------------------
+  ipcHandle('mods:checkLoadOrder', async () => {
+    const effective = await resolveEffectivePaths();
+    const cfg = await readConfig();
+    return checkLoadOrderFromDisk({
+      modsFolderPath: effective.modsFolderPath,
+      modsConfigPath: effective.modsConfigPath,
+      gameLine: readInstalledGameVersion({
+        modsFolderPath: effective.modsFolderPath,
+        rimWorldExePath: resolveRimWorldExePath(cfg.rimWorldExePath),
+      }),
+    });
+  });
+
+  // Settings files for mods that are no longer installed. Only the active
+  // instance's Config folder is accepted, and files are moved, never deleted.
+  ipcHandle(
+    'configs:quarantineOrphans',
+    async (_event, input: { configDir?: string; files?: unknown }) => {
+      const effective = await resolveEffectivePaths();
+      const allowedDir = path.resolve(path.dirname(effective.modsConfigPath));
+      const requested = input?.configDir ? path.resolve(input.configDir) : allowedDir;
+      const sameDir =
+        process.platform === 'win32'
+          ? requested.toLowerCase() === allowedDir.toLowerCase()
+          : requested === allowedDir;
+      if (!sameDir) {
+        throw new Error('Only the active instance\'s Config folder can be changed.');
+      }
+      const files = Array.isArray(input?.files)
+        ? input.files.filter((value): value is string => typeof value === 'string')
+        : [];
+      if (files.length === 0) return { moved: [] as string[] };
+      const quarantineDir = path.join(
+        getUserDataDir(),
+        'config-quarantine',
+        new Date().toISOString().replace(/[:.]/g, '-')
+      );
+      return quarantineConfigFiles(allowedDir, files, quarantineDir);
+    }
+  );
+
+  ipcHandle('instances:scenariosRestored', async () => {
     return scenariosRestoredInfo;
   });
 
-  ipcMain.handle('app:legacyMigration', async () => {
+  ipcHandle('app:legacyMigration', async () => {
     return legacyMigrationInfo;
   });
 
-  ipcMain.handle('app:sorterImportDetect', async () => detectSorterImport());
+  ipcHandle('app:sorterImportDetect', async () => detectSorterImport());
 
   // Space left behind by instance switching: additive copies are never
   // removed automatically, so the user picks what to move aside.
-  ipcMain.handle('instances:listUnusedMods', async () => listUnusedGameMods());
-  ipcMain.handle(
+  ipcHandle('instances:listUnusedMods', async () => listUnusedGameMods());
+  ipcHandle(
     'instances:removeUnusedMods',
     async (_event, paths: string[]) => {
       if (!Array.isArray(paths) || paths.length === 0) {
@@ -1449,7 +1839,7 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('app:sorterImportRun', async (_event, names: string[]) => {
+  ipcHandle('app:sorterImportRun', async (_event, names: string[]) => {
     if (!Array.isArray(names) || names.length === 0) {
       throw new Error('Pick at least one setup to import.');
     }
@@ -1460,7 +1850,7 @@ function registerIpcHandlers(): void {
 
   // Deletes old RimSort instance folders the user confirmed; the main process
   // re-checks that every path really is a RimSort instance folder.
-  ipcMain.handle('app:sorterDeleteInstances', async (_event, paths: string[]) => {
+  ipcHandle('app:sorterDeleteInstances', async (_event, paths: string[]) => {
     if (!Array.isArray(paths) || paths.length === 0) {
       throw new Error('Pick at least one old instance folder to delete.');
     }
@@ -1468,14 +1858,18 @@ function registerIpcHandlers(): void {
   });
 
   // Modpack files: an instance becomes a small JSON document and back again.
-  ipcMain.handle('modpacks:exportInstance', async (_event, instanceId: string) =>
+  ipcHandle('modpacks:exportInstance', async (_event, instanceId: string) =>
     exportInstanceModpack(String(instanceId))
   );
-  ipcMain.handle('modpacks:pickFile', () => pickModpackFile());
+  ipcHandle('modpacks:pickFile', async () => {
+    const picked = await pickModpackFile();
+    if (picked?.path) rememberPick(picked.path);
+    return picked;
+  });
 
   // The installed game's Version.txt, used to warn when a modpack targets
   // another RimWorld version. Reads only.
-  ipcMain.handle('app:gameVersion', async () => {
+  ipcHandle('app:gameVersion', async () => {
     const effective = await resolveEffectivePaths();
     const cfg = await readConfig();
     return readInstalledGameVersion({
@@ -1485,7 +1879,7 @@ function registerIpcHandlers(): void {
   });
 
   const cancelledModpackImports = new Set<string>();
-  ipcMain.handle(
+  ipcHandle(
     'modpacks:install',
     async (
       event,
@@ -1501,10 +1895,14 @@ function registerIpcHandlers(): void {
       if (!importId || !filePath) {
         throw new Error('Pick a modpack file to import.');
       }
+      const source = await confirmInstallSource(filePath, 'modpack');
+      if (!source) {
+        throw new Error('No modpack file was chosen.');
+      }
       try {
         return await installModpack({
           importId,
-          filePath,
+          filePath: source,
           importCurrentSetup: input?.importCurrentSetup === true,
           copyFromModsFolder:
             typeof input?.copyFromModsFolder === 'string'
@@ -1525,7 +1923,7 @@ function registerIpcHandlers(): void {
   // Stops after the mod that is downloading right now, leaving what was
   // already installed in place.
   // The user chose to keep the out-of-date copies the import held back.
-  ipcMain.handle(
+  ipcHandle(
     'modpacks:copyHeldBack',
     async (
       _event,
@@ -1539,18 +1937,24 @@ function registerIpcHandlers(): void {
       if (!instanceId || !sourceFolder || folders.length === 0) {
         throw new Error('Nothing to copy.');
       }
+      // The source is RIMU's own staging folder, never a path from the window.
+      if (!(await isManagedPath(sourceFolder, { includeTemp: true }))) {
+        throw new Error(
+          'That source folder is outside the folders RIMU manages.'
+        );
+      }
       return copyHeldBackMods({ instanceId, sourceFolder, folders });
     }
   );
 
-  ipcMain.handle('modpacks:cancel', (_event, importId: string) => {
+  ipcHandle('modpacks:cancel', (_event, importId: string) => {
     const id = String(importId ?? '');
     if (id) cancelledModpackImports.add(id);
     return { ok: true };
   });
 
   // The two-settings-folders question, answered from inside the app.
-  ipcMain.handle('settings:conflict', async (event) => {
+  ipcHandle('settings:conflict', async (event) => {
     if (mainWindow && event.sender !== mainWindow.webContents) {
       return { active: false as const };
     }
@@ -1563,7 +1967,7 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle(
+  ipcHandle(
     'settings:resolveConflict',
     async (event, choice: 'source' | 'target') => {
       if (mainWindow && event.sender !== mainWindow.webContents) {
@@ -1626,7 +2030,7 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle(
+  ipcHandle(
     'instances:create',
     async (
       _event,
@@ -1642,7 +2046,7 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle(
+  ipcHandle(
     'instances:update',
     async (
       _event,
@@ -1658,7 +2062,7 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle(
+  ipcHandle(
     'instances:delete',
     async (
       _event,
@@ -1668,55 +2072,55 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('instances:setActive', async (_event, id: string) => {
+  ipcHandle('instances:setActive', async (_event, id: string) => {
     return setActiveInstance(id);
   });
 
-  ipcMain.handle('rimsort:detect', async () => {
+  ipcHandle('rimsort:detect', async () => {
     return detectRimSort();
   });
 
-  ipcMain.handle('rimsort:close', async () => {
+  ipcHandle('rimsort:close', async () => {
     return closeRimSort();
   });
 
-  ipcMain.handle(
+  ipcHandle(
     'rimsort:launch',
     async (_event, executablePath?: string | null) => {
       return launchRimSort(executablePath);
     }
   );
 
-  ipcMain.handle(
+  ipcHandle(
     'instances:provision',
     async (_event, input: ProvisionInstanceInput) => {
       return provisionInstance(input);
     }
   );
 
-  ipcMain.handle('instances:syncRimSort', async (_event, id: string) => {
+  ipcHandle('instances:syncRimSort', async (_event, id: string) => {
     return syncInstanceToRimSort(id);
   });
 
-  ipcMain.handle('rimpy:detect', async () => {
+  ipcHandle('rimpy:detect', async () => {
     return detectRimPy();
   });
 
-  ipcMain.handle('instances:syncRimPy', async (_event, id: string) => {
+  ipcHandle('instances:syncRimPy', async (_event, id: string) => {
     return syncInstanceToRimPy(id);
   });
 
-  ipcMain.handle('app:getVersion', async () => app.getVersion());
+  ipcHandle('app:getVersion', async () => app.getVersion());
 
-  ipcMain.handle('app:checkUpdate', async () => {
+  ipcHandle('app:checkUpdate', async () => {
     return checkAppUpdate();
   });
 
-  ipcMain.handle('app:installUpdate', async (_event, downloadUrl: string) => {
+  ipcHandle('app:installUpdate', async (_event, downloadUrl: string) => {
     return downloadAndInstallAppUpdate(downloadUrl);
   });
 
-  ipcMain.handle(
+  ipcHandle(
     'instances:migrateSingleInstall',
     async (event, input?: MigrateSingleInstallInput) => {
       return migrateSingleInstallToInstance(input, (ev) => {
@@ -1749,8 +2153,8 @@ app.whenReady().then(async () => {
   }
   await readConfig();
 
-  // Spell checking is unused in the embedded Workshop browser and keeps a
-  // dictionary + service alive for every webview process.
+  // Spell checking is unused in the Workshop browser pages and keeps a
+  // dictionary + service alive for every page process.
   try {
     session
       .fromPartition('persist:steam-workshop')
@@ -1785,14 +2189,22 @@ app.whenReady().then(async () => {
   };
 
   await importAndSyncFromRimSort().catch(() => {});
-  registerWebviewHooks();
 
-  // Repair users who migrated before custom scenarios were copied. Runs before
-  // the window opens so the renderer sees the restored counts immediately.
-  const scenariosRestored = await backfillMigratedInstanceScenarios().catch(
-    () => ({ instances: 0, files: 0 })
+  // Earlier builds created instances without the game's Prefs.xml, KeyPrefs.xml
+  // or custom scenarios, so those instances started on default audio settings.
+  // Fill in what is missing once; existing files are never overwritten.
+  const instanceDataRestored = await backfillInstanceConfigAndScenarios().catch(
+    () => ({ instances: 0, configFiles: 0, scenarios: 0 })
   );
-  scenariosRestoredInfo = scenariosRestored;
+  scenariosRestoredInfo = {
+    instances: instanceDataRestored.instances,
+    files: instanceDataRestored.scenarios,
+  };
+  if (instanceDataRestored.instances > 0) {
+    console.log(
+      `[instances] Added settings and scenarios to ${instanceDataRestored.instances} existing instance(s)`
+    );
+  }
 
   // A plain-text map of every folder and backup RIMU uses, always on disk.
   await writePathsReference().catch(() => {});

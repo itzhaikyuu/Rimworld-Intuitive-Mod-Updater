@@ -13,6 +13,7 @@ function makeDefaults(): StoredAppConfig {
     githubToken: '',
     backupUpdatedMods: true,
     autoDownloadDependencies: true,
+    autoUpdateMods: false,
     instanceMode: false,
     activeInstanceId: '',
     instancesFolder: 'C:\\Users\\me\\Documents\\RIMU\\Instances',

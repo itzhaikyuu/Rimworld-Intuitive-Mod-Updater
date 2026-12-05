@@ -33,8 +33,8 @@ const COMMON_POLICY = [
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
-  // The Steam Workshop pages live in a <webview>, whose guest is its own
-  // session; these stay permissive so a guest is never blocked.
+  // The Steam Workshop pages are Chromium views in their own session; these
+  // stay permissive so a page is never blocked.
   'frame-src *',
   'child-src *',
 ].join('; ');

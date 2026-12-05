@@ -3,6 +3,7 @@ import {
   ArrowDownUp,
   CheckCircle2,
   FolderOpen,
+  ListChecks,
   Lock,
   RefreshCw,
   Search,
@@ -17,6 +18,8 @@ import { gameVersionLine, modCompat } from '../utils/modCompat';
 import { readUiPrefs, writeUiPrefs } from '../utils/uiPrefs';
 import { desktopApi } from '../utils/desktopApi';
 import { ModContextMenu, ModContextTarget } from './ModContextMenu';
+import { RestoreModModal } from './RestoreModModal';
+import { LoadOrderCheckModal } from './LoadOrderCheckModal';
 
 interface UpdaterViewProps {
   mods: UpdaterMod[];
@@ -92,6 +95,11 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ModContextTarget | null>(null);
   const [confirmUpdateAllOpen, setConfirmUpdateAllOpen] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<{
+    folder: string;
+    name: string;
+  } | null>(null);
+  const [loadOrderOpen, setLoadOrderOpen] = useState(false);
 
   useEffect(() => {
     writeUiPrefs({ updaterSortKey: sortKey, updaterSortAsc: sortAsc });
@@ -314,6 +322,19 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
             {selectedIds.length > 0 && (
               <span className="tabular-nums">({selectedIds.length})</span>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setLoadOrderOpen(true)}
+            title={t(
+              'updater.checkLoadOrderHint',
+              'Find missing or switched-off dependencies, incompatible mods and version mismatches'
+            )}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12.5px] font-medium text-[var(--text-secondary)] whitespace-nowrap transition-colors"
+          >
+            <ListChecks className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+            {t('updater.checkLoadOrder', 'Check list')}
           </button>
 
           <button
@@ -739,6 +760,26 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
         onOpenWorkshop={onOpenWorkshopInRimu}
         onQueueDownload={onQueueWorkshopDownload}
         onDownloadNow={onDownloadWorkshopNow}
+        onRestoreBackup={(folder) => {
+          const mod = mods.find((entry) => entry.folder === folder);
+          setRestoreTarget({ folder, name: mod?.modName ?? folder });
+        }}
+      />
+
+      <RestoreModModal
+        isOpen={restoreTarget !== null}
+        modFolder={restoreTarget?.folder ?? ''}
+        modName={restoreTarget?.name ?? ''}
+        onClose={() => setRestoreTarget(null)}
+        onRestored={() => {
+          setRestoreTarget(null);
+          onReset();
+        }}
+      />
+
+      <LoadOrderCheckModal
+        isOpen={loadOrderOpen}
+        onClose={() => setLoadOrderOpen(false)}
       />
     </div>
   );

@@ -99,6 +99,13 @@ function nowTimeString(): string {
 
 const APP_LAYOUT_INITIAL = readUiPrefs().appearanceLayout;
 
+/**
+ * Mods per SteamCMD run. A run logs in once, and Steam rate-limits login
+ * attempts, so batching keeps a large queue from being throttled or spending a
+ * login (and a retry window) on every single mod.
+ */
+const DOWNLOAD_BATCH_SIZE = 5;
+
 export default function App() {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<MainTab>('updater');
@@ -143,6 +150,7 @@ export default function App() {
     theme: readCachedTheme() ?? 'dark',
     backupUpdatedMods: true,
     autoDownloadDependencies: true,
+    autoUpdateMods: false,
     syncRimPyConfig: false,
     hasGithubToken: false,
     githubTokenMasked: '',
@@ -271,6 +279,10 @@ export default function App() {
   queueRef.current = queue;
 
   const runningDownloadIdRef = useRef<string | null>(null);
+  // Auto-update only runs when it was already on at launch, so switching it on
+  // in Settings does not start downloading the moment the checkbox is ticked.
+  const autoUpdateAtStartupRef = useRef(false);
+  const autoUpdateRanRef = useRef(false);
   const workshopBatchIdsRef = useRef<Set<string>>(new Set());
   const downloadWasActiveRef = useRef(false);
   const lastWorkshopRootTitleRef = useRef<string>('');
@@ -303,6 +315,9 @@ export default function App() {
   const [selectedUpdaterIds, setSelectedUpdaterIds] = useState<string[]>([]);
   const [statusMessage, setStatusMessage] = useState('Waiting...');
   const [isUpdating, setIsUpdating] = useState(false);
+  // True once Steam's published-file metadata for the current scan is in, so
+  // the startup auto-update pass knows what is actually behind.
+  const [updaterCheckDone, setUpdaterCheckDone] = useState(false);
 
   // Downloader multi-tab browser state. The open tabs are remembered between
   // launches; restored tabs only load when selected or kept warm by the
@@ -348,7 +363,7 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toastText]);
 
-  // The browser view owns the webviews; lower the setting here too so it still
+  // The browser pages live in the main process; lower the setting here too so it still
   // drops when the user is on another tab. Nothing is persisted besides the
   // "Loaded" preference itself.
   useEffect(() => {
@@ -521,6 +536,7 @@ export default function App() {
     try {
       const data = await desktopApi.scanMods();
       const diskMods = data.mods ?? [];
+      setUpdaterCheckDone(false);
       setGameVersion(data.gameVersion ?? '');
 
       setDownloadedMods(
@@ -612,7 +628,10 @@ export default function App() {
         void desktopApi
           .checkWorkshopUpdates(workshopIds)
           .then((steamInfo) => {
-            if (!steamInfo || Object.keys(steamInfo).length === 0) return;
+            if (!steamInfo || Object.keys(steamInfo).length === 0) {
+              setUpdaterCheckDone(true);
+              return;
+            }
             setUpdaterMods((prev) =>
               prev.map((row) => {
                 const info = row.workshopId
@@ -654,10 +673,14 @@ export default function App() {
                 };
               })
             );
+            setUpdaterCheckDone(true);
           })
           .catch(() => {
             // ignore transient Steam API errors
+            setUpdaterCheckDone(true);
           });
+      } else {
+        setUpdaterCheckDone(true);
       }
     } catch {
       // keep existing state if scan fails transiently
@@ -802,6 +825,7 @@ export default function App() {
       shortCode: 'FCP',
       getRepos: () => desktopApi.getFcpRepos(),
       checkUpdates: (repos) => desktopApi.checkFcpUpdates(repos),
+      getHistory: (repo) => desktopApi.getFcpHistory(repo),
       runGitAction: window.electronAPI
         ? (action, repo) => window.electronAPI!.runFcpGitAction(action, repo)
         : undefined,
@@ -818,6 +842,7 @@ export default function App() {
       shortCode: 'ESCP',
       getRepos: () => desktopApi.getEscpRepos(),
       checkUpdates: (repos) => desktopApi.checkEscpUpdates(repos),
+      getHistory: (repo) => desktopApi.getEscpHistory(repo),
       runGitAction: window.electronAPI
         ? (action, repo) => window.electronAPI!.runEscpGitAction(action, repo)
         : undefined,
@@ -925,6 +950,7 @@ export default function App() {
         );
         uiPrefsRestoredRef.current = true;
         setConfig(loaded);
+        autoUpdateAtStartupRef.current = loaded.autoUpdateMods === true;
         setInstances(instState.instances);
         setActiveInstanceId(instState.activeInstanceId);
         setRimSortStatus(rsStatus);
@@ -1438,8 +1464,8 @@ export default function App() {
     }
   };
 
-  // Startup repairs: scenarios for instances migrated before they were copied,
-  // and old `RimWorld Mod Updater` folder names moved to RIMU.
+  // Startup repairs: settings and scenarios that older builds did not copy into
+  // instances, and old `RimWorld Mod Updater` folder names moved to RIMU.
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
@@ -1454,7 +1480,7 @@ export default function App() {
       const parts: string[] = [];
       if (info.instances > 0) {
         parts.push(
-          `Restored ${info.files} custom scenario file(s) for ${info.instances} migrated instance(s).`
+          `Restored saved settings and ${info.files} scenario file(s) for ${info.instances} instance(s).`
         );
       }
       if (legacy.migratedFolders > 0) {
@@ -1588,7 +1614,28 @@ export default function App() {
 
     runningDownloadIdRef.current = activeItem.id;
 
+    // One SteamCMD run carries a batch: the active item plus the next queued
+    // items for the same Mods folder.
+    const folderFor = (item: QueueItem) =>
+      item.targetFolder || effectiveModsFolderPath;
+    const targetFolder = folderFor(activeItem);
+    const batchItems = [
+      activeItem,
+      ...queue.filter(
+        (item) =>
+          item.id !== activeItem.id &&
+          item.status === 'Queued' &&
+          folderFor(item) === targetFolder
+      ),
+    ].slice(0, DOWNLOAD_BATCH_SIZE);
+
     (async () => {
+      if (batchItems.length > 1) {
+        dispatchQueue({
+          type: 'START_BATCH',
+          ids: batchItems.slice(1).map((item) => item.id),
+        });
+      }
       try {
         if (!window.electronAPI) {
           throw new Error(
@@ -1596,66 +1643,105 @@ export default function App() {
           );
         }
 
-        const result = await window.electronAPI.downloadWorkshopMod({
-          queueItemId: activeItem.id,
-          workshopId: activeItem.workshopId,
-          targetFolder: activeItem.targetFolder || effectiveModsFolderPath,
+        const results = await window.electronAPI.downloadWorkshopBatch({
+          items: batchItems.map((item) => ({
+            queueItemId: item.id,
+            workshopId: item.workshopId,
+            skipIfInstalled: Boolean(item.isDependency),
+          })),
+          targetFolder,
           backupUpdatedMods: config.backupUpdatedMods,
-          skipIfInstalled: Boolean(activeItem.isDependency),
         });
 
-        if (result.cancelled) {
-          // The user removed this item while it was downloading. Main stopped
-          // SteamCMD and left nothing on disk, so this is not a failure.
-          appendQueueLog(
-            'info',
-            `Cancelled ${activeItem.name} (${activeItem.workshopId}).`
+        // Complete the batch's first item last: its completion is what promotes
+        // the next queued job, and promoting mid-batch would start a second
+        // SteamCMD run beside this one.
+        const completionOrder = [
+          ...batchItems.map((_item, index) => index).slice(1),
+          0,
+        ];
+        for (const index of completionOrder) {
+          const item = batchItems[index];
+          const result = results[index];
+          if (!item) continue;
+          const stillQueued = queueRef.current.some(
+            (queued) => queued.id === item.id
           );
-          setStatusMessage(`Cancelled ${activeItem.name}.`);
-        } else if (result.ok) {
+
+          if (result?.cancelled) {
+            // The user removed this item while it was downloading, or another
+            // cancel in the same batch stopped the run. The batch leaves
+            // nothing behind for it.
+            appendQueueLog(
+              'info',
+              `Cancelled ${item.name} (${item.workshopId}).`
+            );
+            setStatusMessage(`Cancelled ${item.name}.`);
+            if (stillQueued) {
+              dispatchQueue({
+                type: 'FAIL_ITEM',
+                id: item.id,
+                errorMessage: 'Cancelled.',
+                paused: queuePausedRef.current,
+              });
+            }
+            continue;
+          }
+
+          if (!result || !result.ok) {
+            const errMsg = result?.error || 'SteamCMD download failed.';
+            appendQueueLog('warn', `[${item.workshopId}] ${errMsg}`);
+            if (stillQueued) {
+              dispatchQueue({
+                type: 'FAIL_ITEM',
+                id: item.id,
+                errorMessage: errMsg,
+                paused: queuePausedRef.current,
+              });
+            }
+            setStatusMessage(`Error downloading ${item.name}: ${errMsg}`);
+            showToast(t('toasts.failed', { name: item.name }));
+            continue;
+          }
+
           // The folder rescan happens once the whole queue drains (see the
           // effect below): rescanning every mod after every item re-read the
           // entire Mods folder once per download.
           dispatchQueue({
             type: 'COMPLETE_ITEM',
-            id: activeItem.id,
+            id: item.id,
             modName: result.modName,
             paused: queuePausedRef.current,
           });
-          const label = result.modName || activeItem.name;
+          const label = result.modName || item.name;
           if (result.skipped) {
-            const skipMsg = `${label} (${activeItem.workshopId}) is already installed - skipped download.`;
+            const skipMsg = `${label} (${item.workshopId}) is already installed - skipped download.`;
             appendQueueLog('info', skipMsg);
-            setStatusMessage(`Dependency ${label} already installed. Waiting...`);
+            setStatusMessage(`Dependency ${label} already installed.`);
             showToast(t('toasts.skippedAlreadyInstalled', { label: label }));
           } else {
-            setStatusMessage(`Downloaded & installed ${label}. Waiting...`);
-            showToast(t('toasts.installed', { label: label, workshopId: activeItem.workshopId }));
+            setStatusMessage(`Downloaded & installed ${label}.`);
+            showToast(t('toasts.installed', { label: label, workshopId: item.workshopId }));
           }
-        } else {
-          const errMsg = result.error || 'SteamCMD download failed.';
-          appendQueueLog(
-            'warn',
-            `[${activeItem.workshopId}] ${errMsg}`
-          );
+        }
+
+        // A batch whose head was removed has nothing left that would promote
+        // the next queued job, so start it here instead of leaving it waiting.
+        dispatchQueue({ type: 'START_NEXT', paused: queuePausedRef.current });
+      } catch (err) {
+        const errMsg = (err as Error).message;
+        for (const item of batchItems) {
+          if (!queueRef.current.some((queued) => queued.id === item.id)) {
+            continue;
+          }
+          appendQueueLog('warn', `[${item.workshopId}] ${errMsg}`);
           dispatchQueue({
             type: 'FAIL_ITEM',
-            id: activeItem.id,
+            id: item.id,
             errorMessage: errMsg,
             paused: queuePausedRef.current,
           });
-          setStatusMessage(`Error downloading ${activeItem.name}: ${errMsg}`);
-          showToast(t('toasts.failed', { name: activeItem.name }));
         }
-      } catch (err) {
-        const errMsg = (err as Error).message;
-        appendQueueLog('warn', `[${activeItem.workshopId}] ${errMsg}`);
-        dispatchQueue({
-          type: 'FAIL_ITEM',
-          id: activeItem.id,
-          errorMessage: errMsg,
-          paused: queuePausedRef.current,
-        });
       } finally {
         if (runningDownloadIdRef.current === activeItem.id) {
           runningDownloadIdRef.current = null;
@@ -1867,6 +1953,63 @@ export default function App() {
     }
   };
 
+  // Queue SteamCMD updates for the given rows. Shared by the Updater buttons
+  // and the startup auto-update pass so both queue identically.
+  const enqueueUpdateRows = useCallback(
+    (rows: UpdaterMod[]): number => {
+      const workshopMods = rows
+        .map((mod) => {
+          const workshopId =
+            mod.workshopId && /^\d{5,12}$/.test(mod.workshopId)
+              ? mod.workshopId
+              : /^\d{5,12}$/.test(mod.folder)
+                ? mod.folder
+                : undefined;
+          return workshopId ? { mod, workshopId } : null;
+        })
+        .filter(
+          (entry): entry is { mod: UpdaterMod; workshopId: string } =>
+            entry !== null
+        );
+
+      if (workshopMods.length === 0) return 0;
+
+      const activeQueuedIds = new Set(
+        queueRef.current
+          .filter((q) => q.status === 'Downloading' || q.status === 'Queued')
+          .map((q) => q.workshopId)
+      );
+
+      const additions: QueueItem[] = workshopMods
+        .filter(({ workshopId }) => !activeQueuedIds.has(workshopId))
+        .map(({ mod: m, workshopId }, idx) => ({
+          id: `q-upd-${workshopId}-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          workshopId,
+          name: m.modName,
+          source: 'Updater',
+          sizeLabel: m.downloadSize,
+          sizeMb: m.sizeMb,
+          progress: 0,
+          status: 'Queued',
+          targetFolder: effectiveModsFolderPath,
+          addedAt: nowTimeString(),
+          author: m.author,
+          version: m.steamVersion,
+          gameVersions: m.supportedVersions,
+        }));
+
+      if (additions.length === 0) return 0;
+
+      dispatchQueue({
+        type: 'ENQUEUE',
+        items: additions,
+        paused: queuePausedRef.current || queueOnlyRef.current,
+      });
+      return additions.length;
+    },
+    [effectiveModsFolderPath]
+  );
+
   const handleManualUpdate = (targetIds: string[]) => {
     if (targetIds.length === 0) {
       setStatusMessage('All mods are already up to date. Waiting...');
@@ -1896,22 +2039,12 @@ export default function App() {
       );
       return;
     }
-    const workshopMods = modsToUpdate
-      .map((mod) => {
-        const workshopId =
-          mod.workshopId && /^\d{5,12}$/.test(mod.workshopId)
-            ? mod.workshopId
-            : /^\d{5,12}$/.test(mod.folder)
-              ? mod.folder
-              : undefined;
-        return workshopId ? { mod, workshopId } : null;
-      })
-      .filter(
-        (entry): entry is { mod: UpdaterMod; workshopId: string } =>
-          entry !== null
-      );
+    const rowsWithWorkshopIds = modsToUpdate.filter(
+      (mod) =>
+        /^\d{5,12}$/.test(mod.workshopId || '') || /^\d{5,12}$/.test(mod.folder)
+    );
 
-    if (workshopMods.length === 0) {
+    if (rowsWithWorkshopIds.length === 0) {
       setStatusMessage(
         'Selected mods do not have a Steam Workshop ID (About/PublishedFileId.txt).'
       );
@@ -1922,48 +2055,55 @@ export default function App() {
     setIsUpdating(true);
     setStatusMessage(
       config.backupUpdatedMods
-        ? `Backing up and queuing ${workshopMods.length} mod(s) for SteamCMD...`
-        : `Queuing ${workshopMods.length} mod(s) for SteamCMD update...`
+        ? `Backing up and queuing ${rowsWithWorkshopIds.length} mod(s) for SteamCMD...`
+        : `Queuing ${rowsWithWorkshopIds.length} mod(s) for SteamCMD update...`
     );
 
-    const activeQueuedIds = new Set(
-      queueRef.current
-        .filter((q) => q.status === 'Downloading' || q.status === 'Queued')
-        .map((q) => q.workshopId)
-    );
+    const queued = enqueueUpdateRows(rowsWithWorkshopIds);
+    setIsUpdating(false);
 
-    const additions: QueueItem[] = workshopMods
-      .filter(({ workshopId }) => !activeQueuedIds.has(workshopId))
-      .map(({ mod: m, workshopId }, idx) => ({
-        id: `q-upd-${workshopId}-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-        workshopId,
-        name: m.modName,
-        source: 'Updater',
-        sizeLabel: m.downloadSize,
-        sizeMb: m.sizeMb,
-        progress: 0,
-        status: 'Queued',
-        targetFolder: effectiveModsFolderPath,
-        addedAt: nowTimeString(),
-        author: m.author,
-        version: m.steamVersion,
-        gameVersions: m.supportedVersions,
-      }));
-
-    if (additions.length === 0) {
-      setIsUpdating(false);
+    if (queued === 0) {
       showToast(t('toasts.selectedModSAreAlreadyQueuedOrDownloading', 'Selected mod(s) are already queued or downloading.'));
       return;
     }
 
-    dispatchQueue({
-      type: 'ENQUEUE',
-      items: additions,
-      paused: queuePaused || queueOnlyRef.current,
-    });
     setSelectedUpdaterIds([]);
-    showToast(t('toasts.queuedModSForSteamcmdUpdate', { length: additions.length }));
+    showToast(t('toasts.queuedModSForSteamcmdUpdate', { length: queued }));
   };
+
+  // Auto-update: the scan already asks Steam which installed mods are behind,
+  // so this queues those updates once, at startup. Queue-only mode leaves them
+  // waiting for the user instead of starting SteamCMD.
+  useEffect(() => {
+    if (!autoUpdateAtStartupRef.current) return;
+    if (!updaterCheckDone) return;
+    if (autoUpdateRanRef.current) return;
+    autoUpdateRanRef.current = true;
+
+    const versionLocks = config.modVersionLocks ?? {};
+    const targets = updaterMods.filter(
+      (mod) =>
+        mod.needsUpdate && !versionLocks[mod.packageId.trim().toLowerCase()]
+    );
+    if (targets.length === 0) return;
+
+    const queued = enqueueUpdateRows(targets);
+    if (queued === 0) return;
+
+    const message = queueOnlyRef.current
+      ? `Auto-update: queued ${queued} mod update(s). They wait in the queue until you start them.`
+      : `Auto-update: downloading ${queued} mod update(s).`;
+    appendQueueLog('info', message);
+    setStatusMessage(message);
+    showToast(message);
+  }, [
+    updaterCheckDone,
+    updaterMods,
+    config.modVersionLocks,
+    enqueueUpdateRows,
+    appendQueueLog,
+    showToast,
+  ]);
 
   const handleSetVersionLock = async (packageId: string, version: string) => {
     const key = packageId.trim().toLowerCase();
@@ -2010,6 +2150,14 @@ export default function App() {
     },
     []
   );
+
+  // A Steam link that asks for a new window becomes a RIMU tab instead of an
+  // unmanaged Chromium window with no toolbar or address bar.
+  useEffect(() => {
+    return window.electronAPI?.onBrowserOpenTab((url) => {
+      handleNewBrowserTab(url);
+    });
+  }, [handleNewBrowserTab]);
 
   // Right-click on a mod row: put that mod's own Workshop page in front of the
   // user inside RIMU, reusing a browser tab that is already on it.
@@ -2346,7 +2494,9 @@ export default function App() {
     return window.electronAPI.onWorkshopContextMenu((payload) => {
       setContextMenu({
         x: Math.min(payload.x, window.innerWidth - 250),
-        y: Math.min(payload.y + 80, window.innerHeight - 220),
+        // The main process reports the page's own coordinates already offset
+        // by the browser pane, so this is a window position.
+        y: Math.min(payload.y, window.innerHeight - 220),
         linkUrl: payload.linkUrl,
         pageUrl: payload.pageUrl,
         linkWorkshopId: payload.linkWorkshopId,
@@ -2355,7 +2505,8 @@ export default function App() {
     });
   }, []);
 
-  // Listen to right-click context actions and target=_blank tabs from <webview>
+  // Listen to right-click context actions and target=_blank links from the
+  // Steam pages
   useEffect(() => {
     if (!window.electronAPI) return;
     return window.electronAPI.onWorkshopContextAction((payload) => {
@@ -2609,7 +2760,16 @@ export default function App() {
             </button>
           </div>
         )}
-        <div key={activeTab} className="flex-1 flex flex-col min-h-0 rimu-page-enter">
+        <div
+          key={activeTab}
+          className={`flex-1 flex flex-col min-h-0 ${
+            // The browser page is a native view drawn over the pane, and a native
+            // view ignores an animated ancestor's transform: the page is then
+            // drawn offset and clipped instead of following the pane. Every
+            // other tab keeps the enter animation.
+            activeTab === 'downloader' ? '' : 'rimu-page-enter'
+          }`}
+        >
         {activeTab === 'updater' && (
           <UpdaterView
             mods={updaterMods}
@@ -2699,6 +2859,9 @@ export default function App() {
             onCheckUpdates={(repos) => void fcpProject.checkUpdates(repos)}
             onRunGitAction={fcpProject.runGitAction}
             onClearLogs={fcpProject.clearLogs}
+            history={fcpProject.history}
+            historyLoading={fcpProject.historyLoading}
+            onLoadHistory={(repo) => void fcpProject.loadHistory(repo)}
           />
         )}
 
@@ -2721,6 +2884,9 @@ export default function App() {
             onCheckUpdates={(repos) => void escpProject.checkUpdates(repos)}
             onRunGitAction={escpProject.runGitAction}
             onClearLogs={escpProject.clearLogs}
+            history={escpProject.history}
+            historyLoading={escpProject.historyLoading}
+            onLoadHistory={(repo) => void escpProject.loadHistory(repo)}
           />
         )}
 

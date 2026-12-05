@@ -14,6 +14,11 @@ import { resolveEffectivePaths } from './instances';
 import { writeModActiveToModsConfig } from './modsConfigXml';
 import { buildDependencySkipResult } from './dependencySkip';
 import {
+  RIMWORLD_APP_ID,
+  buildWorkshopBatchArgs,
+  parseBatchOutputLine,
+} from './steamcmdBatch';
+import {
   findInstalledWorkshopMod,
   findModFolderByPackageId,
   installStagingModToModsFolder,
@@ -53,6 +58,8 @@ async function withSteamCmdLock<T>(task: () => Promise<T>): Promise<T> {
 const STEAMCMD_ZIP_URL =
   'https://client-update.steamstatic.com/installer/steamcmd.zip';
 
+type DownloadProgressFn = (event: SteamCmdDownloadProgressEvent) => void;
+
 /**
  * SteamCMD runs that are still alive, keyed by the queue item that started
  * them. Removing a queued item has to stop its process, otherwise the download
@@ -71,6 +78,15 @@ const activeSteamCmdDownloads = new Map<string, ChildProcess>();
  * being installed after the user cancelled it.
  */
 const cancelledDownloads = new Set<string>();
+
+/**
+ * Queue items taking part in a running batched SteamCMD download.
+ *
+ * One process downloads a whole batch, so there is no per-item child to kill:
+ * cancelling an item records the intent above, the batch skips that item, and
+ * the rest of the batch keeps going instead of being killed with it.
+ */
+const batchDownloadItemIds = new Set<string>();
 
 /**
  * Kills SteamCMD and anything it started.
@@ -109,6 +125,9 @@ export function cancelWorkshopDownload(queueItemId: string): boolean {
   const key = String(queueItemId ?? '').trim();
   if (!key) return false;
   cancelledDownloads.add(key);
+  // A batched run belongs to several queue items at once; killing it would
+  // cancel the ones the user kept. The batch checks this flag per item.
+  if (batchDownloadItemIds.has(key)) return true;
   const child = activeSteamCmdDownloads.get(key);
   if (!child) return true;
   activeSteamCmdDownloads.delete(key);
@@ -431,6 +450,56 @@ export async function runSteamCmdAutoSetup(
   }
 }
 
+/**
+ * Finds the SteamCMD binary a download runs with, installing RIMU's own copy
+ * when the machine has none. Returns a ready-to-return error instead.
+ */
+async function ensureSteamCmdExecutable(
+  onProgress: DownloadProgressFn,
+  queueItemId: string,
+  workshopId: string
+): Promise<{ exe: string } | { error: string }> {
+  const cfg = await readConfig();
+  const configured = cfg.steamCmdPath;
+  if (configured && fs.existsSync(configured)) return { exe: configured };
+
+  const detected = await detectExistingSteamCmd(configured);
+  if (detected.foundPath) {
+    await writeConfig({ ...cfg, steamCmdPath: detected.foundPath });
+    return { exe: detected.foundPath };
+  }
+
+  // A first download should just work: install SteamCMD into RIMU's own folder
+  // and carry on, instead of sending the user to Settings.
+  onProgress({
+    queueItemId,
+    workshopId,
+    progress: 5,
+    statusText: 'Setting up SteamCMD...',
+    logLine: 'SteamCMD was not found, so RIMU is installing its own copy.',
+    level: 'info',
+  });
+  const installedPath = await runSteamCmdAutoSetup((event) => {
+    onProgress({
+      queueItemId,
+      workshopId,
+      progress: 5,
+      logLine:
+        event.type === 'log'
+          ? event.line
+          : `${event.label ?? 'Setting up SteamCMD'}...`,
+      level: 'info',
+    });
+  });
+  if (!installedPath) {
+    return {
+      error:
+        'SteamCMD could not be installed automatically. Open Settings, then Auto-Detect or browse to steamcmd.exe.',
+    };
+  }
+  return { exe: installedPath };
+}
+
 async function runDownloadWithSteamCmd(params: {
   queueItemId: string;
   workshopId: string;
@@ -484,46 +553,15 @@ async function runDownloadWithSteamCmd(params: {
     if (skipped) return skipped;
   }
 
-  let steamCmdExe = cfg.steamCmdPath;
-  if (!steamCmdExe || !fs.existsSync(steamCmdExe)) {
-    const detected = await detectExistingSteamCmd(steamCmdExe);
-    if (detected.foundPath) {
-      steamCmdExe = detected.foundPath;
-      await writeConfig({ ...cfg, steamCmdPath: steamCmdExe });
-    } else {
-      // A first download should just work: install SteamCMD into RIMU's own
-      // folder and carry on, instead of sending the user to Settings.
-      onProgress({
-        queueItemId,
-        workshopId: cleanId,
-        progress: 5,
-        statusText: 'Setting up SteamCMD...',
-        logLine: 'SteamCMD was not found, so RIMU is installing its own copy.',
-        level: 'info',
-      });
-      const installedPath = await runSteamCmdAutoSetup((event) => {
-        onProgress({
-          queueItemId,
-          workshopId: cleanId,
-          progress: 5,
-          logLine:
-            event.type === 'log'
-              ? event.line
-              : `${event.label ?? 'Setting up SteamCMD'}...`,
-          level: 'info',
-        });
-      });
-      if (!installedPath) {
-        return {
-          ok: false,
-          workshopId: cleanId,
-          error:
-            'SteamCMD could not be installed automatically. Open Settings, then Auto-Detect or browse to steamcmd.exe.',
-        };
-      }
-      steamCmdExe = installedPath;
-    }
+  const steamCmd = await ensureSteamCmdExecutable(
+    onProgress,
+    queueItemId,
+    cleanId
+  );
+  if ('error' in steamCmd) {
+    return { ok: false, workshopId: cleanId, error: steamCmd.error };
   }
+  const steamCmdExe = steamCmd.exe;
 
   const stagingDir = path.join(app.getPath('userData'), 'steamcmd-staging');
   await ensureDir(stagingDir);
@@ -787,6 +825,55 @@ async function runDownloadWithSteamCmd(params: {
     };
   }
 
+  return installStagedWorkshopItem({
+    queueItemId,
+    workshopId: cleanId,
+    stagingDir,
+    expectedContentDir,
+    modsFolderPath,
+    backupUpdatedMods,
+    onProgress,
+  });
+}
+
+/**
+ * Turns a SteamCMD staging folder into a mod in the Mods folder.
+ *
+ * Shared by the single-item download and the batched one, so both name
+ * folders, take backups and write the load order the same way.
+ */
+async function installStagedWorkshopItem(params: {
+  queueItemId: string;
+  workshopId: string;
+  stagingDir: string;
+  expectedContentDir: string;
+  modsFolderPath: string;
+  backupUpdatedMods: boolean;
+  onProgress: DownloadProgressFn;
+}): Promise<SteamCmdDownloadResult> {
+  const {
+    queueItemId,
+    workshopId,
+    stagingDir,
+    expectedContentDir,
+    modsFolderPath,
+    backupUpdatedMods,
+    onProgress,
+  } = params;
+  const cleanId = workshopId;
+
+  // Cancelled after Steam finished but before anything was copied: the mod
+  // must not land in the Mods folder after the user asked it to stop.
+  if (isWorkshopDownloadCancelled(queueItemId)) {
+    await resetStagingItem(stagingDir, expectedContentDir);
+    return {
+      ok: false,
+      workshopId: cleanId,
+      cancelled: true,
+      error: 'Download cancelled.',
+    };
+  }
+
   // Update the folder the mod already lives in, matched by Workshop id first
   // and by packageId after that: a folder the user (or RimSort) renamed keeps
   // its name, and no second copy appears under the numeric id.
@@ -977,4 +1064,292 @@ export async function downloadWorkshopModWithSteamCmd(params: {
   } finally {
     cancelledDownloads.delete(String(params.queueItemId ?? '').trim());
   }
+}
+
+/**
+ * Runs one SteamCMD process for a whole batch and streams its output to the
+ * queue item Steam is currently working on.
+ *
+ * Steam names the item in its progress lines, so the batch can report per-mod
+ * progress even though a single process does the work.
+ */
+function runBatchSteamCmdAttempt(params: {
+  steamCmdExe: string;
+  args: string[];
+  firstWorkshopId: string;
+  queueIdByWorkshopId: Map<string, string>;
+  onProgress: DownloadProgressFn;
+}): Promise<void> {
+  return new Promise((resolve) => {
+    let currentWorkshopId = params.firstWorkshopId;
+    let currentProgress = 15;
+    let downloadedBytes = 0;
+    let totalBytes = 0;
+
+    const child = spawn(params.steamCmdExe, params.args, {
+      cwd: path.dirname(params.steamCmdExe),
+      windowsHide: true,
+      shell: false,
+    });
+
+    const handleChunk = (chunk: Buffer) => {
+      for (const rawLine of chunk.toString('utf-8').split(/\r?\n|\r/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        const parsed = parseBatchOutputLine(line);
+
+        if (parsed.workshopId && params.queueIdByWorkshopId.has(parsed.workshopId)) {
+          if (parsed.workshopId !== currentWorkshopId) {
+            currentWorkshopId = parsed.workshopId;
+            currentProgress = 15;
+            downloadedBytes = 0;
+            totalBytes = 0;
+          }
+        }
+
+        const queueItemId = params.queueIdByWorkshopId.get(currentWorkshopId);
+        if (!queueItemId) continue;
+
+        if (parsed.sawSuccess) currentProgress = Math.max(currentProgress, 85);
+        if (parsed.percent !== null) {
+          currentProgress = Math.max(
+            currentProgress,
+            Math.min(85, Math.round(35 + parsed.percent * 0.5))
+          );
+        }
+        if (parsed.downloadedBytes !== null) downloadedBytes = parsed.downloadedBytes;
+        if (parsed.totalBytes !== null) totalBytes = parsed.totalBytes;
+
+        params.onProgress({
+          queueItemId,
+          workshopId: currentWorkshopId,
+          progress: currentProgress,
+          statusText: 'Downloading via SteamCMD...',
+          logLine: line,
+          level: parsed.isError && !parsed.sawSuccess ? 'warn' : 'info',
+          downloadedBytes: downloadedBytes || undefined,
+          totalBytes: totalBytes || undefined,
+        });
+      }
+    };
+
+    child.stdout?.on('data', handleChunk);
+    child.stderr?.on('data', handleChunk);
+    child.on('error', () => resolve());
+    child.on('close', () => resolve());
+  });
+}
+
+export interface SteamCmdBatchRequestItem {
+  queueItemId: string;
+  workshopId: string;
+  skipIfInstalled?: boolean;
+}
+
+/**
+ * Downloads several Workshop items in one SteamCMD run.
+ *
+ * Every item used to be its own process with its own anonymous login, so a
+ * twenty-mod queue meant twenty logins — and Steam rate-limits login attempts,
+ * not downloads. One `+login` followed by a `workshop_download_item` per mod
+ * spends a single login on the whole batch. Items are installed one at a time
+ * afterwards, and anything the batch did not produce falls back to the single
+ * item path, which retries with its own back-off.
+ */
+export async function downloadWorkshopBatchWithSteamCmd(params: {
+  items: SteamCmdBatchRequestItem[];
+  targetFolder?: string;
+  backupUpdatedMods?: boolean;
+  onProgress: DownloadProgressFn;
+}): Promise<SteamCmdDownloadResult[]> {
+  const { items, onProgress } = params;
+  if (items.length === 0) return [];
+
+  const cfg = await readConfig();
+  const effectivePaths = await resolveEffectivePaths(cfg);
+  const modsFolderPath =
+    params.targetFolder?.trim() || effectivePaths.modsFolderPath;
+  const backupUpdatedMods =
+    typeof params.backupUpdatedMods === 'boolean'
+      ? params.backupUpdatedMods
+      : cfg.backupUpdatedMods;
+
+  const itemResults: Array<SteamCmdDownloadResult | null> = items.map(
+    () => null
+  );
+  const pending: Array<{
+    index: number;
+    queueItemId: string;
+    workshopId: string;
+  }> = [];
+
+  for (const [index, item] of items.entries()) {
+    const cleanId = item.workshopId.trim();
+    if (!/^\d{5,12}$/.test(cleanId)) {
+      itemResults[index] = {
+        ok: false,
+        workshopId: cleanId,
+        error: `Invalid Workshop numeric ID: ${cleanId}`,
+      };
+      continue;
+    }
+
+    // Auto-queued dependencies only need confirming, exactly like the
+    // single-item path: a stale renderer scan must not download Harmony twice.
+    if (item.skipIfInstalled) {
+      const skipped = await buildDependencySkipResult({
+        queueItemId: item.queueItemId,
+        workshopId: cleanId,
+        modsFolderPath,
+        onProgress,
+      });
+      if (skipped) {
+        itemResults[index] = skipped;
+        continue;
+      }
+    }
+
+    if (isWorkshopDownloadCancelled(item.queueItemId)) {
+      itemResults[index] = {
+        ok: false,
+        workshopId: cleanId,
+        cancelled: true,
+        error: 'Download cancelled.',
+      };
+      continue;
+    }
+
+    pending.push({ index, queueItemId: item.queueItemId, workshopId: cleanId });
+  }
+
+  const cleanupCancels = () => {
+    for (const entry of pending) {
+      cancelledDownloads.delete(entry.queueItemId);
+    }
+  };
+  const finish = () =>
+    itemResults.map(
+      (result, index) =>
+        result ?? {
+          ok: false,
+          workshopId: items[index]?.workshopId?.trim() ?? '',
+          error: 'No download result was produced.',
+        }
+    );
+
+  if (pending.length === 0) {
+    cleanupCancels();
+    return finish();
+  }
+
+  const steamCmd = await ensureSteamCmdExecutable(
+    onProgress,
+    pending[0].queueItemId,
+    pending[0].workshopId
+  );
+  if ('error' in steamCmd) {
+    for (const entry of pending) {
+      itemResults[entry.index] = {
+        ok: false,
+        workshopId: entry.workshopId,
+        error: steamCmd.error,
+      };
+    }
+    cleanupCancels();
+    return finish();
+  }
+
+  const stagingDir = path.join(app.getPath('userData'), 'steamcmd-staging');
+  await ensureDir(stagingDir);
+  const contentDirFor = (workshopId: string) =>
+    path.join(
+      stagingDir,
+      'steamapps',
+      'workshop',
+      'content',
+      RIMWORLD_APP_ID,
+      workshopId
+    );
+
+  for (const entry of pending) {
+    await resetStagingItem(stagingDir, contentDirFor(entry.workshopId));
+  }
+
+  const queueIdByWorkshopId = new Map(
+    pending.map((entry) => [entry.workshopId, entry.queueItemId])
+  );
+  const batchItemIds = new Set(pending.map((entry) => entry.queueItemId));
+  for (const id of batchItemIds) batchDownloadItemIds.add(id);
+
+  onProgress({
+    queueItemId: pending[0].queueItemId,
+    workshopId: pending[0].workshopId,
+    progress: 10,
+    statusText: `Downloading ${pending.length} mods in one SteamCMD pass...`,
+    logLine: `Running one SteamCMD pass for ${pending.length} Workshop item(s): ${pending
+      .map((entry) => entry.workshopId)
+      .join(', ')}`,
+    level: 'info',
+  });
+
+  try {
+    await withSteamCmdLock(() =>
+      runBatchSteamCmdAttempt({
+        steamCmdExe: steamCmd.exe,
+        args: buildWorkshopBatchArgs(
+          stagingDir,
+          pending.map((entry) => entry.workshopId)
+        ),
+        firstWorkshopId: pending[0].workshopId,
+        queueIdByWorkshopId,
+        onProgress,
+      })
+    );
+  } finally {
+    for (const id of batchItemIds) batchDownloadItemIds.delete(id);
+  }
+
+  for (const entry of pending) {
+    const stagedDir = contentDirFor(entry.workshopId);
+
+    if (isWorkshopDownloadCancelled(entry.queueItemId)) {
+      await resetStagingItem(stagingDir, stagedDir);
+      itemResults[entry.index] = {
+        ok: false,
+        workshopId: entry.workshopId,
+        cancelled: true,
+        error: 'Download cancelled.',
+      };
+      continue;
+    }
+
+    const stagedAbout = fs.existsSync(
+      path.join(stagedDir, 'About', 'About.xml')
+    );
+    if (!stagedAbout) {
+      // Steam was told about the item but nothing usable landed. The single
+      // item path retries with back-off and reports a precise reason.
+      itemResults[entry.index] = await runDownloadWithSteamCmd({
+        queueItemId: entry.queueItemId,
+        workshopId: entry.workshopId,
+        targetFolder: modsFolderPath,
+        backupUpdatedMods,
+        onProgress,
+      });
+      continue;
+    }
+
+    itemResults[entry.index] = await installStagedWorkshopItem({
+      queueItemId: entry.queueItemId,
+      workshopId: entry.workshopId,
+      stagingDir,
+      expectedContentDir: stagedDir,
+      modsFolderPath,
+      backupUpdatedMods,
+      onProgress,
+    });
+  }
+
+  cleanupCancels();
+  return finish();
 }

@@ -27,13 +27,34 @@ export interface ExpectedUpdateChecksum {
   size?: number;
 }
 
-const ALLOWED_UPDATE_HOSTS: ReadonlySet<string> = new Set([
+/**
+ * Hosts that may serve the update, split by how much of the URL can be pinned.
+ *
+ * A host-only check was too loose: `github.com` hosts every repository on
+ * GitHub, so a URL naming somebody else's release satisfied it. Downloads from
+ * this repository go through `github.com/<owner>/<repo>/releases/...`, and that
+ * prefix is now required. GitHub's asset CDN hosts cannot be pinned that way
+ * (their object paths are opaque and generated per upload), so they stay
+ * allowed by host alone; only GitHub itself redirects there.
+ */
+const RELEASE_REPO_PATH = '/itzhaikyuu/rimworld-intuitive-mod-updater/';
+const GITHUB_UPDATE_HOSTS: ReadonlySet<string> = new Set([
   'github.com',
   'www.github.com',
+]);
+const RELEASE_CDN_HOSTS: ReadonlySet<string> = new Set([
   'objects.githubusercontent.com',
   'release-assets.githubusercontent.com',
   'github-releases.githubusercontent.com',
 ]);
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
 
 export function isTrustedUpdateUrl(rawUrl: string): boolean {
   let parsed: URL;
@@ -42,9 +63,15 @@ export function isTrustedUpdateUrl(rawUrl: string): boolean {
   } catch {
     return false;
   }
+  if (parsed.protocol !== 'https:') return false;
+
+  const host = parsed.hostname.toLowerCase();
+  if (RELEASE_CDN_HOSTS.has(host)) return true;
+  if (!GITHUB_UPDATE_HOSTS.has(host)) return false;
+
+  const pathname = safeDecode(parsed.pathname).toLowerCase();
   return (
-    parsed.protocol === 'https:' &&
-    ALLOWED_UPDATE_HOSTS.has(parsed.hostname.toLowerCase())
+    pathname.startsWith(RELEASE_REPO_PATH) && pathname.includes('/releases/')
   );
 }
 

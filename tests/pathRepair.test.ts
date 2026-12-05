@@ -4,24 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  isMigratedInstanceDescription,
   resolveInstanceSaveDataDir,
   resolveScenariosSourceDir,
 } from '../electron/pathRepair';
 
 const root = path.join(os.tmpdir(), 'rimu-path-repair-test');
-
-test('only instances created by the migration are treated as migrated', () => {
-  assert.equal(
-    isMigratedInstanceDescription('Migrated from single-install RimWorld setup'),
-    true
-  );
-  assert.equal(
-    isMigratedInstanceDescription('Auto-provisioned standalone instance'),
-    false
-  );
-  assert.equal(isMigratedInstanceDescription(undefined), false);
-});
 
 test('the instance save data folder is derived from ModsConfig', () => {
   const modsConfigPath = path.join(

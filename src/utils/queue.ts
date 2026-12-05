@@ -16,6 +16,11 @@ export type QueueAction =
   | { type: 'ENQUEUE'; items: QueueItem[]; paused: boolean }
   | { type: 'START_NEXT'; paused: boolean }
   | { type: 'START_ITEM'; id: string }
+  /**
+   * Marks the rest of a batched SteamCMD run as downloading. The active item
+   * stays the batch's first entry, so completion still promotes the next job.
+   */
+  | { type: 'START_BATCH'; ids: string[] }
   | {
       type: 'UPDATE_PROGRESS';
       downloadedBytes?: number;
@@ -112,6 +117,29 @@ export function queueReducer(
             ? {
                 ...item,
                 status: 'Downloading',
+                progress: 5,
+                speedMbps: 'Starting SteamCMD...',
+                errorMessage: undefined,
+              }
+            : item
+        ),
+      };
+    }
+
+    case 'START_BATCH': {
+      const queuedIds = new Set(
+        action.ids.filter((id) =>
+          state.items.some((item) => item.id === id && item.status === 'Queued')
+        )
+      );
+      if (queuedIds.size === 0) return state;
+      return {
+        activeDownloadId: state.activeDownloadId,
+        items: state.items.map((item) =>
+          queuedIds.has(item.id)
+            ? {
+                ...item,
+                status: 'Downloading' as const,
                 progress: 5,
                 speedMbps: 'Starting SteamCMD...',
                 errorMessage: undefined,

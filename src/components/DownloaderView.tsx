@@ -31,21 +31,16 @@ import type {
   QueueItem,
   SteamServiceStatus,
 } from '../types/mods';
-import type { WebViewElement } from '../types/electron';
 import { desktopApi, extractWorkshopId } from '../utils/desktopApi';
 import {
-  NORMAL_TAB_PACING_MS,
-  steamLoadGate,
-  THROTTLED_TAB_PACING_MS,
-} from '../utils/steamLoadGate';
-import {
-  SUBSCRIBE_CLICK_MESSAGE,
-  SUBSCRIBE_HOOK_SOURCE,
-} from '../utils/subscribeHook';
-import {
+  clampPageScale,
+  DEFAULT_PAGE_SCALE,
+  PAGE_SCALE_STEP,
+  readPageScale,
   readWarmTabs,
   reduceWarmTabsForMemoryPressure,
   WARM_TABS_CHOICES,
+  writePageScale,
   writeWarmTabs,
 } from '../utils/browserPrefs';
 
@@ -68,10 +63,9 @@ interface DownloaderViewProps {
   /** Opens the modpack import; available outside instance mode too. */
 }
 
-interface WebviewTabPaneProps {
+interface BrowserTabSurfaceProps {
   tab: BrowserTab;
   isActive: boolean;
-  registerWebview: (id: string, el: WebViewElement | null) => void;
   onUpdateTab: (id: string, updater: (tab: BrowserTab) => BrowserTab) => void;
   onSubscribeMod: (workshopId: string) => void;
   /** Called when a page fails to load, so Steam's status can be re-checked. */
@@ -92,24 +86,19 @@ const DISCARD_IDLE_MS = 60_000;
 const STEAM_PROBE_MIN_INTERVAL_MS = 15_000;
 
 // Memoized: other tabs' state updates (titles, loading flags) must not re-render
-// this pane, which would redraw the webview and make rapid switching sluggish.
-const WebviewTabPane: React.FC<WebviewTabPaneProps> = React.memo(
-  function WebviewTabPane({
+// this surface, which would re-place the page and make rapid switching sluggish.
+const BrowserTabSurface: React.FC<BrowserTabSurfaceProps> = React.memo(
+  function BrowserTabSurface({
     tab,
     isActive,
-    registerWebview,
     onUpdateTab,
     onSubscribeMod,
     onLoadFailed,
   }) {
   const { t } = useTranslation();
-  const elRef = useRef<WebViewElement | null>(null);
-  const initialSrcRef = useRef(tab.url || DEFAULT_WORKSHOP_HOME);
+  const paneRef = useRef<HTMLDivElement | null>(null);
   const onSubscribeModRef = useRef(onSubscribeMod);
   const onLoadFailedRef = useRef(onLoadFailed);
-  const gateReleaseRef = useRef<(() => void) | null>(null);
-  const mountedRef = useRef(true);
-  const [loadStarted, setLoadStarted] = useState(false);
   const [loadPhase, setLoadPhase] = useState<'loading' | 'ready' | 'error'>(
     'loading'
   );
@@ -122,183 +111,125 @@ const WebviewTabPane: React.FC<WebviewTabPaneProps> = React.memo(
     onLoadFailedRef.current = onLoadFailed;
   }, [onLoadFailed]);
 
-  // Takes a slot from the shared gate before starting a navigation, so tabs
-  // opened quickly are spread out instead of all hitting Steam at once (which
-  // is what gets a client rate limited). The slot is freed when the load stops.
-  const acquireSlot = (onGranted: () => void) => {
-    void steamLoadGate.acquire().then(() => {
-      // The tab can be discarded while waiting for its turn; hand the slot
-      // straight back instead of holding it for a webview that no longer exists.
-      if (!mountedRef.current) {
-        steamLoadGate.release();
-        return;
-      }
-      let released = false;
-      const finish = () => {
-        if (released) return;
-        released = true;
-        window.clearTimeout(timer);
-        steamLoadGate.release();
-        if (gateReleaseRef.current === finish) gateReleaseRef.current = null;
-      };
-      const timer = window.setTimeout(finish, 20_000);
-      gateReleaseRef.current = finish;
-      try {
-        onGranted();
-      } catch {
-        finish();
-      }
-    });
-  };
-
+  // The page is opened once per mounted tab and kept by the main process while
+  // this surface is on screen; unmounting closes it, which is what releases a
+  // background tab's Chromium renderer.
+  //
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mounted tab
   useEffect(() => {
-    mountedRef.current = true;
-    acquireSlot(() => setLoadStarted(true));
+    void desktopApi.createBrowserTab({ tabId: tab.id, url: tab.url });
     return () => {
-      mountedRef.current = false;
-      gateReleaseRef.current?.();
+      void desktopApi.closeBrowserTab(tab.id);
     };
-  }, []);
+  }, [tab.id]);
 
+  // Only the active tab's page is shown; every other page stays loaded but is
+  // detached from the window by the main process.
   useEffect(() => {
-    const webview = elRef.current;
-    registerWebview(tab.id, webview);
-    if (!webview) return;
+    if (!isActive) return;
+    void desktopApi.setActiveBrowserTab(tab.id);
+  }, [isActive, tab.id]);
 
-    const syncNavState = () => {
-      try {
-        const currentUrl = webview.getURL() || tab.url;
-        const canGoBack = webview.canGoBack();
-        const canGoForward = webview.canGoForward();
-        const detectedWorkshopId = extractWorkshopId(currentUrl);
-        onUpdateTab(tab.id, (prev) => ({
-          ...prev,
-          url: currentUrl,
-          canGoBack,
-          canGoForward,
-          detectedWorkshopId,
-        }));
-      } catch {
-        // webview may not be ready yet
-      }
-    };
+  // The page is a Chromium view drawn over this element by the main process,
+  // so a layout move only needs to report the pane's new rectangle. While the
+  // page is loading or failed there is no view to place, and the overlay below
+  // is what the user sees.
+  useEffect(() => {
+    const el = paneRef.current;
+    if (!el || !isActive) return;
 
-    const handleStartLoading = () => {
-      onUpdateTab(tab.id, (prev) => ({ ...prev, isLoading: true }));
-    };
-
-    const handleStopLoading = () => {
-      onUpdateTab(tab.id, (prev) => ({ ...prev, isLoading: false }));
-      gateReleaseRef.current?.();
-      syncNavState();
-    };
-
-    const handleNavigate = (e: Event) => {
-      const navUrl = (e as Event & { url?: string }).url;
-      if (!navUrl) {
-        syncNavState();
+    const report = () => {
+      if (loadPhase !== 'ready') {
+        void desktopApi.setBrowserBounds({ x: 0, y: 0, width: 0, height: 0 });
         return;
       }
-      const detectedWorkshopId = extractWorkshopId(navUrl);
-      let canGoBack = false;
-      let canGoForward = false;
-      try {
-        canGoBack = webview.canGoBack();
-        canGoForward = webview.canGoForward();
-      } catch {
-        // ignore before dom-ready
-      }
-      onUpdateTab(tab.id, (prev) => ({
-        ...prev,
-        url: navUrl,
-        canGoBack,
-        canGoForward,
-        detectedWorkshopId,
-      }));
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return;
+      void desktopApi.setBrowserBounds({
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      });
     };
 
-    const handleTitleUpdate = (e: Event) => {
-      const nextTitle = (e as Event & { title?: string }).title;
-      if (nextTitle && nextTitle.trim()) {
-        onUpdateTab(tab.id, (prev) => ({
-          ...prev,
-          title: nextTitle.trim(),
-        }));
-      }
-    };
-
-    // Subscribe on a Workshop page downloads through RIMU instead of
-    // subscribing in Steam. The hook lives in the guest page.
-    const installSubscribeHook = () => {
-      webview.executeJavaScript(SUBSCRIBE_HOOK_SOURCE).catch(() => {});
-    };
-
-    const handleConsoleMessage = (e: Event) => {
-      const message = (e as Event & { message?: string }).message ?? '';
-      if (!message.includes(SUBSCRIBE_CLICK_MESSAGE)) return;
-      let currentUrl = tab.url;
-      try {
-        currentUrl = webview.getURL() || currentUrl;
-      } catch {
-        // webview not ready; fall back to the tab URL
-      }
-      const workshopId =
-        extractWorkshopId(currentUrl) ?? extractWorkshopId(tab.url);
-      if (workshopId) {
-        onSubscribeModRef.current(workshopId);
-      }
-    };
-
-    const handleDomReady = () => {
-      setLoadPhase('ready');
-      syncNavState();
-      installSubscribeHook();
-    };
-
-    const handleFailLoad = () => {
-      setLoadPhase('error');
-      gateReleaseRef.current?.();
-      onLoadFailedRef.current();
-    };
-
-    webview.addEventListener('console-message', handleConsoleMessage);
-    webview.addEventListener('did-start-loading', handleStartLoading);
-    webview.addEventListener('did-stop-loading', handleStopLoading);
-    webview.addEventListener('did-navigate', handleNavigate);
-    webview.addEventListener('did-navigate-in-page', handleNavigate);
-    webview.addEventListener('page-title-updated', handleTitleUpdate);
-    webview.addEventListener('dom-ready', handleDomReady);
-    webview.addEventListener('did-fail-load', handleFailLoad);
-
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(el);
+    window.addEventListener('resize', report);
+    // Maximize and unmaximize are handled in the main process; this places the
+    // view again once the pane has its new rectangle.
+    const unlisten = desktopApi.onBrowserRelayout(report);
     return () => {
-      webview.removeEventListener('did-start-loading', handleStartLoading);
-      webview.removeEventListener('did-stop-loading', handleStopLoading);
-      webview.removeEventListener('did-navigate', handleNavigate);
-      webview.removeEventListener('did-navigate-in-page', handleNavigate);
-      webview.removeEventListener('page-title-updated', handleTitleUpdate);
-      webview.removeEventListener('dom-ready', handleDomReady);
-    webview.removeEventListener('did-fail-load', handleFailLoad);
-      webview.removeEventListener('console-message', handleConsoleMessage);
-      registerWebview(tab.id, null);
+      observer.disconnect();
+      window.removeEventListener('resize', report);
+      unlisten();
     };
-  }, [tab.id, onUpdateTab, registerWebview]);
+  }, [isActive, loadPhase]);
+
+  // Everything the page reports arrives here: navigation, title, loading and the
+  // subscribe click on a Workshop page.
+  useEffect(() => {
+    const unsubscribe = desktopApi.onBrowserTabEvent((event) => {
+      if (event.tabId !== tab.id) return;
+      switch (event.kind) {
+        case 'loading':
+          onUpdateTab(tab.id, (prev) => ({
+            ...prev,
+            isLoading: Boolean(event.isLoading),
+          }));
+          break;
+        case 'ready':
+          setLoadPhase('ready');
+          break;
+        case 'nav':
+          onUpdateTab(tab.id, (prev) => ({
+            ...prev,
+            url: event.url ?? prev.url,
+            canGoBack: event.canGoBack ?? prev.canGoBack,
+            canGoForward: event.canGoForward ?? prev.canGoForward,
+            detectedWorkshopId: extractWorkshopId(event.url ?? prev.url),
+            failed: false,
+          }));
+          break;
+        case 'title':
+          onUpdateTab(tab.id, (prev) => ({
+            ...prev,
+            title: event.title ?? prev.title,
+          }));
+          break;
+        case 'failed':
+          setLoadPhase('error');
+          onUpdateTab(tab.id, (prev) => ({
+            ...prev,
+            isLoading: false,
+            failed: true,
+          }));
+          onLoadFailedRef.current();
+          break;
+        case 'subscribe':
+          if (event.workshopId) onSubscribeModRef.current(event.workshopId);
+          break;
+      }
+    });
+    return () => unsubscribe();
+  }, [tab.id, onUpdateTab]);
 
   return (
     <div
+      ref={paneRef}
       className={
         isActive
-          ? 'absolute inset-0 z-10 flex flex-col bg-[var(--bg-canvas)]'
-          : 'absolute inset-0 z-0 invisible pointer-events-none flex flex-col'
+          ? 'absolute inset-0 z-10'
+          : // Kept in the tree, not hidden: a hidden element reports a zero
+            // rectangle, which would pull the page out of the window.
+            'absolute inset-0 z-0 opacity-0 pointer-events-none'
       }
     >
-      <webview
-        ref={elRef}
-        src={loadStarted ? initialSrcRef.current : undefined}
-        partition="persist:steam-workshop"
-        className="w-full h-full flex-1 border-0 bg-white"
-      />
-      {loadPhase !== 'ready' && (
+      {/* The page is a native view drawn over this element, so the overlay can
+          only show while the view is detached: before the page is ready, or
+          after it failed. */}
+      {isActive && loadPhase !== 'ready' && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] text-[var(--text-muted)] px-6 text-center">
           {loadPhase === 'loading' ? (
             <>
@@ -326,9 +257,7 @@ const WebviewTabPane: React.FC<WebviewTabPaneProps> = React.memo(
                 type="button"
                 onClick={() => {
                   setLoadPhase('loading');
-                  acquireSlot(() => {
-                    elRef.current?.reload();
-                  });
+                  void desktopApi.browserReload(tab.id);
                 }}
                 className="px-3 py-1.5 rounded-md bg-[var(--accent)] text-[var(--accent-fg)] text-[12px] font-semibold"
               >
@@ -366,6 +295,26 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   const [warmTabIds, setWarmTabIds] = useState<string[]>(() =>
     activeTab ? [activeTab.id] : []
   );
+  const [pageScale, setPageScale] = useState<number>(() => readPageScale());
+
+  // The pages are Chromium views in the main process, so their size is a
+  // command rather than a style. The stored value is sent once when the browser
+  // opens, and a shortcut pressed while a page has focus is reported back here
+  // so the control shows the size the page is actually drawn at.
+  const changePageScale = React.useCallback((next: number) => {
+    const applied = clampPageScale(next);
+    setPageScale(applied);
+    writePageScale(applied);
+    void desktopApi.setBrowserPageScale(applied);
+  }, []);
+
+  useEffect(() => {
+    void desktopApi.setBrowserPageScale(readPageScale());
+    return desktopApi.onBrowserPageScale((next) => {
+      setPageScale(next);
+      writePageScale(next);
+    });
+  }, []);
 
 
   // Only the dropdown saves the preference; a memory-pressure reduction is
@@ -433,7 +382,6 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     useState<SteamServiceStatus | null>(null);
   const [steamCheckBusy, setSteamCheckBusy] = useState(false);
   const [steamWarningDismissed, setSteamWarningDismissed] = useState(false);
-  const webviewsRef = useRef<Record<string, WebViewElement | null>>({});
   const steamProbeRef = useRef<Promise<void> | null>(null);
   const lastSteamProbeAtRef = useRef(0);
 
@@ -464,11 +412,6 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           if (!status) return;
           setSteamStatus(status);
           setSteamWarningDismissed(false);
-          steamLoadGate.setMinGapMs(
-            status.level === 'issues'
-              ? THROTTLED_TAB_PACING_MS
-              : NORMAL_TAB_PACING_MS
-          );
         } catch {
           // A failed probe is not evidence of an outage; leave the last verdict.
         } finally {
@@ -493,13 +436,6 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     void runSteamStatusCheck();
   }, [runSteamStatusCheck]);
 
-  const registerWebview = React.useCallback(
-    (id: string, el: WebViewElement | null) => {
-      webviewsRef.current[id] = el;
-    },
-    []
-  );
-
   useEffect(() => {
     if (activeTab) {
       setAddressInput(activeTab.url);
@@ -512,7 +448,6 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
 
   if (!activeTab) return null;
 
-  const activeWebview = webviewsRef.current[activeTab.id];
   const detectedId =
     activeTab.detectedWorkshopId ?? extractWorkshopId(activeTab.url);
   const addressId = extractWorkshopId(addressInput);
@@ -533,29 +468,22 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
       detectedWorkshopId: extractWorkshopId(targetUrl),
     }));
     setAddressInput(targetUrl);
-    if (activeWebview) {
-      activeWebview.loadURL(targetUrl).catch(() => {});
-    }
+    void desktopApi.navigateBrowserTab({ tabId: activeTab.id, url: targetUrl });
   };
 
   const handleGoBack = () => {
-    if (activeWebview && activeWebview.canGoBack()) {
-      activeWebview.goBack();
-    }
+    void desktopApi.browserGoBack(activeTab.id);
   };
 
   const handleGoForward = () => {
-    if (activeWebview && activeWebview.canGoForward()) {
-      activeWebview.goForward();
-    }
+    void desktopApi.browserGoForward(activeTab.id);
   };
 
   const handleReload = () => {
-    if (!activeWebview) return;
     if (activeTab.isLoading) {
-      activeWebview.stop();
+      void desktopApi.browserStop(activeTab.id);
     } else {
-      activeWebview.reload();
+      void desktopApi.browserReload(activeTab.id);
     }
   };
 
@@ -806,6 +734,39 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             </select>
           </label>
 
+          <div
+            title={t('downloader.pageScaleHint')}
+            className="inline-flex items-center gap-1 ml-1 mb-0.5 px-2 py-1 rounded text-[11.5px] text-[var(--text-muted)] whitespace-nowrap shrink-0"
+          >
+            {t('downloader.pageScale')}
+            <span className="inline-flex items-center overflow-hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+              <button
+                type="button"
+                onClick={() => changePageScale(pageScale - PAGE_SCALE_STEP)}
+                aria-label={t('downloader.pageScaleDown')}
+                className="px-1.5 text-[12px] leading-5 text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                onClick={() => changePageScale(DEFAULT_PAGE_SCALE)}
+                aria-label={t('downloader.pageScaleReset')}
+                className="border-x border-[var(--border-subtle)] px-1 text-[11px] leading-5 tabular-nums text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+              >
+                {Math.round(pageScale * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => changePageScale(pageScale + PAGE_SCALE_STEP)}
+                aria-label={t('downloader.pageScaleUp')}
+                className="px-1.5 text-[12px] leading-5 text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+              >
+                +
+              </button>
+            </span>
+          </div>
+
           <button
             type="button"
             onClick={() => setShowBookmarks((v) => !v)}
@@ -973,19 +934,18 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
         </form>
       </div>
 
-      {/* Real Electron Webview Viewport */}
+      {/* Steam Browser Pane (Chromium views owned by the main process) */}
       <div className="relative flex-1 min-h-0 bg-[var(--bg-canvas)]">
         {isElectron ? (
-          // Every mounted webview is a separate Chromium renderer (~100 MB+),
-          // so only recently used tabs stay loaded; the rest are tab-bar
-          // entries that reload from their saved URL when selected.
+          // Every mounted surface is a separate Chromium renderer (~100 MB+),
+          // so only recently used tabs keep one; the rest are tab-bar entries
+          // that reload from their saved URL when selected.
           tabs.map((tab) =>
             warmTabIds.includes(tab.id) ? (
-              <WebviewTabPane
+              <BrowserTabSurface
                 key={tab.id}
                 tab={tab}
                 isActive={tab.id === activeTab.id}
-                registerWebview={registerWebview}
                 onUpdateTab={onUpdateTab}
                 onSubscribeMod={onDownloadWorkshopId}
                 onLoadFailed={handleTabLoadFailed}

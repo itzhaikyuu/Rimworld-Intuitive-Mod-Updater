@@ -27,6 +27,12 @@ export interface ParsedAboutXml {
   supportedVersions: string[];
   description: string;
   dependencies: AboutDependency[];
+  /**
+   * Package ids this mod declares itself incompatible with, lowercased.
+   * `<incompatibleWithVersion>` is folded in here as well: RimWorld treats both
+   * as "do not run these together", and a load-order check only needs the ids.
+   */
+  incompatibleWith: string[];
 }
 
 const NESTED_META_TAGS = [
@@ -75,6 +81,22 @@ function extractSupportedVersions(xml: string): string[] {
     .map((m) => m[1].trim())
     .filter(Boolean);
   return items;
+}
+
+/** `<incompatibleWith>` and `<incompatibleWithVersion>` li items, lowercased. */
+function extractIncompatibleWith(xml: string): string[] {
+  const ids = new Set<string>();
+  for (const tag of ['incompatibleWith', 'incompatibleWithVersion']) {
+    const block = xml.match(
+      new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, 'i')
+    );
+    if (!block) continue;
+    for (const match of block[1].matchAll(/<li>([\s\S]*?)<\/li>/gi)) {
+      const id = match[1].replace(/<[^>]*>/g, '').trim().toLowerCase();
+      if (id) ids.add(id);
+    }
+  }
+  return [...ids];
 }
 
 function parseDependencyBlocks(xmlBlock: string): AboutDependency[] {
@@ -145,5 +167,6 @@ export function parseAboutXml(
     supportedVersions,
     description,
     dependencies: Array.from(depMap.values()),
+    incompatibleWith: extractIncompatibleWith(xml),
   };
 }

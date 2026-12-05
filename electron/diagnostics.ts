@@ -19,7 +19,9 @@ import {
 } from './config';
 import { resolveEffectivePaths } from './instances';
 import { findGameLogPath } from './logs';
+import { isManagedPath } from './managedPaths';
 import { isConfinedChild, readActiveModPackageIds, scanModsFolder } from './mods';
+import { findOrphanConfigs, readConfigFileNames } from './orphanConfigs';
 
 const execFileAsync = promisify(execFile);
 
@@ -225,6 +227,49 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
     byPackageId.set(key, (byPackageId.get(key) ?? 0) + 1);
   }
   const duplicates = [...byPackageId.values()].filter((count) => count > 1).length;
+
+  // The count above says how many ids are doubled; the groups say which
+  // folders, which is what the user has to look at to pick one.
+  const groupsById = new Map<
+    string,
+    { packageId: string; names: string[]; folders: string[] }
+  >();
+  for (const mod of mods) {
+    const key = mod.packageId.trim().toLowerCase();
+    if (!key) continue;
+    const group = groupsById.get(key) ?? {
+      packageId: mod.packageId,
+      names: [],
+      folders: [],
+    };
+    if (mod.name) group.names.push(mod.name);
+    group.folders.push(mod.folder);
+    groupsById.set(key, group);
+  }
+  const duplicatePackageIdGroups = [...groupsById.values()].filter(
+    (group) => group.folders.length > 1
+  );
+
+  // RimWorld leaves a removed mod's settings in Config/. Matching is done
+  // against everything on disk so a re-subscribed mod keeps its old settings.
+  const configDir = path.dirname(effective.modsConfigPath);
+  let orphanConfigs: { configDir: string; files: string[] } = {
+    configDir,
+    files: [],
+  };
+  try {
+    const configFiles = await readConfigFileNames(configDir);
+    orphanConfigs = {
+      configDir,
+      files: findOrphanConfigs(
+        configFiles,
+        mods.map((mod) => mod.packageId),
+        mods.map((mod) => mod.name)
+      ),
+    };
+  } catch {
+    // An unreadable Config folder is not a failed report.
+  }
   const metadataStatus: DiagnosticStatus =
     withoutAbout.length === 0 && duplicates === 0
       ? 'ok'
@@ -414,6 +459,8 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
       node: process.versions.node,
     },
     stagingFolders,
+    duplicatePackageIdGroups,
+    orphanConfigs,
   };
 }
 
@@ -456,28 +503,11 @@ export async function openDiagnosticPath(
   const trimmed = target?.trim();
   if (!trimmed) return { ok: false, error: 'No path given.' };
 
-  const cfg = await readConfig();
-  const effective = await resolveEffectivePaths(cfg);
-  const userData = getUserDataDir();
-  const playerLog = findGameLogPath();
   const resolved = path.resolve(trimmed);
 
-  const allowed = [
-    userData,
-    effective.modsFolderPath,
-    cfg.instancesFolder,
-    path.dirname(playerLog),
-  ].filter(Boolean);
-
-  const isAllowed = allowed.some((root) => {
-    const rootResolved = path.resolve(root);
-    return (
-      resolved === rootResolved ||
-      resolved.startsWith(`${rootResolved}${path.sep}`)
-    );
-  });
-
-  if (!isAllowed) {
+  // "A folder RIMU manages" is defined once, in managedPaths.ts, so this report
+  // cannot drift from the rule every other handler applies.
+  if (!(await isManagedPath(resolved))) {
     return { ok: false, error: 'That path is outside the folders RIMU manages.' };
   }
 

@@ -69,3 +69,44 @@ export function writeWarmTabs(value: number): void {
     // Storage may be unavailable; the session value still applies.
   }
 }
+
+const PAGE_SCALE_KEY = 'rimu.browser.pageScale';
+
+/**
+ * How large the Steam page is drawn, as a factor on the size the window gives
+ * it. 100% is the default: the page fills the pane in full screen and shrinks
+ * with a smaller window. This is shared with the main process, which owns the
+ * pages and applies the factor.
+ */
+export const DEFAULT_PAGE_SCALE = 1;
+export const MIN_PAGE_SCALE = 0.5;
+export const MAX_PAGE_SCALE = 1.5;
+export const PAGE_SCALE_STEP = 0.1;
+
+/** Clamps a stored or requested page scale to a supported, stepped value. */
+export function clampPageScale(value: unknown): number {
+  if (value === null || value === undefined || value === '') {
+    return DEFAULT_PAGE_SCALE;
+  }
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed)) return DEFAULT_PAGE_SCALE;
+  const stepped = Math.round(parsed / PAGE_SCALE_STEP) * PAGE_SCALE_STEP;
+  const clamped = Math.min(MAX_PAGE_SCALE, Math.max(MIN_PAGE_SCALE, stepped));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function readPageScale(): number {
+  try {
+    return clampPageScale(localStorage.getItem(PAGE_SCALE_KEY));
+  } catch {
+    return DEFAULT_PAGE_SCALE;
+  }
+}
+
+export function writePageScale(value: number): void {
+  try {
+    localStorage.setItem(PAGE_SCALE_KEY, String(clampPageScale(value)));
+  } catch {
+    // Storage may be unavailable; the session value still applies.
+  }
+}

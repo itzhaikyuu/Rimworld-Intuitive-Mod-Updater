@@ -78,6 +78,7 @@ export function mergeStoredConfig(
       typeof source.githubToken === 'string' ? source.githubToken : '',
     backupUpdatedMods: boolean('backupUpdatedMods', true),
     autoDownloadDependencies: boolean('autoDownloadDependencies', true),
+    autoUpdateMods: boolean('autoUpdateMods', false),
     instanceMode: boolean('instanceMode', false),
     activeInstanceId: readTrimmedString(source, 'activeInstanceId') ?? '',
     instancesFolder: nonEmptyString('instancesFolder', defaults.instancesFolder),

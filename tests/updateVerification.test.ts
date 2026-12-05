@@ -23,9 +23,10 @@ sha512: ${SHA512_ABC}
 releaseDate: '2026-11-29T23:04:25.923Z'
 `;
 
-test('isTrustedUpdateUrl only accepts HTTPS GitHub hosts', () => {
+test('isTrustedUpdateUrl only accepts this repository\'s release assets', () => {
   const allowed = [
-    'https://github.com/owner/repo/releases/download/v1.0.0/RIMU-Setup.exe',
+    'https://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater/releases/download/v2.2.0/RIMU%20Setup.exe',
+    'https://github.com/itzhaikyuu/rimworld-intuitive-mod-updater/releases/latest/download/latest.yml',
     'https://objects.githubusercontent.com/some/asset',
     'https://release-assets.githubusercontent.com/github-production-release-asset/1/2',
   ];
@@ -34,7 +35,14 @@ test('isTrustedUpdateUrl only accepts HTTPS GitHub hosts', () => {
   }
 
   const blocked = [
-    'http://github.com/owner/repo/releases/download/v1.0.0/RIMU-Setup.exe',
+    // Same host, someone else's repository.
+    'https://github.com/attacker/repo/releases/download/v1.0.0/RIMU-Setup.exe',
+    // A repository whose name merely starts with ours.
+    'https://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater-backup/releases/download/v1/x.exe',
+    // Our repository, but not a release asset.
+    'https://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater/issues',
+    'https://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater',
+    'http://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater/releases/download/v1/x.exe',
     'https://evil.example.com/RIMU-Setup.exe',
     'https://github.com.evil.example.com/RIMU-Setup.exe',
     'file:///C:/Windows/System32/calc.exe',

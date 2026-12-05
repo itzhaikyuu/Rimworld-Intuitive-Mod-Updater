@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Compass, Download, FolderOpen, ListPlus } from 'lucide-react';
+import { Compass, Download, FolderOpen, ListPlus, RotateCcw } from 'lucide-react';
 import { useTranslation } from '../i18n';
 
 /**
@@ -30,6 +30,8 @@ interface ModContextMenuProps {
   onQueueDownload?: (workshopId: string) => void;
   /** Starts the mod's download immediately, ignoring a paused or queue-only. */
   onDownloadNow?: (workshopId: string) => void;
+  /** Opens the backups RIMU kept for this mod, so an update can be undone. */
+  onRestoreBackup?: (folder: string) => void;
   onClose: () => void;
 }
 
@@ -42,6 +44,7 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
   onOpenWorkshop,
   onQueueDownload,
   onDownloadNow,
+  onRestoreBackup,
   onClose,
 }) => {
   const { t } = useTranslation();
@@ -64,7 +67,12 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
 
   // Keep the menu inside the window when the row is near the right/bottom edge.
   const width = 232;
-  const rows = 1 + (showDownload ? 1 : 0) + (showQueue ? 1 : 0) + (showWorkshop ? 1 : 0);
+  const rows =
+    1 +
+    (showDownload ? 1 : 0) +
+    (showQueue ? 1 : 0) +
+    (showWorkshop ? 1 : 0) +
+    (onRestoreBackup ? 1 : 0);
   const height = HEADING_HEIGHT + rows * ITEM_HEIGHT;
   const left = Math.min(target.x, window.innerWidth - width - 8);
   const top = Math.min(target.y, window.innerHeight - height - 8);
@@ -128,6 +136,20 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
           >
             <Compass className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
             {t('contextMenu.openWorkshop', 'Open in RIMU Workshop')}
+          </button>
+        )}
+        {onRestoreBackup && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onRestoreBackup(target.folder);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-left text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+            {t('contextMenu.restoreBackup', 'Restore previous version…')}
           </button>
         )}
         <button

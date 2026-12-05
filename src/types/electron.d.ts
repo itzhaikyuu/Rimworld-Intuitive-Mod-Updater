@@ -1,4 +1,3 @@
-import type { DetailedHTMLProps, HTMLAttributes } from 'react';
 export interface InstanceTransferProgress {
   key: string;
   phase: 'preparing' | 'writing' | 'reading' | 'copying' | 'done';
@@ -205,6 +204,9 @@ export interface InstanceTransferResult {
 import type {
   AboutDependency,
   AppConfig,
+  BrowserTabBounds,
+  BrowserTabEventPayload,
+  CollabHistoryResult,
   ConfigUpdatePatch,
   DiagnosticsReport,
   DiskScannedMod,
@@ -250,6 +252,43 @@ export interface ContextDownloadPayload {
   workshopId: string;
   url?: string;
   action: 'download' | 'open-tab';
+}
+
+export interface ModBackupRow {
+  name: string;
+  modId: string;
+  takenAt: string;
+}
+
+export interface SaveFileRow {
+  name: string;
+  modifiedAt: string;
+  sizeBytes: number;
+}
+
+export interface SaveFileMods {
+  colonyName: string;
+  gameVersion: string;
+  packageIds: string[];
+  workshopIds: string[];
+}
+
+export interface SaveComparisonResult {
+  save: SaveFileMods;
+  comparison: {
+    missing: string[];
+    inactive: string[];
+    extraActive: string[];
+    orderChanged: string[];
+  };
+}
+
+export interface LoadOrderViolationRow {
+  kind: string;
+  severity: 'error' | 'warning';
+  packageId: string;
+  name: string;
+  detail: string;
 }
 
 export interface ElectronAPI {
@@ -338,6 +377,38 @@ export interface ElectronAPI {
     foundPath: string | null;
     checkedPaths: string[];
   }>;
+  // Steam pages: Chromium views owned by the main process, sized to the
+  // renderer's browser pane so a resize, maximize or unmaximize moves them.
+  /** Opens a page, creating its view the first time. */
+  createBrowserTab: (params: {
+    tabId: string;
+    url: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  /** Closes a page, which frees its Chromium renderer. */
+  closeBrowserTab: (tabId: string) => Promise<void>;
+  setActiveBrowserTab: (tabId: string) => Promise<void>;
+  /** The pane's rectangle in window DIPs; 0x0 hides the page. */
+  setBrowserBounds: (bounds: BrowserTabBounds) => Promise<void>;
+  navigateBrowserTab: (params: {
+    tabId: string;
+    url: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  browserGoBack: (tabId: string) => Promise<boolean>;
+  browserGoForward: (tabId: string) => Promise<boolean>;
+  browserReload: (tabId: string) => Promise<void>;
+  browserStop: (tabId: string) => Promise<void>;
+  onBrowserTabEvent: (
+    cb: (event: BrowserTabEventPayload) => void
+  ) => () => void;
+  /** The window moved the pane; re-measure it and send fresh bounds. */
+  onBrowserRelayout: (cb: () => void) => () => void;
+  /** How large Steam pages are drawn; the answer is the clamped value used. */
+  setBrowserPageScale: (scale: number) => Promise<number>;
+  /** Ctrl + / Ctrl - while a page has focus changed the page size. */
+  onBrowserPageScale: (cb: (scale: number) => void) => () => void;
+  /** A Steam link that asked for a new window, to open as a browser tab. */
+  onBrowserOpenTab: (cb: (url: string) => void) => () => void;
+
   startSteamCmdAutoSetup: () => Promise<void>;
   onSteamCmdSetupEvent: (cb: (event: SteamCmdSetupEvent) => void) => () => void;
   downloadWorkshopMod: (params: {
@@ -348,6 +419,12 @@ export interface ElectronAPI {
     targetFolder?: string;
     backupUpdatedMods?: boolean;
   }) => Promise<SteamCmdDownloadResult>;
+  /** One SteamCMD run for a group of items: one login for the whole batch. */
+  downloadWorkshopBatch: (params: {
+    items: SteamCmdBatchRequestItem[];
+    targetFolder?: string;
+    backupUpdatedMods?: boolean;
+  }) => Promise<SteamCmdDownloadResult[]>;
   onSteamCmdDownloadProgress: (
     cb: (event: SteamCmdDownloadProgressEvent) => void
   ) => () => void;
@@ -416,6 +493,7 @@ export interface ElectronAPI {
   // FCP Git
   getFcpRepos: () => Promise<FcpReposResult>;
   checkFcpUpdates: (repos?: string[]) => Promise<FcpCheckUpdatesResult>;
+  getFcpHistory: (repo: string) => Promise<CollabHistoryResult>;
   runFcpGitAction: (
     action: 'install' | 'update' | 'update-all' | 'migrate',
     repo?: string
@@ -425,6 +503,7 @@ export interface ElectronAPI {
   // ESCP Git
   getEscpRepos: () => Promise<FcpReposResult>;
   checkEscpUpdates: (repos?: string[]) => Promise<FcpCheckUpdatesResult>;
+  getEscpHistory: (repo: string) => Promise<CollabHistoryResult>;
   runEscpGitAction: (
     action: 'install' | 'update' | 'update-all' | 'migrate',
     repo?: string
@@ -505,6 +584,24 @@ export interface ElectronAPI {
     truncated: boolean;
     error?: string;
   }>;
+  /** Copies RIMU kept before replacing a mod, newest first. */
+  listModBackups: () => Promise<ModBackupRow[]>;
+  restoreModBackup: (
+    backupName: string
+  ) => Promise<{ destDir: string; previousVersionBackup?: string }>;
+  listSaves: () => Promise<{
+    savesDir: string;
+    saves: SaveFileRow[];
+  }>;
+  compareSave: (saveName: string) => Promise<SaveComparisonResult>;
+  applySaveModList: (
+    packageIds: string[]
+  ) => Promise<{ applied: string[]; skipped: string[] }>;
+  checkLoadOrder: () => Promise<LoadOrderViolationRow[]>;
+  quarantineOrphanConfigs: (input: {
+    configDir: string;
+    files: string[];
+  }) => Promise<{ moved: string[]; error?: string }>;
   setActiveInstance: (
     id: string
   ) => Promise<{ activeInstance: GameInstance | null; activeInstanceId: string }>;
@@ -639,41 +736,8 @@ export interface ElectronAPI {
   ) => () => void;
 }
 
-export interface WebViewElement extends HTMLElement {
-  src: string;
-  partition: string;
-  allowpopups: boolean;
-  loadURL: (url: string) => Promise<void>;
-  getURL: () => string;
-  getTitle: () => string;
-  canGoBack: () => boolean;
-  canGoForward: () => boolean;
-  goBack: () => void;
-  goForward: () => void;
-  reload: () => void;
-  stop: () => void;
-  executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>;
-  openDevTools: () => void;
-}
-
 declare global {
   interface Window {
     electronAPI?: ElectronAPI;
-  }
-}
-
-declare module 'react' {
-  namespace JSX {
-    interface IntrinsicElements {
-      webview: DetailedHTMLProps<
-        HTMLAttributes<WebViewElement> & {
-          src?: string;
-          partition?: string;
-          allowpopups?: string | boolean;
-          useragent?: string;
-        },
-        WebViewElement
-      >;
-    }
   }
 }

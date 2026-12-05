@@ -14,7 +14,7 @@ import {
   Terminal,
   Trash2,
 } from 'lucide-react';
-import { FcpAvailableMod, FcpInstalledMod } from '../types/mods';
+import { FcpAvailableMod, FcpInstalledMod, CollabHistoryResult } from '../types/mods';
 import { readUiPrefs, writeUiPrefs } from '../utils/uiPrefs';
 import { useTranslation } from '../i18n';
 
@@ -45,6 +45,9 @@ interface FcpGitViewProps {
     repo?: string
   ) => void;
   onClearLogs: () => void;
+  history: Record<string, CollabHistoryResult>;
+  historyLoading: string[];
+  onLoadHistory: (repo: string) => void;
 }
 
 export const FcpGitView: React.FC<FcpGitViewProps> = ({
@@ -65,6 +68,9 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
   onCheckUpdates,
   onRunGitAction,
   onClearLogs,
+  history,
+  historyLoading,
+  onLoadHistory,
 }) => {
   const { t } = useTranslation();
   const [confirmMigrate, setConfirmMigrate] = useState<string | null>(null);
@@ -73,6 +79,68 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
     () => readUiPrefs().collabSubTabs[shortCode] ?? 'installed'
   );
   const [search, setSearch] = useState('');
+
+  // One changelog open at a time keeps the list readable and the API use low.
+  const [historyOpen, setHistoryOpen] = useState<string | null>(null);
+
+  const toggleHistory = (name: string) => {
+    setHistoryOpen((current) => (current === name ? null : name));
+  };
+
+  // Fetch on open, including after an update clears the cached entry.
+  useEffect(() => {
+    if (!historyOpen) return;
+    if (history[historyOpen] || historyLoading.includes(historyOpen)) return;
+    onLoadHistory(historyOpen);
+  }, [historyOpen, history, historyLoading, onLoadHistory]);
+
+  const renderHistory = (name: string) => {
+    if (historyOpen !== name) return null;
+    const entry = history[name];
+    const busy = historyLoading.includes(name);
+    return (
+      <div className="mt-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 space-y-1">
+        {busy ? (
+          <p className="text-[12px] text-[var(--text-muted)]">
+            {t('fcp.changelogLoading')}
+          </p>
+        ) : !entry ? null : entry.error ? (
+          <p className="font-mono text-[11.5px] text-[var(--status-err)]">
+            {entry.error}
+          </p>
+        ) : entry.commits.length === 0 ? (
+          <p className="text-[12px] text-[var(--text-muted)]">
+            {t('fcp.changelogEmpty')}
+          </p>
+        ) : (
+          entry.commits.map((commit) => (
+            <div
+              key={`${commit.incoming ? 'in' : 'local'}-${commit.hash}-${commit.date}`}
+              className="flex min-w-0 items-baseline gap-2 text-[12px]"
+            >
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                {commit.date}
+              </span>
+              <span
+                className={`min-w-0 break-words ${
+                  commit.incoming
+                    ? 'text-[var(--status-warn)]'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                {commit.subject}
+              </span>
+              {commit.incoming && (
+                <span className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400">
+                  {t('fcp.changelogIncoming')}
+                </span>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    );
+  };
 
   useEffect(() => {
     writeUiPrefs({
@@ -399,9 +467,33 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                           {mod.checkError}
                         </p>
                       )}
+                      {renderHistory(mod.name)}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleHistory(mod.name)}
+                        aria-expanded={historyOpen === mod.name}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-primary)] whitespace-nowrap"
+                      >
+                        <GitCommitHorizontal
+                          className="w-3.5 h-3.5 text-[var(--accent-secondary)]"
+                          aria-hidden="true"
+                        />
+                        {t('fcp.changelog')}
+                        {historyOpen === mod.name ? (
+                          <ChevronUp
+                            className="w-3 h-3 text-[var(--text-muted)]"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ChevronDown
+                            className="w-3 h-3 text-[var(--text-muted)]"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
                       {mod.isGit ? (
                         <>
                           <button
@@ -536,9 +628,33 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                       date: repo.updatedAt.slice(0, 10),
                     })}
                   </div>
+                  {renderHistory(repo.name)}
                 </div>
 
-                <div className="flex items-center justify-end pt-2 border-t border-[var(--border-subtle)]">
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                  <button
+                    type="button"
+                    onClick={() => toggleHistory(repo.name)}
+                    aria-expanded={historyOpen === repo.name}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text-primary)] whitespace-nowrap"
+                  >
+                    <GitCommitHorizontal
+                      className="w-3.5 h-3.5 text-[var(--accent-secondary)]"
+                      aria-hidden="true"
+                    />
+                    {t('fcp.changelog')}
+                    {historyOpen === repo.name ? (
+                      <ChevronUp
+                        className="w-3 h-3 text-[var(--text-muted)]"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ChevronDown
+                        className="w-3 h-3 text-[var(--text-muted)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
                   <button
                     type="button"
                     disabled={Boolean(runningJob)}

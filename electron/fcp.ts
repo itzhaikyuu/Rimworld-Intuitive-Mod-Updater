@@ -1,4 +1,5 @@
 import type {
+  CollabHistoryResult,
   FcpCheckUpdatesResult,
   FcpGitStreamEvent,
   FcpReposResult,
@@ -7,6 +8,7 @@ import {
   checkCollabUpdates,
   ESCP_PROJECT_SPEC,
   FCP_PROJECT_SPEC,
+  getCollabHistory,
   getCollabRepos,
   runCollabGitAction,
 } from './collabProject';
@@ -19,6 +21,10 @@ export function checkFcpUpdates(
   repos?: string[]
 ): Promise<FcpCheckUpdatesResult> {
   return checkCollabUpdates(FCP_PROJECT_SPEC, repos);
+}
+
+export function getFcpHistory(repo: string): Promise<CollabHistoryResult> {
+  return getCollabHistory(FCP_PROJECT_SPEC, repo);
 }
 
 export function runFcpGitAction(
@@ -37,6 +43,10 @@ export function checkEscpUpdates(
   repos?: string[]
 ): Promise<FcpCheckUpdatesResult> {
   return checkCollabUpdates(ESCP_PROJECT_SPEC, repos);
+}
+
+export function getEscpHistory(repo: string): Promise<CollabHistoryResult> {
+  return getCollabHistory(ESCP_PROJECT_SPEC, repo);
 }
 
 export function runEscpGitAction(

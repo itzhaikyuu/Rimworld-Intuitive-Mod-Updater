@@ -419,11 +419,17 @@ export async function setActiveInstance(
   };
 }
 
-export async function resolveEffectivePaths(cfgOverride?: StoredAppConfig): Promise<{
+export async function resolveEffectivePaths(
+  cfgOverride?: StoredAppConfig,
+  // A reader that only wants to know where the paths are must not make them:
+  // opening a Workshop page should never provision an instance's Mods folder.
+  options: { createDirs?: boolean } = {}
+): Promise<{
   modsFolderPath: string;
   modsConfigPath: string;
   activeInstance: GameInstance | null;
 }> {
+  const createDirs = options.createDirs !== false;
   const cfg = cfgOverride ?? (await readConfig());
   if (cfg.instanceMode) {
     const instances = (await loadBackendInstances(cfg)).instances;
@@ -432,7 +438,7 @@ export async function resolveEffectivePaths(cfgOverride?: StoredAppConfig): Prom
       instances[0] ??
       null;
     if (active) {
-      await ensureDir(active.modsFolderPath);
+      if (createDirs) await ensureDir(active.modsFolderPath);
       return {
         modsFolderPath: active.modsFolderPath,
         modsConfigPath: active.modsConfigPath || cfg.modsConfigPath,
@@ -440,7 +446,7 @@ export async function resolveEffectivePaths(cfgOverride?: StoredAppConfig): Prom
       };
     }
   }
-  await ensureDir(cfg.modsFolderPath);
+  if (createDirs) await ensureDir(cfg.modsFolderPath);
   return {
     modsFolderPath: cfg.modsFolderPath,
     modsConfigPath: cfg.modsConfigPath,

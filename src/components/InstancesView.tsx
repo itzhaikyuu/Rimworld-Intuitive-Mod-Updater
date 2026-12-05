@@ -3,6 +3,7 @@ import {
   Archive,
   CheckCircle2,
   Copy,
+  FileClock,
   FileDown,
   FolderOpen,
   Layers,
@@ -29,6 +30,7 @@ import { desktopApi } from '../utils/desktopApi';
 import { useTranslation } from '../i18n';
 import { pickDirectory, pickModsConfigFile } from '../utils/folderPicker';
 import { UnusedModsModal } from './UnusedModsModal';
+import { SaveCompareModal } from './SaveCompareModal';
 
 interface InstancesViewProps {
   instancesFolder: string;
@@ -192,6 +194,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
         : entry.instanceName?.toLowerCase() === instance.name.toLowerCase()
     );
   const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [savesOpen, setSavesOpen] = useState(false);
   // Backups are listed in the app: picking one from a file dialog meant you
   // could not see what you had or which instance it belonged to.
   const [backupsOpen, setBackupsOpen] = useState(false);
@@ -415,6 +418,18 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             {busyLabel('restore', t('instances.restoreBackup', 'Restore backup…'))}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSavesOpen(true)}
+            title={t(
+              'instances.savesHint',
+              'See which mods a colony save was played with and compare it to the active list'
+            )}
+            className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+          >
+            <FileClock className="h-3.5 w-3.5" aria-hidden="true" />
+            {t('instances.saves', 'Saves…')}
           </button>
           <button
             type="button"
@@ -1158,6 +1173,12 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           onRemoved={setNotice}
         />
       )}
+
+      <SaveCompareModal
+        isOpen={savesOpen}
+        onClose={() => setSavesOpen(false)}
+        onApplied={setNotice}
+      />
     </div>
   );
 };

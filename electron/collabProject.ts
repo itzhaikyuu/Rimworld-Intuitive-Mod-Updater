@@ -4,6 +4,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type {
+  CollabCommitEntry,
+  CollabHistoryResult,
   FcpCheckUpdatesResult,
   FcpGitStreamEvent,
   FcpReposResult,
@@ -540,4 +542,170 @@ export async function runCollabGitAction(
     sendLog(`Fatal error: ${msg}`);
     sendDone(false, msg);
   }
+}
+
+/**
+ * A short changelog for one collaboration repo.
+ *
+ * The installed case needs no network: the clone already holds its history, and
+ * `git fetch origin` from the update check has refreshed `origin/<branch>`, so
+ * the commits an update would bring can be listed locally too. Repos that are
+ * not installed on this PC have no local history, so their recent commits come
+ * from one GitHub API call, made only when the row is opened.
+ */
+export const HISTORY_COMMIT_LIMIT = 5;
+
+const GIT_LOG_FORMAT = '%H%x1f%ad%x1f%s';
+
+function parseGitLog(stdout: string): CollabCommitEntry[] {
+  return stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [hash = '', date = '', ...subject] = line.split('\u001f');
+      return {
+        hash: hash.slice(0, 7),
+        date: date.trim(),
+        subject: subject.join('\u001f').trim(),
+      };
+    })
+    .filter((commit) => Boolean(commit.subject));
+}
+
+async function readGitLog(
+  repoDir: string,
+  limit: number,
+  revision?: string
+): Promise<CollabCommitEntry[]> {
+  const args = [
+    'log',
+    '-n',
+    String(limit),
+    '--date=short',
+    `--pretty=format:${GIT_LOG_FORMAT}`,
+  ];
+  if (revision) args.push(revision);
+  const { stdout } = await runGit(repoDir, args);
+  return parseGitLog(stdout);
+}
+
+async function fetchGithubHistory(
+  spec: CollabProjectSpec,
+  repoName: string,
+  limit: number,
+  token: string
+): Promise<CollabHistoryResult> {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'RimWorld-Mod-Updater',
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${spec.githubOrg}/${repoName}/commits?per_page=${limit}`,
+      { headers, signal: AbortSignal.timeout(15000) }
+    );
+    // 409 is what GitHub answers for a repository with no commits yet.
+    if (res.status === 409) {
+      return { source: 'github', commits: [] };
+    }
+    if (!res.ok) {
+      const body = await res.text();
+      return {
+        source: 'github',
+        commits: [],
+        error: `GitHub API ${res.status}: ${body.slice(0, 160)}`,
+      };
+    }
+    const raw = (await res.json()) as Array<{
+      sha?: string;
+      commit?: {
+        message?: string;
+        author?: { date?: string };
+        committer?: { date?: string };
+      };
+    }>;
+    if (!Array.isArray(raw)) {
+      return { source: 'github', commits: [] };
+    }
+    const commits = raw
+      .map((entry) => ({
+        hash: (entry.sha ?? '').slice(0, 7),
+        date: (
+          entry.commit?.author?.date ??
+          entry.commit?.committer?.date ??
+          ''
+        ).slice(0, 10),
+        subject: (entry.commit?.message ?? '').split('\n')[0].trim(),
+      }))
+      .filter((commit) => Boolean(commit.subject));
+    return { source: 'github', commits };
+  } catch (err) {
+    return { source: 'github', commits: [], error: (err as Error).message };
+  }
+}
+
+export async function getCollabHistory(
+  spec: CollabProjectSpec,
+  repoName: string,
+  limit = HISTORY_COMMIT_LIMIT
+): Promise<CollabHistoryResult> {
+  const name = String(repoName ?? '');
+  if (!isValidCollabRepoName(spec, name)) {
+    throw new Error('Invalid repository name');
+  }
+  const cap = Math.min(Math.max(Math.floor(limit) || HISTORY_COMMIT_LIMIT, 1), 20);
+
+  const cfg = await readConfig();
+  const { modsFolderPath } = await resolveEffectivePaths(cfg);
+  const repoDir = isConfinedChild(modsFolderPath, name);
+  if (!repoDir) throw new Error('Invalid target path');
+
+  if (fs.existsSync(path.join(repoDir, '.git'))) {
+    const info = await getGitRepoInfo(repoDir);
+    if (info.isGit) {
+      const branch = info.branch ?? 'main';
+      if (!/^[A-Za-z0-9._/-]+$/.test(branch) || branch.startsWith('-')) {
+        return {
+          source: 'git',
+          branch,
+          behind: 0,
+          commits: [],
+          error: 'Invalid branch name',
+        };
+      }
+
+      let behind = 0;
+      let incoming: CollabCommitEntry[] = [];
+      try {
+        const { stdout } = await runGit(repoDir, [
+          'rev-list',
+          '--count',
+          `HEAD..origin/${branch}`,
+        ]);
+        behind = Number.parseInt(stdout.trim(), 10) || 0;
+        if (behind > 0) {
+          incoming = (
+            await readGitLog(repoDir, cap, `HEAD..origin/${branch}`)
+          ).map((commit) => ({ ...commit, incoming: true }));
+        }
+      } catch {
+        // No remote-tracking branch yet, e.g. before the first fetch.
+      }
+
+      let local: CollabCommitEntry[] = [];
+      let error: string | undefined;
+      try {
+        local = await readGitLog(repoDir, cap);
+      } catch (err) {
+        error = (err as Error).message;
+      }
+
+      return { source: 'git', branch, behind, commits: [...incoming, ...local], error };
+    }
+  }
+
+  return fetchGithubHistory(spec, name, cap, cfg.githubToken.trim());
 }

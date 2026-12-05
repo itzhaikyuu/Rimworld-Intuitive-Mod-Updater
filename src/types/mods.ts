@@ -124,6 +124,8 @@ export interface AppConfig {
   theme: ThemeId;
   backupUpdatedMods: boolean;
   autoDownloadDependencies: boolean;
+  /** Check for mod updates at startup and queue them without asking. */
+  autoUpdateMods: boolean;
   hasGithubToken: boolean;
   githubTokenMasked: string;
   instanceMode: boolean;
@@ -153,6 +155,7 @@ export interface ConfigUpdatePatch {
   clearGithubToken?: boolean;
   backupUpdatedMods?: boolean;
   autoDownloadDependencies?: boolean;
+  autoUpdateMods?: boolean;
   instanceMode?: boolean;
   activeInstanceId?: string;
   instancesFolder?: string;
@@ -226,6 +229,32 @@ export interface BrowserTab {
   canGoForward: boolean;
   isLoading: boolean;
   detectedWorkshopId: string | null;
+  /** The page failed to load; the pane offers a retry instead of a blank page. */
+  failed?: boolean;
+}
+
+/** Where the renderer's browser pane sits, in window DIPs. */
+export interface BrowserTabBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * What the main process reports about one browser page. The pages are Chromium
+ * views owned there, so this is the only way the tabs see their state.
+ */
+export interface BrowserTabEventPayload {
+  tabId: string;
+  kind: 'nav' | 'title' | 'loading' | 'ready' | 'failed' | 'subscribe';
+  url?: string;
+  title?: string;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  isLoading?: boolean;
+  workshopId?: string;
+  errorDescription?: string;
 }
 
 export interface QueueItem {
@@ -389,6 +418,13 @@ export interface SteamCmdDownloadProgressEvent {
   totalBytes?: number;
 }
 
+export interface SteamCmdBatchRequestItem {
+  queueItemId: string;
+  workshopId: string;
+  /** Skip the download when this mod is already installed on disk. */
+  skipIfInstalled?: boolean;
+}
+
 export interface SteamCmdDownloadResult {
   ok: boolean;
   workshopId: string;
@@ -497,6 +533,17 @@ export interface DiagnosticsReport {
     node: string;
   };
   stagingFolders: string[];
+  /** packageIds installed in more than one folder, with what each copy is. */
+  duplicatePackageIdGroups: {
+    packageId: string;
+    names: string[];
+    folders: string[];
+  }[];
+  /** Settings files in Config/ that match no installed mod. */
+  orphanConfigs: {
+    configDir: string;
+    files: string[];
+  };
 }
 
 export interface FcpCheckUpdatesResult {
@@ -523,4 +570,23 @@ export interface FcpReposResult {
     authenticated: boolean;
   };
   githubError: string | null;
+}
+
+/** One line of a collaboration repo's changelog. */
+export interface CollabCommitEntry {
+  hash: string;
+  /** YYYY-MM-DD. */
+  date: string;
+  subject: string;
+  /** Already on origin but not in the local branch: what Update would pull. */
+  incoming?: boolean;
+}
+
+export interface CollabHistoryResult {
+  /** Local clone history, or the GitHub API when the repo is not installed. */
+  source: 'git' | 'github';
+  branch?: string;
+  behind?: number;
+  commits: CollabCommitEntry[];
+  error?: string;
 }

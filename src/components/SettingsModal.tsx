@@ -699,6 +699,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="mt-0.5 w-4 h-4 rounded accent-[var(--accent)] cursor-pointer shrink-0"
               />
             </label>
+
+            <label
+              htmlFor="auto-update-toggle"
+              className="flex items-start justify-between gap-4 p-3 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] cursor-pointer transition-colors"
+            >
+              <div className="space-y-0.5">
+                <div className="text-[12.5px] font-semibold text-[var(--text-heading)]">
+                  {t(
+                    'settings.autoUpdateTitle',
+                    'Check for mod updates at startup and queue them'
+                  )}
+                </div>
+                <p className="text-[11.5px] text-[var(--text-muted)]">
+                  {t(
+                    'settings.autoUpdateBody',
+                    'Off by default. When on, RIMU asks Steam which installed Workshop mods are behind and adds those updates to the download queue at launch. With "Queue only" on they wait for you; otherwise they download straight away. Version-locked mods are skipped. Takes effect on the next launch.'
+                  )}
+                </p>
+              </div>
+              <input
+                id="auto-update-toggle"
+                type="checkbox"
+                checked={config.autoUpdateMods}
+                onChange={async (e) => {
+                  await onSaveConfig({ autoUpdateMods: e.target.checked });
+                }}
+                className="mt-0.5 w-4 h-4 rounded accent-[var(--accent)] cursor-pointer shrink-0"
+              />
+            </label>
           </section>
 
               </>

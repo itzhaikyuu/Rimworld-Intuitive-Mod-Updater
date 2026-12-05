@@ -7,7 +7,7 @@ import { extractWorkshopId } from './desktopApi';
  * Only the tab list (address + title) is stored, never page contents: a restored
  * tab is loaded when it is selected or kept warm by the "Loaded" setting, so a
  * dozen remembered tabs do not cost a dozen Chromium renderers at startup.
- * The webviews keep their own persistent session, so a Steam sign-in survives
+ * The pages keep their own persistent session, so a Steam sign-in survives
  * separately in the `persist:steam-workshop` partition.
  */
 

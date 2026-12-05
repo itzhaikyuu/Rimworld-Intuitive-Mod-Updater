@@ -12,21 +12,17 @@ import {
   readConfig,
   writeConfig,
 } from './config';
-import {
-  copyDirectoryContents,
-  copyMissingDirectoryContents,
-  directoryHasContent,
-} from './dirCopy';
+import { copyDirectoryContents } from './dirCopy';
 import {
   loadBackendInstances,
   loadInstancesFromFolder,
   sanitizeFolderSegment,
   saveInstancesToFolder,
 } from './instances';
+import { normalizeSeedSources, seedInstanceSaveData } from './instanceSeed';
 import { remapLegacyPathIfUsable } from './legacyNames';
 import { readModAboutXml } from './mods';
 import {
-  isMigratedInstanceDescription,
   resolveInstanceSaveDataDir,
   resolveScenariosSourceDir,
 } from './pathRepair';
@@ -351,6 +347,31 @@ export async function provisionInstance(
   await ensureDir(configDir);
   await ensureDir(savesDir);
 
+  // An instance gets its own SaveData folder, so without this RimWorld would
+  // start it on default settings and with no custom scenarios. The user's
+  // current game data is the source: the active instance when there is one,
+  // otherwise the game's own save-data folder. ModsConfig.xml is written
+  // below and is never taken from the source.
+  const existingInstances = await loadInstancesFromFolder(cfg.instancesFolder);
+  const activeForSeed =
+    existingInstances.find((inst) => inst.id === cfg.activeInstanceId) ?? null;
+  const configuredConfigDir = cfg.modsConfigPath?.trim()
+    ? path.dirname(path.resolve(cfg.modsConfigPath))
+    : '';
+  const seedSources = normalizeSeedSources(
+    [
+      activeForSeed ? resolveInstanceSaveDataDir(activeForSeed) : '',
+      configuredConfigDir ? path.dirname(configuredConfigDir) : '',
+      getDefaultRimWorldSaveDataDir(),
+    ],
+    saveDataDir
+  );
+  await seedInstanceSaveData({
+    sourceSaveDataDirs: seedSources,
+    configDir,
+    scenariosDir: path.join(saveDataDir, 'Scenarios'),
+  }).catch(() => ({ configFiles: 0, scenarios: 0 }));
+
   if (input.copySourceMods && input.sourceModsFolder) {
     await copyModsBetweenFolders(
       input.sourceModsFolder,
@@ -411,7 +432,6 @@ export async function provisionInstance(
   }
 
   // Keep the app's instances.json synchronized so InstancesView and ModsFolderBar work seamlessly
-  const existingInstances = await loadInstancesFromFolder(cfg.instancesFolder);
   const now = new Date().toISOString();
   const existingMatch = existingInstances.find(
     (inst) =>
@@ -589,63 +609,72 @@ export function getDefaultRimWorldSaveDataDir(
 export const MIGRATED_INSTANCE_DESCRIPTION =
   'Migrated from single-install RimWorld setup';
 
-const SCENARIO_BACKFILL_MARKER = '.scenarios-backfilled-v2';
+const INSTANCE_DATA_BACKFILL_MARKER = '.instance-data-backfilled-v1';
 
 /**
- * One-time repair for users who migrated before Scenarios were copied.
+ * One-time repair for instances created before settings and scenarios were
+ * seeded into new instances.
  *
- * Only touches instances created by the migration flow, and only when their
- * `Scenarios` folder is missing or empty. Existing files are never overwritten.
- * The marker is written only once the source folder was found, so a save folder
- * that is temporarily unreachable is retried on the next launch.
+ * Only missing files are copied, so an instance the user has already
+ * configured keeps its own `Prefs.xml` and scenarios. The marker is written
+ * only once a source folder was found, so a temporarily unreachable save folder
+ * is retried on the next launch.
  */
-export async function backfillMigratedInstanceScenarios(): Promise<{
+export async function backfillInstanceConfigAndScenarios(): Promise<{
   instances: number;
-  files: number;
+  configFiles: number;
+  scenarios: number;
 }> {
-  const markerPath = path.join(getUserDataDir(), SCENARIO_BACKFILL_MARKER);
-  if (fs.existsSync(markerPath)) {
-    return { instances: 0, files: 0 };
-  }
+  const none = { instances: 0, configFiles: 0, scenarios: 0 };
+  const markerPath = path.join(getUserDataDir(), INSTANCE_DATA_BACKFILL_MARKER);
+  if (fs.existsSync(markerPath)) return none;
 
   const cfg = await readConfig();
+  const instances = await loadInstancesFromFolder(cfg.instancesFolder);
+  if (instances.length === 0) return none;
+
   const configuredConfigDir = cfg.modsConfigPath?.trim()
     ? path.dirname(path.resolve(cfg.modsConfigPath))
     : '';
-  const sourceDir = resolveScenariosSourceDir(
-    configuredConfigDir || getDefaultRimWorldSaveDataDir(),
-    getDefaultRimWorldSaveDataDir()
-  );
-  const instances = await loadInstancesFromFolder(cfg.instancesFolder);
+  const activeInstance =
+    instances.find((inst) => inst.id === cfg.activeInstanceId) ?? null;
+  const sourceCandidates = [
+    activeInstance ? resolveInstanceSaveDataDir(activeInstance) : '',
+    configuredConfigDir ? path.dirname(configuredConfigDir) : '',
+    getDefaultRimWorldSaveDataDir(),
+  ];
 
   let instanceCount = 0;
-  let fileCount = 0;
+  let configFiles = 0;
+  let scenarios = 0;
+  let reachedAnySource = false;
 
-  // The single-install save folder is not reachable right now (external drive,
-  // locked profile). Leave the repair pending instead of marking it done, so
-  // the next launch retries instead of silently giving up forever.
-  if (!fs.existsSync(sourceDir)) {
-    return { instances: 0, files: 0 };
-  }
+  for (const instance of instances) {
+    const saveDataDir = resolveInstanceSaveDataDir(instance);
+    const sourceSaveDataDirs = normalizeSeedSources(sourceCandidates, saveDataDir);
+    if (sourceSaveDataDirs.length === 0) continue;
+    reachedAnySource = true;
 
-  if (await directoryHasContent(sourceDir)) {
-    for (const instance of instances) {
-      if (!isMigratedInstanceDescription(instance.description)) continue;
+    const configDir = instance.modsConfigPath?.trim()
+      ? path.dirname(path.resolve(instance.modsConfigPath))
+      : path.join(saveDataDir, 'Config');
 
-      const targetDir = path.join(
-        resolveInstanceSaveDataDir(instance),
-        'Scenarios'
-      );
+    const seeded = await seedInstanceSaveData({
+      sourceSaveDataDirs,
+      configDir,
+      scenariosDir: path.join(saveDataDir, 'Scenarios'),
+    }).catch(() => ({ configFiles: 0, scenarios: 0 }));
 
-      // Non-destructive: restores scenarios that are missing, never overwrites
-      // one the user already has.
-      const copied = await copyMissingDirectoryContents(sourceDir, targetDir);
-      if (copied > 0) {
-        instanceCount += 1;
-        fileCount += copied;
-      }
+    if (seeded.configFiles + seeded.scenarios > 0) {
+      instanceCount += 1;
+      configFiles += seeded.configFiles;
+      scenarios += seeded.scenarios;
     }
   }
+
+  // No source folder was reachable right now; leave the repair pending so the
+  // next launch retries instead of silently marking it done.
+  if (!reachedAnySource) return none;
 
   try {
     await ensureDir(path.dirname(markerPath));
@@ -654,7 +683,7 @@ export async function backfillMigratedInstanceScenarios(): Promise<{
     // A failed marker write only means the (idempotent) repair runs again.
   }
 
-  return { instances: instanceCount, files: fileCount };
+  return { instances: instanceCount, configFiles, scenarios };
 }
 
 export interface MigrateSingleInstallInput {

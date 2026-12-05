@@ -1,0 +1,191 @@
+export const SUBSCRIBE_CLICK_MESSAGE = 'RIMU_SUBSCRIBE_CLICK';
+
+/**
+ * Installed into the Steam Workshop page inside each browser view. Steam's own
+ * Subscribe handler is blocked and the click is reported back to RIMU through
+ * the page's console, so the mod is downloaded with SteamCMD instead of being
+ * subscribed in Steam.
+ *
+ * Steam's item page renders the control as
+ *   <a id="SubscribeItemBtn" onclick="SubscribeItem('id','294100')">
+ *     <div class="subscribeOption subscribe selected">Subscribe</div>
+ *   </a>
+ * so both the wrapper and the inner option are matched.
+ *
+ * Kept as a string because it has to run in the guest page, not the main
+ * process.
+ */
+export const SUBSCRIBE_HOOK_SOURCE = `(() => {
+  if (window.__rimuSubscribeHook) return;
+  window.__rimuSubscribeHook = true;
+
+  const blockSteamSubscribe = () => {
+    ['SubscribeItem', 'SubscribeCollection'].forEach((name) => {
+      try {
+        if (typeof window[name] === 'function') window[name] = () => false;
+      } catch (error) {
+        // read-only global; the capture handler below still blocks the click
+      }
+    });
+  };
+  blockSteamSubscribe();
+  let ticks = 0;
+  const timer = setInterval(() => {
+    blockSteamSubscribe();
+    ticks += 1;
+    if (ticks >= 20) clearInterval(timer);
+  }, 500);
+
+  document.addEventListener('click', (event) => {
+    const target = event.target;
+    if (!target || !target.closest) return;
+    const control =
+      target.closest('a,button') || target.closest('.subscribeOption, .subscribe');
+    if (!control) return;
+    const href = (control.getAttribute('href') || '').toLowerCase();
+    const label = (control.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+    if (href.includes('unsubscribe') || label.indexOf('unsubscribe') === 0) return;
+    const wrapped =
+      control.closest(
+        '.subscribeButton, .subscribe, #SubscribeItemBtn, .workshopItemSubscribe, .btn_subscribe'
+      ) || target.closest('.subscribeOption, .subscribe');
+    const isSubscribeHref = href.includes('subscribeitem');
+    const isSubscribeLabel = label === 'subscribe' || label === 'subscribe to download';
+    if (!wrapped && !isSubscribeHref && !isSubscribeLabel) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    console.log('${SUBSCRIBE_CLICK_MESSAGE}');
+  }, true);
+})();`;
+
+/**
+ * The Workshop item page's subscribe control reads "Subscribe", but in RIMU a
+ * click on it downloads the mod with SteamCMD instead of subscribing to it in
+ * Steam, so the label says what the click does.
+ *
+ * Steam renders the control as
+ *   <a id="SubscribeItemBtn" onclick="SubscribeItem( 'id', '294100' )">
+ *     <div id="SubscribeItemOptionAdd" class="subscribeOption subscribe selected">
+ *       Subscribe
+ *     </div>
+ *     <div id="SubscribeItemOptionSubscribed" class="subscribeOption subscribed">
+ *       Subscribed
+ *     </div>
+ *   </a>
+ * so only the add option is renamed; the Subscribed state keeps its own label.
+ *
+ * CSS cannot rewrite text, so the original label is collapsed to zero size and
+ * a generated one is drawn in its place at the size the page uses (15px, the
+ * same colour and weight it inherits). Inserted through
+ * `webContents.insertCSS` for the same reason as the rules below: the label is
+ * worth changing on community pages too, and those block injected scripts.
+ *
+ * The generated label is placed over the whole button and centered in it,
+ * rather than left to flow where Steam's own text sat: Steam sizes that box for
+ * the widest state ("Unsubscribe") and offsets it with uneven padding, so a
+ * differently sized word would drift off the button's center. It is scoped to
+ * the `selected` state so nothing is drawn once the control reads Subscribed.
+ *
+ * Steam renders its pages in English for the app's own pages, so the label is
+ * not localized.
+ */
+export const WORKSHOP_SUBSCRIBE_LABEL_CSS =
+  '#SubscribeItemOptionAdd, #SubscribeItemBtn .subscribeOption.subscribe ' +
+  '{font-size:0 !important}' +
+  '#SubscribeItemBtn{position:relative !important}' +
+  '#SubscribeItemOptionAdd.selected::after, ' +
+  '#SubscribeItemBtn .subscribeOption.subscribe.selected::after ' +
+  "{content:'Download';position:absolute;left:0;right:0;top:0;bottom:0;" +
+  'display:flex;align-items:center;justify-content:center;' +
+  'font-size:15px;font-weight:400;color:inherit}';
+
+/**
+ * Steam's own pages carry an "Install Steam" call to action: the green button
+ * in the store header (`#header_installsteam_btn`) and the header link on
+ * community pages, which used to be `a.global_action_link` and is now a plain
+ * anchor with generated classes. RIMU is already what installs Workshop
+ * content here, so the button only ever sends the user to the store's
+ * download page.
+ *
+ * This goes in through `webContents.insertCSS`: community pages serve a
+ * nonce-based CSP without `unsafe-eval`, so an injected script would never run
+ * there, while CSS inserted by the browser is not subject to the page's CSP.
+ *
+ * The exact-href rule is the current community header link. The `?snr=` calls
+ * in Steam's own navigation are deliberately left alone, so its "About" menu
+ * entries stay where they are.
+ */
+export const INSTALL_STEAM_HIDE_CSS =
+  '.header_installsteam_btn, #header_installsteam_btn, #installSteamButton, ' +
+  'a[href="https://store.steampowered.com/about/"], ' +
+  'a[href="https://store.steampowered.com/about"] ' +
+  '{display:none !important}';
+
+/**
+ * The game's DLC on the Steam store, and the package each one installs into
+ * `<game>/Data`. A Workshop item's DLC sidebar names its requirements only by
+ * store page, so the app id is the one thing both sides share.
+ */
+export const DLC_STORE_APP_IDS: Readonly<Record<string, string>> = {
+  '1149640': 'ludeon.rimworld.royalty',
+  '1392840': 'ludeon.rimworld.ideology',
+  '1826140': 'ludeon.rimworld.biotech',
+  '2380740': 'ludeon.rimworld.anomaly',
+  '3022790': 'ludeon.rimworld.odyssey',
+};
+
+/**
+ * Marks each DLC a Workshop item requires as installed or missing, on Steam's
+ * purple "You need DLC to use this item" bar. A mod that needs a DLC fails to
+ * load without it, and the bar never said which ones or whether they were here.
+ *
+ * A DLC counts as enabled when it is both in the game's Data folder and in the
+ * active instance's ModsConfig.xml: a DLC that is installed but switched off
+ * cannot satisfy the mod, so it must not read as present.
+ *
+ * The marks are elements rather than CSS content because one bar can list
+ * several DLCs, which a single generated label cannot follow. The names are
+ * taken from the page's own sidebar list, so they read as Steam writes them,
+ * and a DLC missing from the map above (one released after this build) is left
+ * out rather than marked wrongly.
+ */
+export function buildRequiredDlcScript(
+  enabledPackageIds: readonly string[]
+): string {
+  const enabled = enabledPackageIds.map((id) => id.trim().toLowerCase());
+  return `(() => {
+  const enabled = new Set(${JSON.stringify(enabled)});
+  const appIds = ${JSON.stringify(DLC_STORE_APP_IDS)};
+  const bar = document.querySelector('.game_area_required_dlc');
+  if (!bar || bar.querySelector('.rimu-dlc-status')) return;
+  const marks = [];
+  document.querySelectorAll('.requiredDLCItem').forEach((item) => {
+    const link = item.querySelector('a[href*="/app/"]');
+    const match = link
+      ? (link.getAttribute('href') || '').match(/\\/app\\/(\\d+)/)
+      : null;
+    if (!match || !appIds[match[1]]) return;
+    const name = (item.textContent || '').replace(/\\s+/g, ' ').trim();
+    if (!name) return;
+    marks.push({ name: name, ok: enabled.has(appIds[match[1]]) });
+  });
+  if (!marks.length) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'rimu-dlc-status';
+  marks.forEach((mark) => {
+    const span = document.createElement('span');
+    span.className =
+      'rimu-dlc-mark ' + (mark.ok ? 'rimu-dlc-ok' : 'rimu-dlc-missing');
+    span.textContent = mark.name + (mark.ok ? ' ✓' : ' ✗');
+    wrap.appendChild(span);
+  });
+  bar.appendChild(wrap);
+})();`;
+}
+
+/** Styling for the marks the script above adds: green here, red missing. */
+export const REQUIRED_DLC_STATUS_CSS =
+  '.rimu-dlc-status{display:block;margin-top:4px;font-size:12px;font-weight:700}' +
+  '.rimu-dlc-mark{display:inline-block;margin-right:14px}' +
+  '.rimu-dlc-ok{color:#a4d007}' +
+  '.rimu-dlc-missing{color:#ff8a80}';

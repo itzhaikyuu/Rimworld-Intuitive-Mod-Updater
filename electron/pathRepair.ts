@@ -2,20 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
- * Instances created by `migrateSingleInstallToInstance` say so in their
- * description. Older builds used the same wording, so this still finds users
- * who migrated before custom scenarios were copied.
- */
-export function isMigratedInstanceDescription(
-  description: string | undefined
-): boolean {
-  return (description ?? '')
-    .trim()
-    .toLowerCase()
-    .startsWith('migrated from single-install');
-}
-
-/**
  * The `<instanceRoot>/SaveData` folder for an instance, derived from its
  * ModsConfig path. Instances without one fall back to the Mods folder layout
  * the provisioner creates (`<instanceRoot>/Mods`).

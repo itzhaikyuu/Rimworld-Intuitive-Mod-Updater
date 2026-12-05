@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { FcpRateLimitInfo } from '../components/FcpGitView';
 import type {
+  CollabHistoryResult,
   FcpAvailableMod,
   FcpCheckUpdatesResult,
   FcpGitStreamEvent,
@@ -12,6 +13,8 @@ export interface CollabProjectApi {
   shortCode: 'FCP' | 'ESCP';
   getRepos: () => Promise<FcpReposResult>;
   checkUpdates: (repos?: string[]) => Promise<FcpCheckUpdatesResult>;
+  /** Recent commits for one repo; the view calls it when a changelog opens. */
+  getHistory?: (repo: string) => Promise<CollabHistoryResult>;
   runGitAction?: (
     action: 'install' | 'update' | 'update-all' | 'migrate',
     repo?: string
@@ -33,6 +36,8 @@ export function useCollabProject(
   const [checkingRepos, setCheckingRepos] = useState<string[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
   const [runningJob, setRunningJob] = useState<string | null>(null);
+  const [history, setHistory] = useState<Record<string, CollabHistoryResult>>({});
+  const [historyLoading, setHistoryLoading] = useState<string[]>([]);
 
   const esRef = useRef<EventSource | null>(null);
   const ipcUnsubRef = useRef<(() => void) | null>(null);
@@ -166,6 +171,8 @@ export function useCollabProject(
             unsub();
             ipcUnsubRef.current = null;
             setRunningJob(null);
+            // Commits changed on disk; an open changelog refetches.
+            setHistory({});
             void loadReposAndCheck(true);
             void onAfterMutate();
           }
@@ -222,6 +229,7 @@ export function useCollabProject(
         es.close();
         esRef.current = null;
         setRunningJob(null);
+        setHistory({});
         void loadReposAndCheck(true);
         void onAfterMutate();
       });
@@ -248,6 +256,32 @@ export function useCollabProject(
     ipcUnsubRef.current?.();
   }, []);
 
+  // One fetch per repo: the view asks again only for a repo without an entry.
+  const loadHistory = useCallback(
+    async (repo: string) => {
+      if (!api.getHistory) return;
+      setHistoryLoading((prev) =>
+        prev.includes(repo) ? prev : [...prev, repo]
+      );
+      try {
+        const result = await api.getHistory(repo);
+        setHistory((prev) => ({ ...prev, [repo]: result }));
+      } catch (err) {
+        setHistory((prev) => ({
+          ...prev,
+          [repo]: {
+            source: 'github',
+            commits: [],
+            error: (err as Error).message,
+          },
+        }));
+      } finally {
+        setHistoryLoading((prev) => prev.filter((name) => name !== repo));
+      }
+    },
+    [api]
+  );
+
   const clearLogs = useCallback(() => setLogs([]), []);
 
   return {
@@ -259,9 +293,12 @@ export function useCollabProject(
     checkingRepos,
     logs,
     runningJob,
+    history,
+    historyLoading,
     checkUpdates,
     loadReposAndCheck,
     runGitAction,
+    loadHistory,
     clearLogs,
     cleanup,
   };

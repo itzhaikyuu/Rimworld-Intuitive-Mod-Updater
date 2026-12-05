@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  BrowserTabEventPayload,
   ConfigUpdatePatch,
   FcpGitStreamEvent,
   SteamCmdDownloadProgressEvent,
@@ -76,6 +77,58 @@ const electronAPI: ElectronAPI = {
   checkSteamStatus: () => ipcRenderer.invoke('steam:status'),
 
   getSteamCmdStatus: () => ipcRenderer.invoke('steamcmd:status'),
+  onBrowserOpenTab: (cb: (url: string) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, url: string) =>
+      cb(url);
+    ipcRenderer.on('browser:open-tab', listener);
+    return () => ipcRenderer.removeListener('browser:open-tab', listener);
+  },
+
+  // Steam pages are Chromium views owned by the main process.
+  createBrowserTab: (params: { tabId: string; url: string }) =>
+    ipcRenderer.invoke('browser:create', params),
+  closeBrowserTab: (tabId: string) =>
+    ipcRenderer.invoke('browser:close', tabId),
+  setActiveBrowserTab: (tabId: string) =>
+    ipcRenderer.invoke('browser:activate', tabId),
+  setBrowserBounds: (bounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }) => ipcRenderer.invoke('browser:bounds', bounds),
+  navigateBrowserTab: (params: { tabId: string; url: string }) =>
+    ipcRenderer.invoke('browser:navigate', params),
+  browserGoBack: (tabId: string) =>
+    ipcRenderer.invoke('browser:back', tabId),
+  browserGoForward: (tabId: string) =>
+    ipcRenderer.invoke('browser:forward', tabId),
+  browserReload: (tabId: string) =>
+    ipcRenderer.invoke('browser:reload', tabId),
+  browserStop: (tabId: string) =>
+    ipcRenderer.invoke('browser:stop', tabId),
+  onBrowserTabEvent: (cb: (event: BrowserTabEventPayload) => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: BrowserTabEventPayload
+    ) => cb(payload);
+    ipcRenderer.on('browser:event', listener);
+    return () => ipcRenderer.removeListener('browser:event', listener);
+  },
+  onBrowserRelayout: (cb: () => void) => {
+    const listener = () => cb();
+    ipcRenderer.on('browser:relayout', listener);
+    return () => ipcRenderer.removeListener('browser:relayout', listener);
+  },
+  setBrowserPageScale: (scale: number) =>
+    ipcRenderer.invoke('browser:pageScale', scale),
+  onBrowserPageScale: (cb: (scale: number) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, scale: number) =>
+      cb(scale);
+    ipcRenderer.on('browser:page-scale', listener);
+    return () => ipcRenderer.removeListener('browser:page-scale', listener);
+  },
+
   startSteamCmdAutoSetup: () => ipcRenderer.invoke('steamcmd:autoSetup'),
   onSteamCmdSetupEvent: (cb: (event: SteamCmdSetupEvent) => void) => {
     const listener = (
@@ -88,6 +141,8 @@ const electronAPI: ElectronAPI = {
 
   downloadWorkshopMod: (params) =>
     ipcRenderer.invoke('steamcmd:downloadMod', params),
+  downloadWorkshopBatch: (params) =>
+    ipcRenderer.invoke('steamcmd:downloadBatch', params),
   onSteamCmdDownloadProgress: (
     cb: (event: SteamCmdDownloadProgressEvent) => void
   ) => {
@@ -173,6 +228,8 @@ const electronAPI: ElectronAPI = {
   getFcpRepos: () => ipcRenderer.invoke('fcp:getRepos'),
   checkFcpUpdates: (repos?: string[]) =>
     ipcRenderer.invoke('fcp:checkUpdates', repos),
+  getFcpHistory: (repo: string) =>
+    ipcRenderer.invoke('fcp:getHistory', repo),
   runFcpGitAction: (action, repo) =>
     ipcRenderer.invoke('fcp:runGitAction', { action, repo }),
   onFcpGitEvent: (cb: (event: FcpGitStreamEvent) => void) => {
@@ -187,6 +244,8 @@ const electronAPI: ElectronAPI = {
   getEscpRepos: () => ipcRenderer.invoke('escp:getRepos'),
   checkEscpUpdates: (repos?: string[]) =>
     ipcRenderer.invoke('escp:checkUpdates', repos),
+  getEscpHistory: (repo: string) =>
+    ipcRenderer.invoke('escp:getHistory', repo),
   runEscpGitAction: (action, repo) =>
     ipcRenderer.invoke('escp:runGitAction', { action, repo }),
   onEscpGitEvent: (cb: (event: FcpGitStreamEvent) => void) => {
@@ -230,6 +289,19 @@ const electronAPI: ElectronAPI = {
   openInstanceBackupsFolder: () =>
     ipcRenderer.invoke('instances:openBackups'),
   readGameLog: () => ipcRenderer.invoke('logs:readGameLog'),
+
+  // Undo for a mod update, plus the mod list a colony save was played with.
+  listModBackups: () => ipcRenderer.invoke('modBackups:list'),
+  restoreModBackup: (backupName: string) =>
+    ipcRenderer.invoke('modBackups:restore', backupName),
+  listSaves: () => ipcRenderer.invoke('saves:list'),
+  compareSave: (saveName: string) =>
+    ipcRenderer.invoke('saves:compare', saveName),
+  applySaveModList: (packageIds: string[]) =>
+    ipcRenderer.invoke('saves:applyList', packageIds),
+  checkLoadOrder: () => ipcRenderer.invoke('mods:checkLoadOrder'),
+  quarantineOrphanConfigs: (input: { configDir: string; files: string[] }) =>
+    ipcRenderer.invoke('configs:quarantineOrphans', input),
   detectRimSort: () => ipcRenderer.invoke('rimsort:detect'),
   closeRimSort: () => ipcRenderer.invoke('rimsort:close'),
   launchRimSort: (executablePath?: string | null) =>
