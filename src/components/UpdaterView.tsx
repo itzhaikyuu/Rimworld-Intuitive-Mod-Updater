@@ -3,7 +3,6 @@ import {
   ArrowDownUp,
   CheckCircle2,
   FolderOpen,
-  ListChecks,
   Lock,
   RefreshCw,
   Search,
@@ -19,7 +18,6 @@ import { readUiPrefs, writeUiPrefs } from '../utils/uiPrefs';
 import { desktopApi } from '../utils/desktopApi';
 import { ModContextMenu, ModContextTarget } from './ModContextMenu';
 import { RestoreModModal } from './RestoreModModal';
-import { LoadOrderCheckModal } from './LoadOrderCheckModal';
 
 interface UpdaterViewProps {
   mods: UpdaterMod[];
@@ -99,7 +97,6 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
     folder: string;
     name: string;
   } | null>(null);
-  const [loadOrderOpen, setLoadOrderOpen] = useState(false);
 
   useEffect(() => {
     writeUiPrefs({ updaterSortKey: sortKey, updaterSortAsc: sortAsc });
@@ -322,19 +319,6 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
             {selectedIds.length > 0 && (
               <span className="tabular-nums">({selectedIds.length})</span>
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setLoadOrderOpen(true)}
-            title={t(
-              'updater.checkLoadOrderHint',
-              'Find missing or switched-off dependencies, incompatible mods and version mismatches'
-            )}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12.5px] font-medium text-[var(--text-secondary)] whitespace-nowrap transition-colors"
-          >
-            <ListChecks className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-            {t('updater.checkLoadOrder', 'Check list')}
           </button>
 
           <button
@@ -775,11 +759,6 @@ export const UpdaterView: React.FC<UpdaterViewProps> = ({
           setRestoreTarget(null);
           onReset();
         }}
-      />
-
-      <LoadOrderCheckModal
-        isOpen={loadOrderOpen}
-        onClose={() => setLoadOrderOpen(false)}
       />
     </div>
   );

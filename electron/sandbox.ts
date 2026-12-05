@@ -40,6 +40,8 @@ const READ_ONLY_CHANNELS = new Set<string>([
   'mods:activeModIds',
   'mods:parseAbout',
   'mods:sortLoadOrder',
+  // Reads About.xml and ModsConfig.xml; the check changes nothing.
+  'mods:checkLoadOrder',
   'instances:list',
   'instances:listMods',
   'instances:scenariosRestored',

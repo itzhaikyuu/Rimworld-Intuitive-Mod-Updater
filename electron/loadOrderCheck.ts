@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { parseAboutXml } from './aboutParse';
-import { listActiveModIds } from './modsConfigXml';
+import { listActiveModIds, listKnownExpansions } from './modsConfigXml';
 
 /**
  * Load-order problems that RimWorld only reports in-game, if at all.
@@ -196,6 +196,8 @@ export function checkLoadOrder(input: LoadOrderCheckInput): LoadOrderViolation[]
 export async function checkLoadOrderFromDisk(params: {
   modsFolderPath: string;
   modsConfigPath: string;
+  /** Game install folder. Its `Data` folder holds Core and the DLCs. */
+  gameFolderPath?: string;
   gameLine?: string;
 }): Promise<LoadOrderViolation[]> {
   const { modsFolderPath, modsConfigPath } = params;
@@ -205,6 +207,16 @@ export async function checkLoadOrderFromDisk(params: {
   } catch {
     return [];
   }
+
+  let configXml = '';
+  try {
+    configXml = await fsp.readFile(modsConfigPath, 'utf-8');
+  } catch {
+    configXml = '';
+  }
+  const active = listActiveModIds(configXml);
+  const activeSet = new Set(active);
+  const expansions = new Set(listKnownExpansions(configXml));
 
   const mods: LoadOrderCheckMod[] = [];
   for (const entry of entries) {
@@ -232,15 +244,54 @@ export async function checkLoadOrderFromDisk(params: {
     });
   }
 
-  let active: string[] = [];
-  try {
-    active = listActiveModIds(await fsp.readFile(modsConfigPath, 'utf-8'));
-  } catch {
-    active = [];
-  }
-  const activeSet = new Set(active);
   for (const mod of mods) {
     mod.enabled = activeSet.has(normalizeId(mod.packageId));
+  }
+
+  // Core and the DLCs are packages too, but they sit in `<game>/Data`, not in
+  // the Mods folder. Without them every mod that requires an expansion reads
+  // as having a missing dependency on an install that owns it.
+  if (params.gameFolderPath) {
+    let dataEntries: fs.Dirent[] = [];
+    try {
+      dataEntries = await fsp.readdir(path.join(params.gameFolderPath, 'Data'), {
+        withFileTypes: true,
+      });
+    } catch {
+      dataEntries = [];
+    }
+    for (const entry of dataEntries) {
+      if (!entry.isDirectory()) continue;
+      const dataFolder = `Data/${entry.name}`;
+      const aboutPath = path.join(
+        params.gameFolderPath,
+        'Data',
+        entry.name,
+        'About',
+        'About.xml'
+      );
+      let xml: string;
+      try {
+        xml = await fsp.readFile(aboutPath, 'utf-8');
+      } catch {
+        continue;
+      }
+      const parsed = parseAboutXml(xml, entry.name);
+      if (!parsed.declaresPackageId) continue;
+      const id = normalizeId(parsed.packageId);
+      mods.push({
+        packageId: parsed.packageId,
+        name: parsed.name,
+        folder: dataFolder,
+        // Core always loads; a DLC loads when it is a known expansion or is
+        // listed in the active mods.
+        enabled:
+          id === 'ludeon.rimworld' || expansions.has(id) || activeSet.has(id),
+        dependencies: parsed.dependencies.map((dep) => dep.packageId),
+        supportedVersions: parsed.supportedVersions,
+        incompatibleWith: parsed.incompatibleWith,
+      });
+    }
   }
 
   return checkLoadOrder({ mods, active, gameLine: params.gameLine });

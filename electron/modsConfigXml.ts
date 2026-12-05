@@ -81,6 +81,21 @@ export function listActiveModIds(xml: string): string[] {
 }
 
 /**
+ * DLC package ids the player owns, from `<knownExpansions>`.
+ *
+ * The DLCs themselves live in the game's `Data` folder rather than `Mods`, so
+ * a dependency check has to know about them or every mod that requires an
+ * expansion reports it as missing.
+ */
+export function listKnownExpansions(xml: string): string[] {
+  const block = xml.match(/<knownExpansions>([\s\S]*?)<\/knownExpansions>/i);
+  if (!block) return [];
+  return [...block[1].matchAll(/<li>([\s\S]*?)<\/li>/gi)].map((m) =>
+    m[1].trim().toLowerCase()
+  );
+}
+
+/**
  * Drops enabled mods that no longer exist on disk. RimWorld only loads mods
  * present in its Mods folder, so a stale entry otherwise keeps a deleted mod
  * alive whenever a leftover copy of it still sits in the game folder.

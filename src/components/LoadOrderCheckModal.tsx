@@ -74,7 +74,17 @@ export const LoadOrderCheckModal: React.FC<LoadOrderCheckModalProps> = ({
     setLoading(true);
     setError(null);
     try {
-      setViolations(await api.checkLoadOrder());
+      const result = await api.checkLoadOrder();
+      // A refused or failed call answers with an object, not a list. Without
+      // this the render threw on `.filter` and blanked the whole window.
+      if (!Array.isArray(result)) {
+        setError(
+          (result as { error?: string } | null)?.error ??
+            t('loadOrderCheck.failed', 'Could not check the load order.')
+        );
+        return;
+      }
+      setViolations(result);
     } catch (err) {
       setError(
         (err as Error).message ||

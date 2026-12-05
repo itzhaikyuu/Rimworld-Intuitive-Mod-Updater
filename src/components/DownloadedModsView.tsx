@@ -6,6 +6,7 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
+  ListChecks,
   ListOrdered,
   PanelRight,
   Power,
@@ -16,6 +17,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { DownloadedMod } from '../types/mods';
+import { LoadOrderCheckModal } from './LoadOrderCheckModal';
 import { ModContextMenu, ModContextTarget } from './ModContextMenu';
 import { RestoreModModal } from './RestoreModModal';
 import { useTranslation } from '../i18n';
@@ -82,6 +84,7 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ModContextTarget | null>(null);
+  const [loadOrderOpen, setLoadOrderOpen] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<{
     folder: string;
     name: string;
@@ -379,6 +382,21 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
               aria-hidden="true"
             />
             {t('downloaded.sortLoadOrder', 'Sort Load Order')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setLoadOrderOpen(true)}
+            title={t(
+              'updater.checkLoadOrderHint',
+              'Find missing or switched-off dependencies, incompatible mods and version mismatches'
+            )}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[12px] font-medium bg-[var(--bg-surface-elevated)] border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0"
+          >
+            <ListChecks
+              className="w-3.5 h-3.5 text-[var(--accent)]"
+              aria-hidden="true"
+            />
+            {t('updater.checkLoadOrder', 'Check list')}
           </button>
           <button
             type="button"
@@ -908,6 +926,11 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
           const mod = mods.find((entry) => entry.folder === folder);
           setRestoreTarget({ folder, name: mod?.name ?? folder });
         }}
+      />
+
+      <LoadOrderCheckModal
+        isOpen={loadOrderOpen}
+        onClose={() => setLoadOrderOpen(false)}
       />
 
       <RestoreModModal

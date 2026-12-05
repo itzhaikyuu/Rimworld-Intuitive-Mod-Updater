@@ -1778,12 +1778,15 @@ function registerIpcHandlers(): void {
   ipcHandle('mods:checkLoadOrder', async () => {
     const effective = await resolveEffectivePaths();
     const cfg = await readConfig();
+    const exePath = resolveRimWorldExePath(cfg.rimWorldExePath);
     return checkLoadOrderFromDisk({
       modsFolderPath: effective.modsFolderPath,
       modsConfigPath: effective.modsConfigPath,
+      // Core and the DLCs live beside the executable, not in the Mods folder.
+      gameFolderPath: exePath ? path.dirname(exePath) : undefined,
       gameLine: readInstalledGameVersion({
         modsFolderPath: effective.modsFolderPath,
-        rimWorldExePath: resolveRimWorldExePath(cfg.rimWorldExePath),
+        rimWorldExePath: exePath,
       }),
     });
   });
