@@ -12,6 +12,7 @@
     "instance": "Instance",
     "play": "Play",
     "mainNavigation": "Main navigation",
+    "reorderHint": "Drag to reorder. Alt with the arrow keys moves a focused tab.",
     "openSettings": "Open settings",
     "viewQueueCount": "View Queue ({{count}})",
     "activeCount": "{{count}} active"

@@ -1,7 +1,13 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { ListOrdered, Play, Settings } from 'lucide-react';
 import { MainTab } from '../types/mods';
 import { useTranslation } from '../i18n';
+import { readUiPrefs, writeUiPrefs } from '../utils/uiPrefs';
+import {
+  moveNavItem,
+  orderNavItems,
+  sanitizeNavOrder,
+} from '../utils/navOrder';
 
 interface TopNavProps {
   activeTab: MainTab;
@@ -52,7 +58,8 @@ export function useNavItems(instanceMode: boolean, showCollabProjects: boolean) 
     escp: t('nav.escp'),
     instances: t('nav.instances'),
   };
-  return navItemsFor(instanceMode, showCollabProjects, labelMap);
+  const items = navItemsFor(instanceMode, showCollabProjects, labelMap);
+  return orderNavItems(items, readUiPrefs().navOrder);
 }
 
 export const TopNav: React.FC<TopNavProps> = ({
@@ -70,6 +77,23 @@ export const TopNav: React.FC<TopNavProps> = ({
 }) => {
   const { t } = useTranslation();
   const navItems = useNavItems(instanceMode, showCollabProjects);
+  // Dropping a tab rewrites this; the stored prefs are the source of truth on
+  // the next start.
+  const [dragId, setDragId] = useState<MainTab | null>(null);
+  const [order, setOrder] = useState<MainTab[]>(() =>
+    sanitizeNavOrder(readUiPrefs().navOrder)
+  );
+  const orderedItems = useMemo(
+    () => orderNavItems(navItems, order),
+    [navItems, order]
+  );
+
+  const saveOrder = (visibleIds: MainTab[], id: MainTab, targetIndex: number) => {
+    const next = moveNavItem(visibleIds, order, id, targetIndex);
+    setOrder(next);
+    writeUiPrefs({ navOrder: next });
+  };
+
   return (
     <header className="flex items-center justify-between gap-4 lg:gap-8 px-4 lg:px-6 h-14 bg-[var(--bg-topbar)] border-b border-[var(--border-subtle)] shrink-0">
       {/* Zone 1: Play button (brand logo lives inside it) */}
@@ -108,14 +132,54 @@ export const TopNav: React.FC<TopNavProps> = ({
         aria-label={t('nav.mainNavigation', 'Main navigation')}
         className="flex items-center gap-1 sm:gap-5 h-full overflow-x-auto no-scrollbar"
       >
-        {navItems.map((item) => {
+        {orderedItems.map((item, index) => {
           const isActive = activeTab === item.id;
+          const visibleIds = orderedItems.map((entry) => entry.id);
+          const move = (delta: number) => {
+            saveOrder(visibleIds, item.id, index + delta);
+            onSelectTab(item.id);
+          };
           return (
             <button
               key={item.id}
               type="button"
+              draggable
               onClick={() => onSelectTab(item.id)}
-              className={`relative h-full px-2.5 flex items-center text-[13.5px] font-medium whitespace-nowrap shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              onDragStart={(event) => {
+                setDragId(item.id);
+                event.dataTransfer.effectAllowed = 'move';
+                // Firefox only starts a drag with data set.
+                event.dataTransfer.setData('text/plain', item.id);
+              }}
+              onDragOver={(event) => {
+                if (!dragId || dragId === item.id) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                saveOrder(visibleIds, dragId, index);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragId(null);
+              }}
+              onDragEnd={() => setDragId(null)}
+              onKeyDown={(event) => {
+                // Drag alone is not usable without a mouse.
+                if (!event.altKey) return;
+                if (event.key === 'ArrowLeft') {
+                  event.preventDefault();
+                  move(-1);
+                } else if (event.key === 'ArrowRight') {
+                  event.preventDefault();
+                  move(1);
+                }
+              }}
+              title={t(
+                'nav.reorderHint',
+                'Drag to reorder. Alt with the arrow keys moves a focused tab.'
+              )}
+              className={`relative h-full px-2.5 flex items-center text-[13.5px] font-medium whitespace-nowrap shrink-0 cursor-grab transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                dragId === item.id ? 'opacity-60 cursor-grabbing' : ''
+              } ${
                 isActive
                   ? 'text-[var(--text-heading)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'

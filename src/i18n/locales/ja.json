@@ -12,6 +12,7 @@
     "instance": "インスタンス",
     "play": "プレイ",
     "mainNavigation": "メインナビゲーション",
+    "reorderHint": "ドラッグで並べ替え。Alt キーと矢印キーでフォーカス中のタブを移動できます。",
     "openSettings": "設定を開く",
     "viewQueueCount": "キューを表示（{{count}}）",
     "activeCount": "{{count}} 件実行中"

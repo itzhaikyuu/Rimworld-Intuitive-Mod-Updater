@@ -1,6 +1,7 @@
 import { isThemeId } from '../types/mods';
 import type { MainTab, ThemeId } from '../types/mods';
 import { INSTALLED_SORT_FIELDS, type InstalledSortKey } from './sortInstalledMods';
+import { DEFAULT_NAV_ORDER, sanitizeNavOrder } from './navOrder';
 
 export type UpdaterSortKey =
   | 'folder'
@@ -27,6 +28,8 @@ export type AppearanceLayout = 'top' | 'sidebar' | 'rail';
 export interface UiPrefs {
   /** Last main navigation tab the user was on. */
   mainTab: MainTab;
+  /** Left-to-right order of the main tabs, as dragged by the user. */
+  navOrder: MainTab[];
   updaterSortKey: UpdaterSortKey;
   updaterSortAsc: boolean;
   updaterStatusFilter: UpdaterStatusFilter;
@@ -80,6 +83,7 @@ const APPEARANCE_LAYOUTS: AppearanceLayout[] = ['top', 'sidebar', 'rail'];
 
 export const DEFAULT_UI_PREFS: UiPrefs = {
   mainTab: 'updater',
+  navOrder: DEFAULT_NAV_ORDER,
   updaterSortKey: 'modName',
   updaterSortAsc: true,
   updaterStatusFilter: 'all',
@@ -158,6 +162,7 @@ export function sanitizeUiPrefs(raw: unknown): UiPrefs {
   const record = raw as Record<string, unknown>;
   return {
     mainTab: pick(record.mainTab, MAIN_TABS, DEFAULT_UI_PREFS.mainTab),
+    navOrder: sanitizeNavOrder(record.navOrder),
     updaterSortKey: pick(
       record.updaterSortKey,
       UPDATER_SORT_KEYS,

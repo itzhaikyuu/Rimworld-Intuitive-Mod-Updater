@@ -12,6 +12,7 @@
     "instance": "Instanz",
     "play": "Spielen",
     "mainNavigation": "Hauptnavigation",
+    "reorderHint": "Ziehen zum Sortieren. Alt mit den Pfeiltasten verschiebt den fokussierten Tab.",
     "openSettings": "Einstellungen öffnen",
     "viewQueueCount": "Warteschlange ({{count}})",
     "activeCount": "{{count}} aktiv"

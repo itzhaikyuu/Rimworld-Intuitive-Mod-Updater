@@ -12,6 +12,7 @@
     "instance": "实例",
     "play": "开始游戏",
     "mainNavigation": "主导航",
+    "reorderHint": "拖动可重新排序。按住 Alt 加左右方向键可移动当前标签页。",
     "openSettings": "打开设置",
     "viewQueueCount": "查看队列（{{count}}）",
     "activeCount": "{{count}} 个进行中"

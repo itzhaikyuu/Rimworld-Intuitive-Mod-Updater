@@ -12,6 +12,7 @@
     "instance": "Instancia",
     "play": "Jugar",
     "mainNavigation": "Navegación principal",
+    "reorderHint": "Arrastra para reordenar. Alt con las flechas mueve la pestaña enfocada.",
     "openSettings": "Abrir ajustes",
     "viewQueueCount": "Ver cola ({{count}})",
     "activeCount": "{{count}} activos"

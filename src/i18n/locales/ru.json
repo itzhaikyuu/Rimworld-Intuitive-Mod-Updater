@@ -12,6 +12,7 @@
     "instance": "Профиль",
     "play": "Играть",
     "mainNavigation": "Основная навигация",
+    "reorderHint": "Перетащите, чтобы изменить порядок. Alt со стрелками перемещает выбранную вкладку.",
     "openSettings": "Открыть настройки",
     "viewQueueCount": "Очередь ({{count}})",
     "activeCount": "активных: {{count}}"
