@@ -1,13 +1,13 @@
 /**
  * Keeps the window's own buttons in the app's colors.
  *
- * Windows and Linux draw the minimize/maximize/close buttons over the app
- * itself, so the strip they sit on is part of the UI and has to follow the
- * theme. The colors are read from the same CSS variables the top bar uses:
- * whatever the user picked (preset, light, or a custom palette) is what the
- * window shows.
+ * Windows draws the minimize/maximize/close buttons over the app itself, so
+ * the strip they sit on is part of the UI and has to follow the theme. The
+ * colors are read from the same CSS variables the top bar uses: whatever the
+ * user picked (preset, light, or a custom palette) is what the window shows.
  *
- * On macOS the window keeps its native title bar and this does nothing.
+ * RIMU ships Windows builds; anywhere else the window keeps its native bar and
+ * this does nothing.
  */
 
 const HEX = /^#[0-9a-f]{6}$/i;

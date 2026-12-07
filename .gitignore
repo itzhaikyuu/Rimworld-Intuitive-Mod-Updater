@@ -13,6 +13,25 @@ dist-electron/
 # Local machine state, may contain a GitHub token.
 data/config.json
 
+# Anything an installer, a package run or an editor leaves behind.
+*.exe
+*.msi
+*.blockmap
+latest.yml
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.tmp
+*.bak
+
+# Chat attachments and other scratch folders that sit inside the project.
+.cloud-attachments/
+data/logs/
+
+# A template is worth committing; real env files never are.
+!.env.example
+
 # e2e harness build output
 scripts/e2e/.build/
 

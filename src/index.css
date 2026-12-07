@@ -102,9 +102,9 @@ main,
   animation: rimuAttention 2.6s ease-in-out infinite;
 }
 
-/* The window buttons are drawn over the app on Windows and Linux. The top bar
-   becomes the strip they sit on, so it is the drag handle and keeps its own
-   controls clear of them. */
+/* The window buttons are drawn over the app on Windows. The top bar becomes
+   the strip they sit on, so it is the drag handle and keeps its own controls
+   clear of them. */
 [data-titlebar="overlay"] .rimu-topbar {
   -webkit-app-region: drag;
   padding-right: 152px;

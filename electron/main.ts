@@ -425,9 +425,10 @@ function createMainWindow(): BrowserWindow {
     title: 'RimWorld Mod Updater',
     icon: resolveAppIconPath(),
     autoHideMenuBar: true,
-    // On Windows and Linux the window buttons are drawn over the app's own
-    // top bar, so the strip above the UI carries the theme's color instead of
-    // the system's grey. The renderer recolors it whenever the theme changes.
+    // On Windows the window buttons are drawn over the app's own top bar, so
+    // the strip above the UI carries the theme's color instead of the system's
+    // grey. The renderer recolors it whenever the theme changes. RIMU ships
+    // Windows builds; the macOS branch keeps its native bar.
     ...(process.platform === 'darwin'
       ? {}
       : {
