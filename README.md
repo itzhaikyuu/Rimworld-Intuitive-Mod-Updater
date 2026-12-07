@@ -20,19 +20,35 @@ Windows only for now. SteamCMD is fetched automatically on first run if it isn't
 
 Updater: every installed mod, with real Workshop changes and version warnings.
 
-![Updater](docs/screenshots/01-updater.png)
+![Updater](docs/screenshots/2.4.0/01-updater.png)
+
+Installed Mods: the load order, with sorting, search, undo and a check for mods that fight each other.
+
+![Installed Mods](docs/screenshots/2.4.0/02-installed-mods.png)
 
 Instances: each setup owns its Mods folder, load order and saves.
 
-![Instances](docs/screenshots/03-instances.png)
+![Instances](docs/screenshots/2.4.0/04-instances.png)
+
+Shared modpacks: packs other players publish on GitHub, installed in one click.
+
+![Shared modpacks](docs/screenshots/2.4.0/05-shared-modpacks.png)
+
+Git: clone and update the FCP and ESCP collaboration repos without leaving the app.
+
+![Git projects](docs/screenshots/2.4.0/06-git.png)
+
+Textures: convert PNG textures to DDS so the game stops decoding them at startup.
+
+![Texture optimizer](docs/screenshots/2.4.0/03-textures.png)
+
+Texture conflicts: the same texture shipped by several mods, with the copy that wins and a one-click reorder.
+
+![Texture conflicts](docs/screenshots/2.4.0/08-texture-conflicts.png)
 
 Settings → Downloads controls what happens to a mod once it lands.
 
-![Download settings](docs/screenshots/06-settings.png)
-
-Right-click any mod to open its Workshop page inside RIMU.
-
-![Right-click menu](docs/screenshots/05-right-click.png)
+![Download settings](docs/screenshots/2.4.0/07-settings.png)
 
 ## Features
 
@@ -43,7 +59,9 @@ Right-click any mod to open its Workshop page inside RIMU.
 - **Separate setups** — keep different mod lists as isolated instances, each with its own config and saves, or migrate an existing install into one.
 - **New downloads fit the list** — a freshly downloaded mod is switched on and sorted into the active load order, so it lands where the rules put it instead of at the bottom. Prefer to enable mods yourself? Turn it off in Settings and downloads stay disabled.
 - **Sorts on its own** — RIMU manages instances and load order itself, with no sorting app needed. If you still use RimSort or RimPy, pick it in Settings and RIMU keeps its folders in sync.
-- **Group projects** — clone and update the FCP and ESCP collaboration repos from the app, and see at a glance which of their mods are marked as not recommended.
+- **Group projects** — one Git tab for the FCP and ESCP collaboration repos: clone and update them, and see at a glance which of their mods are marked as not recommended.
+- **Shared modpacks** — browse packs other players published, sort them by votes or date, and install one straight into an instance. Packs carry a description and a thumbnail, and only their author can change or remove them.
+- **Smaller textures, faster loads** — the Texture tab finds every PNG in your mods and converts it to DDS, with a rollback for anything that came out wrong.
 - **Themes** — Dark, Light, Fallout, Skyrim and RimWorld presets, plus a Custom theme where you pick your own accent and background, because a mod manager someone uses every day shouldn't be ugly.
 
 ## Reporting a bug

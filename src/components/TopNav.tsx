@@ -141,7 +141,7 @@ export const TopNav: React.FC<TopNavProps> = ({
       {/* Zone 2: Main Navigation Tabs */}
       <nav
         aria-label={t('nav.mainNavigation', 'Main navigation')}
-        className="flex items-center gap-1 sm:gap-5 h-full overflow-x-auto no-scrollbar"
+        className="flex items-center gap-0.5 sm:gap-3 h-full overflow-x-auto no-scrollbar"
       >
         {orderedItems.map((item, index) => {
           const isActive = activeTab === item.id;
@@ -188,7 +188,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                 'nav.reorderHint',
                 'Drag to reorder. Alt with the arrow keys moves a focused tab.'
               )}
-              className={`relative h-full px-2.5 flex items-center text-[13.5px] font-medium whitespace-nowrap shrink-0 cursor-grab transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              className={`relative h-full px-2 flex items-center text-[13.5px] font-medium whitespace-nowrap shrink-0 cursor-grab transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 dragId === item.id ? 'opacity-60 cursor-grabbing' : ''
               } ${
                 isActive
