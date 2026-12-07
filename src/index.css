@@ -3,8 +3,10 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
+  /* Baseline type before the saved font preference is applied at startup;
+     it matches the default preference (Jakarta) so nothing swaps on launch. */
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Public Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -82,6 +84,79 @@ main,
 .rimu-page-enter {
   animation: rimuFadeSlideIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
+}
+
+/* A slow glow for a control that has something to do, e.g. a list that is not
+   in sorter order yet. Opacity only, so nothing around it moves. */
+@keyframes rimuAttention {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 38%, transparent);
+  }
+}
+
+.rimu-attention {
+  animation: rimuAttention 2.6s ease-in-out infinite;
+}
+
+/* The window buttons are drawn over the app on Windows and Linux. The top bar
+   becomes the strip they sit on, so it is the drag handle and keeps its own
+   controls clear of them. */
+[data-titlebar="overlay"] .rimu-topbar {
+  -webkit-app-region: drag;
+  padding-right: 152px;
+}
+
+[data-titlebar="overlay"] .rimu-topbar button,
+[data-titlebar="overlay"] .rimu-topbar input,
+[data-titlebar="overlay"] .rimu-topbar a {
+  -webkit-app-region: no-drag;
+}
+
+/* Sidebar and rail layouts have no top bar, so a thin strip above them does the
+   dragging and carries the buttons' background. */
+.rimu-titlebar-strip {
+  display: none;
+}
+
+[data-titlebar="overlay"] .rimu-titlebar-strip {
+  display: flex;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  /* Deliberately taller than the window's painted caption area (its own
+     buttons sit in the top of it), so the border under this row is never
+     covered by that area and runs the full width of the window. */
+  height: 44px;
+  z-index: 60;
+  background: var(--bg-topbar);
+  border-bottom: 1px solid var(--border-subtle);
+  align-items: center;
+  padding: 0 152px 0 8px;
+  -webkit-app-region: drag;
+}
+
+/* The window buttons are drawn over the right of this row, so its controls keep
+   clear of them and stay clickable. Everything else drags the window. */
+[data-titlebar="overlay"] .rimu-titlebar-strip button,
+[data-titlebar="overlay"] .rimu-titlebar-strip input,
+[data-titlebar="overlay"] .rimu-titlebar-strip select {
+  -webkit-app-region: no-drag;
+}
+
+/* Both columns of a sidebar layout start below that strip, never half under it. */
+[data-titlebar="overlay"] .rimu-shell:not(.rimu-shell-top) {
+  padding-top: 44px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rimu-attention {
+    animation: none;
+  }
 }
 
 [data-theme="skyrim-nord"] {
@@ -306,20 +381,27 @@ main,
 }
 
 /* Interface typeface. Every stack ends in a generic family, so each option
-   works offline and on any OS even when the webfont did not load. */
+   works offline and on any OS even when the webfont did not load.
+   Both families are set: --font-sans is the body text and --font-display the
+   headings, so the choice reaches every piece of text in the app, not just the
+   headings. Mono keeps its own stack for paths and code. */
 [data-font='jakarta'] {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
 }
 
 [data-font='public'] {
+  --font-sans: "Public Sans", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Public Sans", ui-sans-serif, system-ui, sans-serif;
 }
 
 [data-font='system'] {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --font-display: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
 }
 
 [data-font='serif'] {
+  --font-sans: Georgia, "Times New Roman", ui-serif, serif;
   --font-display: Georgia, "Times New Roman", ui-serif, serif;
 }
 

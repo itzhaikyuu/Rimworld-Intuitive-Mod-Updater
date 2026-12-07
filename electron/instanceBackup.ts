@@ -254,6 +254,14 @@ export async function backupInstance(
   try {
     const instance = await instanceById(id);
     const cfg = await readConfig();
+    // A shared instance has no Mods folder of its own: the path is the game's.
+    // Archiving it would zip the whole RimWorld install, so refuse instead.
+    if (instance.sharedMods) {
+      return {
+        ok: false,
+        error: `"${instance.name}" shares the game's Mods folder, so RIMU has no private copy to archive. Back up the RimWorld folder itself if you need one.`,
+      };
+    }
     const modsDir = path.resolve(instance.modsFolderPath);
     if (!(await isDir(modsDir))) {
       return {

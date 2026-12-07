@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ListOrdered, Play, Settings } from 'lucide-react';
+import { ListOrdered, Settings } from 'lucide-react';
 import { MainTab } from '../types/mods';
 import { useTranslation } from '../i18n';
 import { readUiPrefs, writeUiPrefs } from '../utils/uiPrefs';
@@ -27,8 +27,8 @@ const BASE_NAV_ITEMS: { id: MainTab; label: string }[] = [
   { id: 'updater', label: 'Updater' },
   { id: 'downloader', label: 'Downloader' },
   { id: 'downloaded', label: 'Installed Mods' },
-  { id: 'fcp', label: 'FCP' },
-  { id: 'escp', label: 'ESCP' },
+  { id: 'textures', label: 'Textures' },
+  { id: 'troubleshooting', label: 'Troubleshooting' },
 ];
 
 /** The tabs to show for the current mode, shared with the sidebar layout. */
@@ -37,14 +37,21 @@ export function navItemsFor(
   showCollabProjects: boolean,
   labelMap: Record<MainTab, string>
 ): { id: MainTab; label: string }[] {
-  const visibleBase = (
-    showCollabProjects
-      ? BASE_NAV_ITEMS
-      : BASE_NAV_ITEMS.filter((item) => item.id !== 'fcp' && item.id !== 'escp')
-  ).map((item) => ({ ...item, label: labelMap[item.id] }));
-  return instanceMode
-    ? [...visibleBase, { id: 'instances' as MainTab, label: labelMap.instances }]
-    : visibleBase;
+  const items = BASE_NAV_ITEMS.map((item) => ({
+    ...item,
+    label: labelMap[item.id],
+  }));
+  // FCP and ESCP share one optional tab; nothing shows unless it is switched on.
+  if (showCollabProjects) {
+    items.push({ id: 'git' as MainTab, label: labelMap.git });
+  }
+  if (instanceMode) {
+    items.push(
+      { id: 'instances' as MainTab, label: labelMap.instances },
+      { id: 'shared' as MainTab, label: labelMap.shared }
+    );
+  }
+  return items;
 }
 
 /** Translated tab list for either navigation component. */
@@ -54,9 +61,13 @@ export function useNavItems(instanceMode: boolean, showCollabProjects: boolean) 
     updater: t('nav.updater'),
     downloader: t('nav.downloader'),
     downloaded: t('nav.downloaded'),
+    textures: t('nav.textures'),
+    troubleshooting: t('nav.troubleshooting'),
     fcp: t('nav.fcp'),
     escp: t('nav.escp'),
     instances: t('nav.instances'),
+    shared: t('sharedPacks.title', 'Shared modpacks'),
+    git: t('nav.git', 'Git'),
   };
   const items = navItemsFor(instanceMode, showCollabProjects, labelMap);
   return orderNavItems(items, readUiPrefs().navOrder);
@@ -95,7 +106,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   };
 
   return (
-    <header className="flex items-center justify-between gap-4 lg:gap-8 px-4 lg:px-6 h-14 bg-[var(--bg-topbar)] border-b border-[var(--border-subtle)] shrink-0">
+    <header className="rimu-topbar flex items-center justify-between gap-4 lg:gap-8 px-4 lg:px-6 h-14 bg-[var(--bg-topbar)] border-b border-[var(--border-subtle)] shrink-0">
       {/* Zone 1: Play button (brand logo lives inside it) */}
       <div className="flex items-center whitespace-nowrap shrink-0">
         <button

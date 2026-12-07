@@ -147,8 +147,8 @@ function emitNavState(tabId: string, view: WebContentsView): void {
     tabId,
     kind: 'nav',
     url: contents.getURL(),
-    canGoBack: contents.canGoBack(),
-    canGoForward: contents.canGoForward(),
+    canGoBack: contents.navigationHistory.canGoBack(),
+    canGoForward: contents.navigationHistory.canGoForward(),
   });
 }
 
@@ -248,8 +248,8 @@ function wire(tabId: string, view: WebContentsView): void {
       pageWorkshopId: params.pageURL
         ? extractWorkshopIdFromUrl(params.pageURL)
         : null,
-      canGoBack: contents.canGoBack(),
-      canGoForward: contents.canGoForward(),
+      canGoBack: contents.navigationHistory.canGoBack(),
+      canGoForward: contents.navigationHistory.canGoForward(),
     });
   });
 }
@@ -370,15 +370,15 @@ function contentsOf(tabId: string) {
 
 export function goBackBrowserTab(tabId: string): boolean {
   const contents = contentsOf(tabId);
-  if (!contents || !contents.canGoBack()) return false;
-  contents.goBack();
+  if (!contents || !contents.navigationHistory.canGoBack()) return false;
+  contents.navigationHistory.goBack();
   return true;
 }
 
 export function goForwardBrowserTab(tabId: string): boolean {
   const contents = contentsOf(tabId);
-  if (!contents || !contents.canGoForward()) return false;
-  contents.goForward();
+  if (!contents || !contents.navigationHistory.canGoForward()) return false;
+  contents.navigationHistory.goForward();
   return true;
 }
 

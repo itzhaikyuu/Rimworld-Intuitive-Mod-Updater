@@ -17,6 +17,8 @@ export const MAX_MODPACK_MODS = 1000;
 const MAX_NAME = 120;
 const MAX_DESCRIPTION = 8000;
 const MAX_VERSION = 32;
+/** A picture travels inside the document, so it stays small. */
+const MAX_THUMBNAIL = 300_000;
 
 const PACKAGE_ID_PATTERN = /^[a-z0-9._-]+$/i;
 const WORKSHOP_ID_PATTERN = /^\d{5,12}$/;
@@ -43,6 +45,8 @@ export interface Modpack {
   loadOrder: string[];
   createdAt: string;
   updatedAt: string;
+  /** Small `data:image/...` picture the author chose; absent when none. */
+  thumbnail?: string;
 }
 
 export interface BuildModpackInput {
@@ -53,6 +57,8 @@ export interface BuildModpackInput {
   author?: string;
   mods: ModpackMod[];
   loadOrder: string[];
+  /** `data:image/...` URL; dropped when it is not one. */
+  thumbnail?: string;
   now?: Date;
 }
 
@@ -107,6 +113,7 @@ export function buildModpack(input: BuildModpackInput): Modpack {
     .slice(0, MAX_MODPACK_MODS);
 
   const name = input.name.trim().slice(0, MAX_NAME) || 'Modpack';
+  const thumbnail = dataUrlOrEmpty(input.thumbnail);
   return {
     schema: MODPACK_SCHEMA,
     id: name
@@ -121,6 +128,7 @@ export function buildModpack(input: BuildModpackInput): Modpack {
     author: (input.author ?? '').trim().slice(0, MAX_NAME),
     mods,
     loadOrder: normalizeLoadOrder(input.loadOrder),
+    ...(thumbnail ? { thumbnail } : {}),
     createdAt: stamp,
     updatedAt: stamp,
   };
@@ -132,6 +140,13 @@ export function serializeModpack(pack: Modpack): string {
 
 function asText(value: unknown, max: number): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+/** Only an inline picture is accepted: a link would break when it goes away. */
+function dataUrlOrEmpty(value: unknown): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!/^data:image\//i.test(text)) return '';
+  return text.slice(0, MAX_THUMBNAIL);
 }
 
 /**
@@ -204,6 +219,9 @@ export function parseModpack(text: string): Modpack {
     ),
     createdAt: asText(doc.createdAt, 40),
     updatedAt: asText(doc.updatedAt, 40),
+    ...(dataUrlOrEmpty(doc.thumbnail)
+      ? { thumbnail: dataUrlOrEmpty(doc.thumbnail) }
+      : {}),
   };
 }
 

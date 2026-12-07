@@ -1,3 +1,29 @@
+
+/** User tags and a private note for one mod. */
+export interface ModMetaEntry {
+  tags: string[];
+  note: string;
+  updatedAt: string;
+}
+
+export type ModMetaMap = Record<string, ModMetaEntry>;
+
+/** One automatic ModsConfig.xml snapshot, kept for recovery. */
+export interface LoadOrderHistoryEntry {
+  id: string;
+  createdAt: string;
+  ids: string[];
+}
+
+/** A named snapshot of one instance's active load order. */
+export interface SavedLoadOrder {
+  id: string;
+  name: string;
+  instanceId: string;
+  ids: string[];
+  createdAt: string;
+}
+
 export interface InstanceTransferProgress {
   key: string;
   phase: 'preparing' | 'writing' | 'reading' | 'copying' | 'done';
@@ -357,12 +383,115 @@ export interface ElectronAPI {
     ids: string[];
     signature: string;
   }>;
+  /** Recolors the window buttons drawn over the app's top bar. */
+  setTitleBarOverlay: (colors: {
+    color?: string;
+    symbolColor?: string;
+  }) => Promise<{ ok: boolean }>;
+  /** Dry run: whether the list on disk matches what the sorter would write. */
+  checkLoadOrderSorted: () => Promise<{ sorted: boolean; unplaced: number }>;
   sortModsLoadOrder: () => Promise<{
     path: string;
     order: string[];
     unplaced: string[];
     warnings: string[];
   }>;
+  /** Fires when the Mods folder changes outside RIMU. */
+  onModsFolderChanged: (cb: () => void) => () => void;
+  /** User tags and notes, keyed by packageId. */
+  getModMeta: () => Promise<ModMetaMap>;
+  setModMeta: (input: {
+    packageId: string;
+    tags?: string[];
+    note?: string;
+  }) => Promise<ModMetaMap>;
+  /** Saved load orders for the active instance. */
+  listLoadOrders: () => Promise<SavedLoadOrder[]>;
+  /** Automatic ModsConfig.xml snapshots, newest first. */
+  listLoadOrderHistory: () => Promise<LoadOrderHistoryEntry[]>;
+  saveLoadOrder: (input: { name: string; ids: string[] }) => Promise<SavedLoadOrder[]>;
+  deleteLoadOrder: (id: string) => Promise<SavedLoadOrder[]>;
+  /** Read-only scan for textures shipped by more than one mod. */
+  scanTextureConflicts: () => Promise<{
+    conflicts: { path: string; mods: string[] }[];
+    modsScanned: number;
+    texturesScanned: number;
+    truncated: boolean;
+  }>;
+  /** One conflicting texture as a data URL, for the preview thumbnails. */
+  readTexturePreview: (input: {
+    folder: string;
+    path: string;
+  }) => Promise<{
+    dataUrl: string | null;
+    ext: string;
+    tooLarge: boolean;
+    missing: boolean;
+  }>;
+  /** Counts what a batch texture conversion would touch. */
+  scanTexturesForOptimizer: (input: {
+    folders: string[];
+    forceReencode?: boolean;
+    maxSize?: number;
+    scope?: 'all' | 'active';
+  }) => Promise<{
+    files: number;
+    pngBytes: number;
+    existingDds: number;
+    tooSmall: number;
+    convertible: number;
+  }>;
+  /** Numbers from the last scan, kept until the next one or an optimize run. */
+  lastTextureOptimizerScan: () => Promise<{
+    scan: {
+      files: number;
+      pngBytes: number;
+      existingDds: number;
+      tooSmall: number;
+      convertible: number;
+    };
+    scope: 'all' | 'active';
+    maxSize: number;
+    forceReencode: boolean;
+    scannedAt: string;
+  } | null>;
+  optimizeTextures: (input: {
+    folders: string[];
+    forceReencode?: boolean;
+    maxSize?: number;
+    backupOriginals?: boolean;
+  }) => Promise<{
+    converted: number;
+    skipped: number;
+    bytesBefore: number;
+    bytesAfter: number;
+    errors: string[];
+  }>;
+  rollbackTextureOptimization: () => Promise<{
+    removed: number;
+    restored: number;
+    errors: string[];
+  }>;
+  resetGameTextureCache: () => Promise<{ moved: string[]; errors: string[] }>;
+  onOptimizeProgress: (
+    cb: (event: { done: number; total: number }) => void
+  ) => () => void;
+  /** Read-only text search across the installed mods. */
+  searchModsText: (query: string) => Promise<{
+    query: string;
+    matches: { folder: string; file: string; line: number; text: string }[];
+    scannedFiles: number;
+    truncated: boolean;
+  }>;
+  /** Replaces the whole active list (undo/redo of hand edits). */
+  setLoadOrder: (
+    ids: string[]
+  ) => Promise<{ path: string; order: string[] }>;
+  /** Moves one active mod by hand, written straight into ModsConfig.xml. */
+  moveModInLoadOrder: (input: {
+    packageId: string;
+    move: { direction: 'up' | 'down' } | { before: string } | { after: string };
+  }) => Promise<{ path: string; order: string[]; changed: boolean }>;
   parseModAbout: (folder: string) => Promise<{
     name: string;
     packageId: string;
@@ -656,6 +785,113 @@ export interface ElectronAPI {
   exportInstanceModpack: (instanceId: string) => Promise<ModpackExportResult>;
   /** Opens a modpack file and reads it without installing anything yet. */
   pickModpackFile: () => Promise<ModpackPreview>;
+  /** The published shared list; reads the configured registry repository. */
+  listSharedModpacks: () => Promise<{
+    ok: boolean;
+    repo?: string;
+    /** When the index was built; a later vote is not counted in it yet. */
+    updatedAt?: string;
+    entries: {
+      name: string;
+      author: string;
+      version: string;
+      gameVersion: string;
+      description: string;
+      mods: number;
+      file: string;
+      url: string;
+      updatedAt: string;
+      issue: number;
+      up: number;
+      down: number;
+      /** Inline picture, when the index or the pack carries one. */
+      thumbnail?: string;
+    }[];
+    error?: string;
+  }>;
+  /** Casts this account's vote on a shared pack, through its issue reaction. */
+  voteSharedModpack: (input: { issue: number; value: 1 | -1 | 0 }) => Promise<{
+    ok: boolean;
+    up?: number;
+    down?: number;
+    myVote?: 1 | -1 | 0;
+    error?: string;
+  }>;
+  /** What this instance posted to the shared list, if anything. */
+  sharedSubmission: (instanceId: string) => Promise<{
+    repo: string;
+    gistId: string;
+    file: string;
+    gistUrl: string;
+    at: string;
+  } | null>;
+  /** Re-uploads the instance and asks the list to rebuild it. */
+  updateSharedSubmission: (instanceId: string) => Promise<{
+    ok: boolean;
+    issueUrl?: string;
+    code?: string;
+    error?: string;
+  }>;
+  /** Asks the list to take this instance's pack down. */
+  removeSharedSubmission: (instanceId: string) => Promise<{
+    ok: boolean;
+    issueUrl?: string;
+    code?: string;
+    error?: string;
+  }>;
+  /** Counts and this account's own vote, per issue. */
+  sharedVotes: (issues: number[]) => Promise<{
+    ok: boolean;
+    votes?: Record<number, { up: number; down: number; myVote: 1 | -1 | 0 }>;
+    /** Counts are right but the account's own vote could not be read. */
+    note?: string;
+    error?: string;
+  }>;
+  /**
+   * Uploads an instance's mod list to a paste host and returns the link.
+   * An unchanged list keeps the link it was already given; `force` makes a new
+   * paste.
+   */
+  shareModpack: (instanceId: string, force?: boolean) => Promise<{
+    ok: boolean;
+    url?: string;
+    reused?: boolean;
+    changed?: boolean;
+    error?: string;
+  }>;
+  /** Description and picture the author gave this instance's shared list. */
+  readModpackExtra: (
+    instanceId: string
+  ) => Promise<{ description: string; thumbnail: string }>;
+  saveModpackExtra: (
+    instanceId: string,
+    extra: { description?: string; thumbnail?: string }
+  ) => Promise<{ description: string; thumbnail: string }>;
+  /** Description and picture read from one pack's own document. */
+  packInfo: (url: string) => Promise<{
+    ok: boolean;
+    description?: string;
+    thumbnail?: string;
+  }>;
+  /** Reads a shared mod list from a link, ready to install. */
+  fetchModpackLink: (url: string) => Promise<ModpackPreview>;
+  /** Uploads a list as a gist and opens the submission issue for it. */
+  submitModpackToRegistry: (
+    instanceId: string,
+    repo: string
+  ) => Promise<{
+    ok: boolean;
+    issueUrl?: string;
+    gistUrl?: string;
+    error?: string;
+    code?: string;
+  }>;
+  /** Pack mods that FCP/ESCP publish on GitHub, keyed by package id. */
+  collabAvailability: (mods: { name: string; packageId: string }[]) => Promise<{
+    ok: boolean;
+    matches: Record<string, { project: string; repo: string }>;
+    error?: string;
+  }>;
   /** Raw first line of the installed game's Version.txt, or ''. */
   getInstalledGameVersion: () => Promise<string>;
   /**

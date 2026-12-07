@@ -13,6 +13,8 @@ interface ModsFolderBarProps {
   activeInstance?: GameInstance | null;
   onSelectInstance?: (id: string) => void;
   onManageInstances?: () => void;
+  /** Laid out inside the window's own top bar instead of as its own row. */
+  inline?: boolean;
 }
 
 export const ModsFolderBar: React.FC<ModsFolderBarProps> = ({
@@ -25,16 +27,23 @@ export const ModsFolderBar: React.FC<ModsFolderBarProps> = ({
   activeInstance = null,
   onSelectInstance,
   onManageInstances,
+  inline = false,
 }) => {
   const { t } = useTranslation();
   return (
-    <div className="px-4 lg:px-6 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-      <div className="flex items-center gap-2.5 flex-1 min-w-[260px]">
+    <div
+      className={
+        inline
+          ? 'flex w-full min-w-0 items-center gap-2'
+          : 'px-4 lg:px-6 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2.5 shrink-0'
+      }
+    >
+      <div className={inline ? 'flex items-center gap-2 flex-1 min-w-0' : 'flex items-center gap-2.5 flex-1 min-w-[260px]'}>
         {instanceMode ? (
           <div className="flex min-w-0 shrink items-center gap-2">
             <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--accent)] whitespace-nowrap">
               <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{t('nav.instance', 'Instance')}</span>
+              {!inline && <span>{t('nav.instance', 'Instance')}</span>}
             </div>
             {instances.length > 0 && onSelectInstance ? (
               <select
@@ -79,7 +88,7 @@ export const ModsFolderBar: React.FC<ModsFolderBarProps> = ({
           className="flex-1 min-w-0 px-2.5 py-1 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] font-mono text-[12px] text-[var(--text-primary)] focus:outline-none select-all"
         />
 
-        {resolutionNote && (
+        {resolutionNote && !inline && (
           <span className="hidden xl:inline text-[11.5px] text-[var(--status-ok)] whitespace-nowrap">
             {resolutionNote}
           </span>

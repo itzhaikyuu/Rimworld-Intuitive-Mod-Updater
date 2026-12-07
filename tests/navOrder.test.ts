@@ -8,7 +8,18 @@ import {
 } from '../src/utils/navOrder';
 
 test('a stored order is kept as it was saved', () => {
-  const saved = ['instances', 'updater', 'downloaded', 'downloader', 'fcp', 'escp'];
+  const saved = [
+    'instances',
+    'updater',
+    'downloaded',
+    'textures',
+    'troubleshooting',
+    'downloader',
+    'fcp',
+    'escp',
+    'shared',
+    'git',
+  ];
   assert.deepEqual(sanitizeNavOrder(saved), saved);
 });
 
@@ -18,8 +29,12 @@ test('unknown and duplicate ids are dropped, missing tabs are appended', () => {
     'escp',
     'downloader',
     'downloaded',
+    'textures',
+    'troubleshooting',
     'fcp',
     'instances',
+    'shared',
+    'git',
   ]);
   assert.deepEqual(sanitizeNavOrder(null), DEFAULT_NAV_ORDER);
   assert.deepEqual(sanitizeNavOrder('nonsense'), DEFAULT_NAV_ORDER);
@@ -44,9 +59,13 @@ test('moving a tab inside the visible list keeps hidden tabs after it', () => {
     'updater',
     'downloader',
     'downloaded',
+    'textures',
+    'troubleshooting',
     'fcp',
     'escp',
     'instances',
+    'shared',
+    'git',
   ]);
 
   // Drag Downloader to the front.
@@ -54,9 +73,13 @@ test('moving a tab inside the visible list keeps hidden tabs after it', () => {
     'downloader',
     'updater',
     'downloaded',
+    'textures',
+    'troubleshooting',
     'fcp',
     'escp',
     'instances',
+    'shared',
+    'git',
   ]);
 
   // Drag Updater to the end of what is on screen.
@@ -64,9 +87,13 @@ test('moving a tab inside the visible list keeps hidden tabs after it', () => {
     'downloader',
     'downloaded',
     'updater',
+    'textures',
+    'troubleshooting',
     'fcp',
     'escp',
     'instances',
+    'shared',
+    'git',
   ]);
 });
 

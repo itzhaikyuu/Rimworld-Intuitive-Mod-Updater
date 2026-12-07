@@ -5,12 +5,15 @@ import type {
   CollabHistoryResult,
   ConfigUpdatePatch,
   DiskScannedMod,
+  ModMetaMap,
   FcpCheckUpdatesResult,
   FcpReposResult,
   GameInstallDetection,
   ProvisionInstanceInput,
   RimPyDetectionStatus,
   RimSortDetectionStatus,
+  SavedLoadOrder,
+  LoadOrderHistoryEntry,
   SteamServiceStatus,
   WorkshopDependencyResolution,
   WorkshopItemDetails,
@@ -309,6 +312,14 @@ export const desktopApi = {
     return { path: '', found: false, ids: [], signature: '' };
   },
 
+  /** Dry run: whether the list on disk matches what the sorter would write. */
+  async checkLoadOrderSorted(): Promise<{ sorted: boolean; unplaced: number }> {
+    if (!window.electronAPI?.checkLoadOrderSorted) {
+      return { sorted: true, unplaced: 0 };
+    }
+    return window.electronAPI.checkLoadOrderSorted();
+  },
+
   async sortModsLoadOrder(): Promise<{
     path: string;
     order: string[];
@@ -319,6 +330,201 @@ export const desktopApi = {
       throw new Error('Sorting requires Electron desktop mode.');
     }
     return window.electronAPI.sortModsLoadOrder();
+  },
+
+  /**
+   * Moves one active mod by hand. The main process recomputes the order from
+   * the file on disk, so a drag can never write a stale list.
+   */
+  async moveModInLoadOrder(input: {
+    packageId: string;
+    move: { direction: 'up' | 'down' } | { before: string } | { after: string };
+  }): Promise<{ path: string; order: string[]; changed: boolean }> {
+    if (!window.electronAPI?.moveModInLoadOrder) {
+      throw new Error('Changing the load order requires Electron desktop mode.');
+    }
+    return window.electronAPI.moveModInLoadOrder(input);
+  },
+
+  /** Subscribes to outside changes in the Mods folder; returns the unsubscribe. */
+  onModsFolderChanged(cb: () => void): () => void {
+    if (!window.electronAPI?.onModsFolderChanged) return () => {};
+    return window.electronAPI.onModsFolderChanged(cb);
+  },
+
+  /** User tags and notes, keyed by packageId. */
+  async getModMeta(): Promise<ModMetaMap> {
+    if (!window.electronAPI?.getModMeta) return {};
+    return window.electronAPI.getModMeta();
+  },
+
+  async setModMeta(input: {
+    packageId: string;
+    tags?: string[];
+    note?: string;
+  }): Promise<ModMetaMap> {
+    if (!window.electronAPI?.setModMeta) return {};
+    return window.electronAPI.setModMeta(input);
+  },
+
+  /** Saved load orders for the active instance. */
+  async listLoadOrders(): Promise<SavedLoadOrder[]> {
+    if (!window.electronAPI?.listLoadOrders) return [];
+    return window.electronAPI.listLoadOrders();
+  },
+
+  async saveLoadOrder(input: { name: string; ids: string[] }): Promise<SavedLoadOrder[]> {
+    if (!window.electronAPI?.saveLoadOrder) {
+      throw new Error('Saving a load order requires Electron desktop mode.');
+    }
+    return window.electronAPI.saveLoadOrder(input);
+  },
+
+  /** Automatic ModsConfig.xml snapshots for the active instance. */
+  async listLoadOrderHistory(): Promise<LoadOrderHistoryEntry[]> {
+    if (!window.electronAPI?.listLoadOrderHistory) {
+      throw new Error('Load-order history requires Electron desktop mode.');
+    }
+    return window.electronAPI.listLoadOrderHistory();
+  },
+
+  async deleteLoadOrder(id: string): Promise<SavedLoadOrder[]> {
+    if (!window.electronAPI?.deleteLoadOrder) {
+      throw new Error('Deleting a load order requires Electron desktop mode.');
+    }
+    return window.electronAPI.deleteLoadOrder(id);
+  },
+
+  /** Read-only scan for textures shipped by more than one mod. */
+  async scanTextureConflicts(): Promise<{
+    conflicts: { path: string; mods: string[] }[];
+    modsScanned: number;
+    texturesScanned: number;
+    truncated: boolean;
+  }> {
+    if (!window.electronAPI?.scanTextureConflicts) {
+      throw new Error('Scanning textures requires Electron desktop mode.');
+    }
+    return window.electronAPI.scanTextureConflicts();
+  },
+
+  /** Read-only: one conflicting texture as a data URL for a preview. */
+  async readTexturePreview(input: {
+    folder: string;
+    path: string;
+  }): Promise<{
+    dataUrl: string | null;
+    ext: string;
+    tooLarge: boolean;
+    missing: boolean;
+  }> {
+    if (!window.electronAPI?.readTexturePreview) {
+      throw new Error('Texture previews require Electron desktop mode.');
+    }
+    return window.electronAPI.readTexturePreview(input);
+  },
+
+  /** Counts what a batch texture conversion would touch, writing nothing. */
+  async scanTexturesForOptimizer(input: {
+    folders: string[];
+    forceReencode?: boolean;
+    maxSize?: number;
+    scope?: 'all' | 'active';
+  }): Promise<{
+    files: number;
+    pngBytes: number;
+    existingDds: number;
+    tooSmall: number;
+    convertible: number;
+  }> {
+    if (!window.electronAPI?.scanTexturesForOptimizer) {
+      throw new Error('Texture optimization requires Electron desktop mode.');
+    }
+    return window.electronAPI.scanTexturesForOptimizer(input);
+  },
+
+  /** Numbers from the last scan, kept until the next one or an optimize run. */
+  async lastTextureOptimizerScan(): Promise<{
+    scan: {
+      files: number;
+      pngBytes: number;
+      existingDds: number;
+      tooSmall: number;
+      convertible: number;
+    };
+    scope: 'all' | 'active';
+    maxSize: number;
+    forceReencode: boolean;
+    scannedAt: string;
+  } | null> {
+    if (!window.electronAPI?.lastTextureOptimizerScan) return null;
+    return window.electronAPI.lastTextureOptimizerScan();
+  },
+
+  /** Converts PNG textures to DDS and records what it wrote. */
+  async optimizeTextures(input: {
+    folders: string[];
+    forceReencode?: boolean;
+    maxSize?: number;
+    backupOriginals?: boolean;
+  }): Promise<{
+    converted: number;
+    skipped: number;
+    bytesBefore: number;
+    bytesAfter: number;
+    errors: string[];
+  }> {
+    if (!window.electronAPI?.optimizeTextures) {
+      throw new Error('Texture optimization requires Electron desktop mode.');
+    }
+    return window.electronAPI.optimizeTextures(input);
+  },
+
+  /** Undoes the last run: deletes its DDS files, restores backups. */
+  async rollbackTextureOptimization(): Promise<{
+    removed: number;
+    restored: number;
+    errors: string[];
+  }> {
+    if (!window.electronAPI?.rollbackTextureOptimization) {
+      throw new Error('Texture optimization requires Electron desktop mode.');
+    }
+    return window.electronAPI.rollbackTextureOptimization();
+  },
+
+  /** Moves RimWorld's TextureCache and ShaderCache to the Recycle Bin. */
+  async resetGameTextureCache(): Promise<{
+    moved: string[];
+    errors: string[];
+  }> {
+    if (!window.electronAPI?.resetGameTextureCache) {
+      throw new Error('Cache reset requires Electron desktop mode.');
+    }
+    return window.electronAPI.resetGameTextureCache();
+  },
+
+  /** Read-only text search across the installed mods. */
+  async searchModsText(query: string): Promise<{
+    query: string;
+    matches: { folder: string; file: string; line: number; text: string }[];
+    scannedFiles: number;
+    truncated: boolean;
+  }> {
+    if (!window.electronAPI?.searchModsText) {
+      throw new Error('Searching inside mods requires Electron desktop mode.');
+    }
+    return window.electronAPI.searchModsText(query);
+  },
+
+  /**
+   * Writes a whole active list, used by undo/redo. Mods that are no longer
+   * installed are dropped instead of being written back into the config.
+   */
+  async setLoadOrder(ids: string[]): Promise<{ path: string; order: string[] }> {
+    if (!window.electronAPI?.setLoadOrder) {
+      throw new Error('Changing the load order requires Electron desktop mode.');
+    }
+    return window.electronAPI.setLoadOrder(ids);
   },
 
   async deleteModFolder(folder: string): Promise<{ ok: boolean; removed: string }> {
@@ -824,6 +1030,207 @@ export const desktopApi = {
       return { ok: false, error: 'Only the desktop app can import modpacks.' };
     }
     return window.electronAPI.pickModpackFile();
+  },
+
+  /** The shared list published by the configured registry repository. */
+  async listSharedModpacks(): Promise<{
+    ok: boolean;
+    repo?: string;
+    /** When the index was built; a later vote is not counted in it yet. */
+    updatedAt?: string;
+    entries: {
+      name: string;
+      author: string;
+      version: string;
+      gameVersion: string;
+      description: string;
+      mods: number;
+      file: string;
+      url: string;
+      updatedAt: string;
+      issue: number;
+      up: number;
+      down: number;
+      /** Inline picture, when the index or the pack carries one. */
+      thumbnail?: string;
+    }[];
+    error?: string;
+  }> {
+    if (!window.electronAPI?.listSharedModpacks) {
+      return {
+        ok: false,
+        entries: [],
+        error: 'The shared list needs the desktop app.',
+      };
+    }
+    return window.electronAPI.listSharedModpacks();
+  },
+
+  /** What this instance posted to the shared list, if anything. */
+  async sharedSubmission(instanceId: string): Promise<{
+    repo: string;
+    gistId: string;
+    file: string;
+    gistUrl: string;
+    at: string;
+  } | null> {
+    if (!window.electronAPI?.sharedSubmission) return null;
+    return window.electronAPI.sharedSubmission(instanceId);
+  },
+
+  /** Re-uploads the instance into its gist and asks the list to rebuild it. */
+  async updateSharedSubmission(instanceId: string): Promise<{
+    ok: boolean;
+    issueUrl?: string;
+    code?: string;
+    error?: string;
+  }> {
+    if (!window.electronAPI?.updateSharedSubmission) {
+      return { ok: false, error: 'Only the desktop app can update a shared pack.' };
+    }
+    return window.electronAPI.updateSharedSubmission(instanceId);
+  },
+
+  /** Asks the shared list to take this instance's pack down. */
+  async removeSharedSubmission(instanceId: string): Promise<{
+    ok: boolean;
+    issueUrl?: string;
+    code?: string;
+    error?: string;
+  }> {
+    if (!window.electronAPI?.removeSharedSubmission) {
+      return { ok: false, error: 'Only the desktop app can remove a shared pack.' };
+    }
+    return window.electronAPI.removeSharedSubmission(instanceId);
+  },
+
+  /**
+   * Counts and this account's own vote for the given issues. One request per
+   * issue, so a long list is trimmed by the caller.
+   */
+  async sharedVotes(issues: number[]): Promise<{
+    ok: boolean;
+    votes?: Record<number, { up: number; down: number; myVote: 1 | -1 | 0 }>;
+    note?: string;
+    error?: string;
+  }> {
+    if (!window.electronAPI?.sharedVotes) {
+      return { ok: false, error: 'Only the desktop app can read votes.' };
+    }
+    return window.electronAPI.sharedVotes(issues);
+  },
+
+  /** Casts this account's vote on a shared pack, through its issue reaction. */
+  async voteSharedModpack(input: {
+    issue: number;
+    value: 1 | -1 | 0;
+  }): Promise<{
+    ok: boolean;
+    up?: number;
+    down?: number;
+    myVote?: 1 | -1 | 0;
+    error?: string;
+  }> {
+    if (!window.electronAPI?.voteSharedModpack) {
+      return { ok: false, error: 'Voting needs the desktop app.' };
+    }
+    return window.electronAPI.voteSharedModpack(input);
+  },
+
+  /**
+   * Uploads an instance's mod list to a paste host and returns the link.
+   * An unchanged list keeps the link it was already given; `force` makes a new
+   * paste.
+   */
+  async shareModpack(
+    instanceId: string,
+    force = false
+  ): Promise<{
+    ok: boolean;
+    url?: string;
+    reused?: boolean;
+    changed?: boolean;
+    error?: string;
+  }> {
+    if (!window.electronAPI?.shareModpack) {
+      return { ok: false, error: 'Only the desktop app can share a mod list.' };
+    }
+    return window.electronAPI.shareModpack(instanceId, force);
+  },
+
+  /** Description and picture read from one pack's own document. */
+  async fetchPackInfo(url: string): Promise<{
+    ok: boolean;
+    description?: string;
+    thumbnail?: string;
+  }> {
+    if (!window.electronAPI?.packInfo) return { ok: false };
+    return window.electronAPI.packInfo(url);
+  },
+
+  /** Description and picture the author gave this instance's shared list. */
+  async readModpackExtra(
+    instanceId: string
+  ): Promise<{ description: string; thumbnail: string }> {
+    if (!window.electronAPI?.readModpackExtra) {
+      return { description: '', thumbnail: '' };
+    }
+    return window.electronAPI.readModpackExtra(instanceId);
+  },
+
+  async saveModpackExtra(
+    instanceId: string,
+    extra: { description?: string; thumbnail?: string }
+  ): Promise<{ description: string; thumbnail: string }> {
+    if (!window.electronAPI?.saveModpackExtra) {
+      return { description: extra.description ?? '', thumbnail: extra.thumbnail ?? '' };
+    }
+    return window.electronAPI.saveModpackExtra(instanceId, extra);
+  },
+
+  /**
+   * Posts a list to the shared list: a secret gist under the user's account,
+   * then the submission issue filled in with the gist's address.
+   */
+  async submitModpackToRegistry(
+    instanceId: string,
+    repo: string
+  ): Promise<{
+    ok: boolean;
+    issueUrl?: string;
+    gistUrl?: string;
+    error?: string;
+    code?: string;
+  }> {
+    if (!window.electronAPI?.submitModpackToRegistry) {
+      return {
+        ok: false,
+        error: 'Only the desktop app can post to the shared list.',
+      };
+    }
+    return window.electronAPI.submitModpackToRegistry(instanceId, repo);
+  },
+
+  /** Reads a mod list someone shared as a link. */
+  async fetchModpackLink(url: string): Promise<ModpackPreview> {
+    if (!window.electronAPI?.fetchModpackLink) {
+      return { ok: false, error: 'Only the desktop app can open a shared list.' };
+    }
+    return window.electronAPI.fetchModpackLink(url);
+  },
+
+  /** Pack mods that FCP/ESCP publish on GitHub, keyed by package id. */
+  async collabAvailability(
+    mods: { name: string; packageId: string }[]
+  ): Promise<{
+    ok: boolean;
+    matches: Record<string, { project: string; repo: string }>;
+    error?: string;
+  }> {
+    if (!window.electronAPI?.collabAvailability) {
+      return { ok: false, matches: {} };
+    }
+    return window.electronAPI.collabAvailability(mods);
   },
 
   /** "1.6.4109 rev435" for the installed game, or '' when unknown. */

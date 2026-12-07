@@ -1,18 +1,28 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowUpCircle,
   Download,
+  GitBranch,
+  Images,
   Layers,
   ListOrdered,
   Network,
   Package,
   Play,
   Settings,
+  Share2,
   Users,
+  Wrench,
 } from 'lucide-react';
 import { MainTab } from '../types/mods';
 import { useTranslation } from '../i18n';
 import { useNavItems } from './TopNav';
+import { readUiPrefs, writeUiPrefs } from '../utils/uiPrefs';
+import {
+  moveNavItem,
+  orderNavItems,
+  sanitizeNavOrder,
+} from '../utils/navOrder';
 
 interface SideNavProps {
   activeTab: MainTab;
@@ -39,9 +49,13 @@ const TAB_ICONS: Record<MainTab, React.ComponentType<{ className?: string }>> = 
   updater: ArrowUpCircle,
   downloader: Download,
   downloaded: Package,
+  textures: Images,
+  troubleshooting: Wrench,
   fcp: Users,
   escp: Network,
   instances: Layers,
+  shared: Share2,
+  git: GitBranch,
 };
 
 /**
@@ -62,6 +76,23 @@ export const SideNav: React.FC<SideNavProps> = ({
 }) => {
   const { t } = useTranslation();
   const navItems = useNavItems(instanceMode, showCollabProjects);
+  // Tabs are reorderable in every layout, not just the top bar, so the same
+  // drag logic lives here and writes the same preference.
+  const [dragId, setDragId] = useState<MainTab | null>(null);
+  const [order, setOrder] = useState<MainTab[]>(() =>
+    sanitizeNavOrder(readUiPrefs().navOrder)
+  );
+  const orderedItems = useMemo(
+    () => orderNavItems(navItems, order),
+    [navItems, order]
+  );
+
+  const moveTo = (id: MainTab, targetIndex: number) => {
+    const visibleIds = orderedItems.map((entry) => entry.id);
+    const next = moveNavItem(visibleIds, order, id, targetIndex);
+    setOrder(next);
+    writeUiPrefs({ navOrder: next });
+  };
 
   return (
     <nav
@@ -88,15 +119,48 @@ export const SideNav: React.FC<SideNavProps> = ({
       <div
         className={`flex flex-col gap-0.5 mt-2 ${compact ? 'items-center' : ''}`}
       >
-        {navItems.map((item) => {
+        {orderedItems.map((item, index) => {
           const isActive = activeTab === item.id;
           const Icon = TAB_ICONS[item.id];
           return (
             <button
               key={item.id}
               type="button"
+              draggable
               onClick={() => onSelectTab(item.id)}
-              title={compact ? item.label : undefined}
+              onDragStart={(event) => {
+                setDragId(item.id);
+                event.dataTransfer.effectAllowed = 'move';
+                // Firefox only starts a drag with data set.
+                event.dataTransfer.setData('text/plain', item.id);
+              }}
+              onDragOver={(event) => {
+                if (!dragId || dragId === item.id) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                moveTo(dragId, index);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragId(null);
+              }}
+              onDragEnd={() => setDragId(null)}
+              onKeyDown={(event) => {
+                if (!event.altKey) return;
+                if (event.key === 'ArrowUp') {
+                  event.preventDefault();
+                  moveTo(item.id, index - 1);
+                  onSelectTab(item.id);
+                } else if (event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  moveTo(item.id, index + 1);
+                  onSelectTab(item.id);
+                }
+              }}
+              title={compact ? item.label : t(
+                'nav.reorderHint',
+                'Drag to reorder. Alt with the arrow keys moves a focused tab.'
+              )}
               aria-label={item.label}
               aria-current={isActive ? 'page' : undefined}
               className={`${boxClass(compact, 'gap-2.5')} relative text-[13px] font-medium ${

@@ -21,8 +21,11 @@ import { useTranslation } from '../i18n';
 
 interface TroubleshootingModalProps {
   isOpen: boolean;
-  onClose: () => void;
+  /** Only needed in modal mode; the page variant has nothing to close. */
+  onClose?: () => void;
   modsFolderPath: string;
+  /** "page" fills a main tab instead of floating over the app. */
+  variant?: 'modal' | 'page';
 }
 
 const STATUS_STYLES: Record<
@@ -74,7 +77,9 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
   isOpen,
   onClose,
   modsFolderPath,
+  variant = 'modal',
 }) => {
+  const asPage = variant === 'page';
   const { t } = useTranslation();
   const [report, setReport] = useState<DiagnosticsReport | null>(null);
   const [loading, setLoading] = useState(false);
@@ -105,16 +110,16 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
   }, [api]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen && !asPage) return;
     setNotice(null);
     setReport(null);
     setError(null);
     setConfirmClean(false);
     setConfirmQuarantine(false);
     void runChecks();
-  }, [isOpen, runChecks]);
+  }, [isOpen, asPage, runChecks]);
 
-  if (!isOpen) return null;
+  if (!isOpen && !asPage) return null;
 
   const copyReport = async () => {
     if (!report) return;
@@ -206,8 +211,20 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
   return (
     // Opened from Settings, which is mounted later in the DOM: it needs to sit
     // on top of the dialog that launched it.
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 backdrop-blur-md p-4">
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl">
+    <div
+      className={
+        asPage
+          ? 'flex flex-1 flex-col min-h-0 bg-[var(--bg-canvas)]'
+          : 'fixed inset-0 z-[60] flex items-center justify-center bg-black/45 backdrop-blur-md p-4'
+      }
+    >
+      <div
+        className={
+          asPage
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+            : 'flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl'
+        }
+      >
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3">
           <div className="flex items-start gap-2.5">
             <Wrench
@@ -226,14 +243,16 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t('troubleshooting.closeAria', 'Close troubleshooting')}
-            className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          {!asPage && (
+            <button
+              type="button"
+              onClick={() => onClose?.()}
+              aria-label={t('troubleshooting.closeAria', 'Close troubleshooting')}
+              className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -558,13 +577,15 @@ export const TroubleshootingModal: React.FC<TroubleshootingModalProps> = ({
               )}
             </>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="ml-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-          >
-            {t('settings.close', 'Close')}
-          </button>
+          {!asPage && (
+            <button
+              type="button"
+              onClick={() => onClose?.()}
+              className="ml-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+            >
+              {t('settings.close', 'Close')}
+            </button>
+          )}
         </div>
       </div>
     </div>

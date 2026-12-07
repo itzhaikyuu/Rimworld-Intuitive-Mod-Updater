@@ -1,5 +1,6 @@
 import { isThemeId } from '../src/types/mods';
 import type { InstanceBackendMode, StoredAppConfig } from './config';
+import { DEFAULT_REGISTRY_REPO, normalizeRepoSlug } from './registryUrls';
 
 /**
  * Pure config validation/merge logic.
@@ -64,6 +65,16 @@ export function mergeStoredConfig(
     if (version) versionLocks[id] = version;
   }
 
+  // Only the intervals the Settings menu offers are accepted; anything else
+  // falls back to the default so a hand-edited file cannot start a tight loop.
+  const rawInterval = source.modUpdateCheckMinutes;
+  const modUpdateCheckMinutes =
+    typeof rawInterval === 'number' && Number.isFinite(rawInterval)
+      ? [0, 10, 30, 60].includes(rawInterval)
+        ? rawInterval
+        : defaults.modUpdateCheckMinutes
+      : defaults.modUpdateCheckMinutes;
+
   const theme = source.theme;
   const backend = source.instanceBackend;
   const language = source.language;
@@ -79,6 +90,7 @@ export function mergeStoredConfig(
     backupUpdatedMods: boolean('backupUpdatedMods', true),
     autoDownloadDependencies: boolean('autoDownloadDependencies', true),
     autoUpdateMods: boolean('autoUpdateMods', false),
+    modUpdateCheckMinutes,
     instanceMode: boolean('instanceMode', false),
     activeInstanceId: readTrimmedString(source, 'activeInstanceId') ?? '',
     instancesFolder: nonEmptyString('instancesFolder', defaults.instancesFolder),
@@ -101,5 +113,12 @@ export function mergeStoredConfig(
       'hideOlderVersionWarnings',
       defaults.hideOlderVersionWarnings ?? false
     ),
+    // A usable slug or the built-in list: an invalid entry would only fail on
+    // every read, so it falls back rather than breaking Shared modpacks.
+    sharedPacksRepo:
+      normalizeRepoSlug(readTrimmedString(source, 'sharedPacksRepo')) ??
+      normalizeRepoSlug(defaults.sharedPacksRepo) ??
+      DEFAULT_REGISTRY_REPO,
+
   };
 }

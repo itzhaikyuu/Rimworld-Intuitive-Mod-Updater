@@ -42,6 +42,12 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.on('game:mod-sync', listener);
     return () => ipcRenderer.removeListener('game:mod-sync', listener);
   },
+  /** Fires when the Mods folder changes outside RIMU (Steam, RimSort, Explorer). */
+  onModsFolderChanged: (cb: () => void) => {
+    const listener = () => cb();
+    ipcRenderer.on('mods:folderChanged', listener);
+    return () => ipcRenderer.removeListener('mods:folderChanged', listener);
+  },
   resolveModsFolder: (selectedPath: string) =>
     ipcRenderer.invoke('mods:resolveFolder', selectedPath),
   openFolder: (target?: string) => ipcRenderer.invoke('mods:openFolder', target),
@@ -71,6 +77,71 @@ const electronAPI: ElectronAPI = {
   }) => ipcRenderer.invoke('mods:enableDownloaded', input),
   getActiveModIds: () => ipcRenderer.invoke('mods:activeModIds'),
   sortModsLoadOrder: () => ipcRenderer.invoke('mods:sortLoadOrder'),
+  /** Recolors the window buttons that sit over the app's own top bar. */
+  setTitleBarOverlay: (colors: { color?: string; symbolColor?: string }) =>
+    ipcRenderer.invoke('app:titleBarOverlay', colors),
+  checkLoadOrderSorted: () => ipcRenderer.invoke('mods:sortState'),
+  getModMeta: () => ipcRenderer.invoke('modMeta:list'),
+  setModMeta: (input: { packageId: string; tags?: string[]; note?: string }) =>
+    ipcRenderer.invoke('modMeta:set', input),
+  listLoadOrders: () => ipcRenderer.invoke('loadOrders:list'),
+  listLoadOrderHistory: () => ipcRenderer.invoke('loadOrders:history'),
+  saveLoadOrder: (input: { name: string; ids: string[] }) =>
+    ipcRenderer.invoke('loadOrders:save', input),
+  deleteLoadOrder: (id: string) =>
+    ipcRenderer.invoke('loadOrders:delete', id),
+  scanTextureConflicts: () => ipcRenderer.invoke('mods:textureConflicts'),
+  readTexturePreview: (input: { folder: string; path: string }) =>
+    ipcRenderer.invoke('mods:texturePreview', input),
+  scanTexturesForOptimizer: (input: {
+    folders: string[];
+    forceReencode?: boolean;
+    maxSize?: number;
+    scope?: 'all' | 'active';
+  }) => ipcRenderer.invoke('textures:optimizeScan', input),
+  lastTextureOptimizerScan: () =>
+    ipcRenderer.invoke('textures:optimizeLastScan'),
+  listSharedModpacks: () => ipcRenderer.invoke('registry:list'),
+  packInfo: (url: string) => ipcRenderer.invoke('registry:packInfo', url),
+  voteSharedModpack: (input: { issue: number; value: 1 | -1 | 0 }) =>
+    ipcRenderer.invoke('registry:vote', input),
+  sharedVotes: (issues: number[]) =>
+    ipcRenderer.invoke('registry:votes', issues),
+  sharedSubmission: (instanceId: string) =>
+    ipcRenderer.invoke('registry:submission', instanceId),
+  updateSharedSubmission: (instanceId: string) =>
+    ipcRenderer.invoke('registry:updateSubmission', instanceId),
+  removeSharedSubmission: (instanceId: string) =>
+    ipcRenderer.invoke('registry:removeSubmission', instanceId),
+
+  optimizeTextures: (input: {
+    folders: string[];
+    forceReencode?: boolean;
+    maxSize?: number;
+    backupOriginals?: boolean;
+  }) => ipcRenderer.invoke('textures:optimize', input),
+  rollbackTextureOptimization: () =>
+    ipcRenderer.invoke('textures:optimizeRollback'),
+  resetGameTextureCache: () => ipcRenderer.invoke('textures:resetCache'),
+  onOptimizeProgress: (
+    cb: (event: { done: number; total: number }) => void
+  ) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: { done: number; total: number }
+    ) => cb(payload);
+    ipcRenderer.on('textures:optimizeProgress', listener);
+    return () =>
+      ipcRenderer.removeListener('textures:optimizeProgress', listener);
+  },
+  searchModsText: (query: string) =>
+    ipcRenderer.invoke('mods:searchText', { query }),
+  setLoadOrder: (ids: string[]) =>
+    ipcRenderer.invoke('mods:setLoadOrder', ids),
+  moveModInLoadOrder: (input: {
+    packageId: string;
+    move: { direction: 'up' | 'down' } | { before: string } | { after: string };
+  }) => ipcRenderer.invoke('mods:moveMod', input),
   parseModAbout: (folder: string) =>
     ipcRenderer.invoke('mods:parseAbout', folder),
 
@@ -322,6 +393,20 @@ const electronAPI: ElectronAPI = {
   exportInstanceModpack: (instanceId: string) =>
     ipcRenderer.invoke('modpacks:exportInstance', instanceId),
   pickModpackFile: () => ipcRenderer.invoke('modpacks:pickFile'),
+  shareModpack: (instanceId: string, force?: boolean) =>
+    ipcRenderer.invoke('modpacks:shareInstance', instanceId, force),
+  readModpackExtra: (instanceId: string) =>
+    ipcRenderer.invoke('modpackExtra:read', instanceId),
+  saveModpackExtra: (
+    instanceId: string,
+    extra: { description?: string; thumbnail?: string }
+  ) => ipcRenderer.invoke('modpackExtra:save', instanceId, extra),
+  fetchModpackLink: (url: string) =>
+    ipcRenderer.invoke('modpacks:fetchLink', url),
+  submitModpackToRegistry: (instanceId: string, repo: string) =>
+    ipcRenderer.invoke('modpacks:submitToRegistry', instanceId, repo),
+  collabAvailability: (mods: { name: string; packageId: string }[]) =>
+    ipcRenderer.invoke('modpacks:collabAvailability', mods),
   getInstalledGameVersion: () => ipcRenderer.invoke('app:gameVersion'),
   planWorkshopCollection: (workshopId: string) =>
     ipcRenderer.invoke('workshop:planCollection', workshopId),

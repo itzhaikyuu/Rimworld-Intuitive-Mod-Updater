@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { mergeStoredConfig } from './configMerge';
+import { DEFAULT_REGISTRY_REPO, normalizeRepoSlug } from './registryUrls';
 import { getRimWorldGameCandidates } from './steamPaths';
 import { getNonSteamRimWorldCandidates, isRimWorldInstall } from './gameInstallPaths';
 import type { GameInstallDetection } from '../src/types/mods';
@@ -26,6 +27,8 @@ export interface StoredAppConfig {
   autoDownloadDependencies: boolean;
   /** Check for mod updates at startup and queue them without asking. */
   autoUpdateMods: boolean;
+  /** Minutes between automatic Workshop update checks; 0 turns them off. */
+  modUpdateCheckMinutes: number;
   instanceMode: boolean;
   activeInstanceId: string;
   instancesFolder: string;
@@ -46,6 +49,8 @@ export interface StoredAppConfig {
   modVersionLocks?: Record<string, string>;
   /** User accepted that one-line-behind mods may misbehave. */
   hideOlderVersionWarnings?: boolean;
+  /** GitHub `owner/repo` of the shared modpack list, empty when unset. */
+  sharedPacksRepo?: string;
 }
 
 export interface PublicAppConfig {
@@ -57,6 +62,7 @@ export interface PublicAppConfig {
   backupUpdatedMods: boolean;
   autoDownloadDependencies: boolean;
   autoUpdateMods: boolean;
+  modUpdateCheckMinutes: number;
   hasGithubToken: boolean;
   githubTokenMasked: string;
   instanceMode: boolean;
@@ -72,6 +78,8 @@ export interface PublicAppConfig {
   language?: 'en' | 'zh' | 'ru' | 'es' | 'de' | 'ja';
   modVersionLocks: Record<string, string>;
   hideOlderVersionWarnings: boolean;
+  /** GitHub `owner/repo` of the shared modpack list, empty when unset. */
+  sharedPacksRepo: string;
 }
 
 export function getUserDataDir(): string {
@@ -176,6 +184,9 @@ export function getDefaultConfig(): StoredAppConfig {
     autoDownloadDependencies: true,
     // Updating mods without being asked is never the default.
     autoUpdateMods: false,
+    // A background check only reads Steam's metadata; ten minutes keeps a long
+    // session's update list current without hammering the API.
+    modUpdateCheckMinutes: 10,
     instanceMode: false,
     activeInstanceId: '',
     instancesFolder: getDefaultInstancesFolder(),
@@ -186,6 +197,7 @@ export function getDefaultConfig(): StoredAppConfig {
     sorterImportPromptSeen: false,
     modVersionLocks: {},
     hideOlderVersionWarnings: false,
+    sharedPacksRepo: DEFAULT_REGISTRY_REPO,
   };
 }
 
@@ -297,6 +309,7 @@ export function sanitizePublicConfig(cfg: StoredAppConfig): PublicAppConfig {
     backupUpdatedMods: cfg.backupUpdatedMods,
     autoDownloadDependencies: cfg.autoDownloadDependencies,
     autoUpdateMods: cfg.autoUpdateMods,
+    modUpdateCheckMinutes: cfg.modUpdateCheckMinutes,
     hasGithubToken: hasToken,
     githubTokenMasked: masked,
     instanceMode: cfg.instanceMode,
@@ -311,6 +324,8 @@ export function sanitizePublicConfig(cfg: StoredAppConfig): PublicAppConfig {
     language: cfg.language ?? 'en',
     modVersionLocks: cfg.modVersionLocks ?? {},
     hideOlderVersionWarnings: cfg.hideOlderVersionWarnings ?? false,
+    sharedPacksRepo:
+      normalizeRepoSlug(cfg.sharedPacksRepo) ?? DEFAULT_REGISTRY_REPO,
   };
 }
 

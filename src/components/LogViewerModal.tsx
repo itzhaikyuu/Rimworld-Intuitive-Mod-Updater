@@ -39,7 +39,10 @@ interface GameLog {
 
 interface LogViewerModalProps {
   isOpen: boolean;
-  onClose: () => void;
+  /** Only needed in modal mode; the page variant has nothing to close. */
+  onClose?: () => void;
+  /** 'page' drops the backdrop and footer close, for the Troubleshooting tab. */
+  variant?: 'modal' | 'page';
 }
 
 const MAX_RENDERED_LINES = 4000;
@@ -61,8 +64,10 @@ function parentDir(target: string): string {
 export const LogViewerModal: React.FC<LogViewerModalProps> = ({
   isOpen,
   onClose,
+  variant = 'modal',
 }) => {
   const { t } = useTranslation();
+  const asPage = variant === 'page';
   const [log, setLog] = useState<GameLog | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -167,14 +172,24 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
 
   return (
     <div
-      // Opened from Settings, which is mounted later in the DOM: it needs to sit
-      // on top of the dialog that launched it.
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 backdrop-blur-md p-4"
-      role="dialog"
-      aria-modal="true"
+      // As a modal it sits on top of the dialog that opened it; as a page it
+      // fills the Troubleshooting tab instead.
+      className={
+        asPage
+          ? 'flex flex-1 flex-col min-h-0 bg-[var(--bg-canvas)]'
+          : 'fixed inset-0 z-[60] flex items-center justify-center bg-black/45 backdrop-blur-md p-4'
+      }
+      role={asPage ? undefined : 'dialog'}
+      aria-modal={asPage ? undefined : true}
       aria-labelledby="log-viewer-title"
     >
-      <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl">
+      <div
+        className={
+          asPage
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+            : 'flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl'
+        }
+      >
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3">
           <div className="min-w-0">
             <h2
@@ -464,13 +479,15 @@ export const LogViewerModal: React.FC<LogViewerModalProps> = ({
               'Read-only. The full log is always under its own tab.'
             )}
           </p>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-          >
-            {t('settings.close', 'Close')}
-          </button>
+          {!asPage && (
+            <button
+              type="button"
+              onClick={() => onClose?.()}
+              className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+            >
+              {t('settings.close', 'Close')}
+            </button>
+          )}
         </div>
       </div>
     </div>

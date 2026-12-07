@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { replaceActiveModsInXml } from './loadOrder';
 
 /**
  * ModsConfig.xml editing lives here (no Electron imports) so the enable/disable
@@ -182,6 +183,90 @@ export async function mirrorModsConfig(
   await fsp.writeFile(tempPath, sourceXml, 'utf-8');
   await fsp.rename(tempPath, targetPath);
   return true;
+}
+
+/**
+ * One hand-made change to the load order: a slot up or down, or next to
+ * another mod. Both directions exist because the two UIs that produce them
+ * know different things: the arrows only know a direction, a drag knows exactly
+ * where the row was dropped.
+ */
+export type LoadOrderMove =
+  | { direction: 'up' | 'down' }
+  | { before: string }
+  | { after: string };
+
+const CORE_PACKAGE_ID = 'ludeon.rimworld';
+
+/**
+ * Moves one active mod inside `<activeMods>` and returns the new order.
+ *
+ * Core is the game's own base package and must stay first, so it is never
+ * moved and nothing is ever placed above it. Unknown ids change nothing, which
+ * keeps a stale window from corrupting a list that changed underneath it.
+ */
+export function moveActiveModInXml(
+  xml: string,
+  packageId: string,
+  move: LoadOrderMove
+): { order: string[]; changed: boolean } {
+  const order = listActiveModIds(xml);
+  const id = packageId.trim().toLowerCase();
+  const from = order.indexOf(id);
+  if (from < 0 || id === CORE_PACKAGE_ID) return { order, changed: false };
+
+  // Index is computed against the list without the moved entry, so the insert
+  // position means the same thing whether the mod travels up or down.
+  const next = order.filter((entry) => entry !== id);
+  let insertAt: number;
+  if ('direction' in move) {
+    if (move.direction === 'up') {
+      if (from === 0) return { order, changed: false };
+      insertAt = from - 1;
+    } else {
+      if (from === order.length - 1) return { order, changed: false };
+      insertAt = from + 1;
+    }
+  } else if ('before' in move) {
+    const at = next.indexOf(move.before.trim().toLowerCase());
+    if (at < 0) return { order, changed: false };
+    insertAt = at;
+  } else {
+    const at = next.indexOf(move.after.trim().toLowerCase());
+    if (at < 0) return { order, changed: false };
+    insertAt = at + 1;
+  }
+
+  const coreFirst = order[0] === CORE_PACKAGE_ID;
+  const lowest = coreFirst ? 1 : 0;
+  insertAt = Math.max(lowest, Math.min(insertAt, next.length));
+
+  next.splice(insertAt, 0, id);
+  const changed = next.some((entry, index) => entry !== order[index]);
+  return { order: changed ? next : order, changed };
+}
+
+/**
+ * Applies one move to the ModsConfig.xml on disk. Writes through a temp file,
+ * so an interrupted write can never leave a half-written load order behind.
+ */
+export async function moveModInModsConfig(
+  modsConfigPath: string,
+  packageId: string,
+  move: LoadOrderMove
+): Promise<{ path: string; order: string[]; changed: boolean }> {
+  if (!fs.existsSync(modsConfigPath)) {
+    throw new Error(`ModsConfig.xml not found at ${modsConfigPath}.`);
+  }
+  const xml = await fsp.readFile(modsConfigPath, 'utf-8');
+  const result = moveActiveModInXml(xml, packageId, move);
+  if (!result.changed) {
+    return { path: modsConfigPath, order: result.order, changed: false };
+  }
+  const tempPath = `${modsConfigPath}.rimu-move.tmp`;
+  await fsp.writeFile(tempPath, replaceActiveModsInXml(xml, result.order), 'utf-8');
+  await fsp.rename(tempPath, modsConfigPath);
+  return { path: modsConfigPath, order: result.order, changed: true };
 }
 
 /**

@@ -133,7 +133,9 @@ export function parseAboutXml(
   const packageId =
     declaredPackageId ||
     `local.${fallbackName.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
-  const version = extractXmlTag(rootXml, 'modVersion') || '1.0.0';
+  // Many mods never set modVersion. An empty string keeps the UI from
+  // inventing a 1.0.0 that the mod never claimed.
+  const version = extractXmlTag(rootXml, 'modVersion') || '';
   const supportedVersions = extractSupportedVersions(rootXml);
   const description = extractXmlTag(rootXml, 'description') || '';
 

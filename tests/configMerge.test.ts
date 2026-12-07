@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeStoredConfig } from '../electron/configMerge';
 import type { StoredAppConfig } from '../electron/config';
+import { DEFAULT_REGISTRY_REPO } from '../src/utils/registryLinks';
 
 function makeDefaults(): StoredAppConfig {
   return {
@@ -14,6 +15,7 @@ function makeDefaults(): StoredAppConfig {
     backupUpdatedMods: true,
     autoDownloadDependencies: true,
     autoUpdateMods: false,
+    modUpdateCheckMinutes: 10,
     instanceMode: false,
     activeInstanceId: '',
     instancesFolder: 'C:\\Users\\me\\Documents\\RIMU\\Instances',
@@ -24,6 +26,26 @@ function makeDefaults(): StoredAppConfig {
     language: 'en',
   };
 }
+
+test('an empty shared list falls back to the built-in repo', () => {
+  const defaults = makeDefaults();
+  defaults.sharedPacksRepo = DEFAULT_REGISTRY_REPO;
+
+  const empty = mergeStoredConfig({ sharedPacksRepo: '' }, defaults);
+  assert.equal(empty.sharedPacksRepo, DEFAULT_REGISTRY_REPO);
+
+  const invalid = mergeStoredConfig({ sharedPacksRepo: 'not a repo' }, defaults);
+  assert.equal(invalid.sharedPacksRepo, DEFAULT_REGISTRY_REPO);
+
+  const custom = mergeStoredConfig({ sharedPacksRepo: 'someone/their-list' }, defaults);
+  assert.equal(custom.sharedPacksRepo, 'someone/their-list');
+
+  const url = mergeStoredConfig(
+    { sharedPacksRepo: 'https://github.com/someone/their-list' },
+    defaults
+  );
+  assert.equal(url.sharedPacksRepo, 'someone/their-list');
+});
 
 test('mergeStoredConfig preserves valid user settings', () => {
   const merged = mergeStoredConfig(

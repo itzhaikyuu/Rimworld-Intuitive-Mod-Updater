@@ -1,4 +1,5 @@
 import AppearanceSettings from './AppearanceSettings';
+import { ReleaseNotes } from './PatchNotesPanel';
 import React, { useEffect, useState } from 'react';
 import {
   Check,
@@ -32,6 +33,7 @@ import {
 import { LanguageId, SUPPORTED_LANGUAGES, useTranslation } from '../i18n';
 import pkg from '../../package.json';
 import { desktopApi } from '../utils/desktopApi';
+import { GITHUB_TOKEN_URL, normalizeRepoSlug } from '../utils/registryLinks';
 import {
   EMPTY_COLORS,
   applyCustomTheme,
@@ -175,8 +177,6 @@ interface SettingsModalProps {
   steamCmdLabel: string;
   steamCmdLogs: string[];
   onAutoDetectSteamCmd: () => void;
-  onOpenTroubleshooting?: () => void;
-  onOpenLogViewer?: () => void;
   /** Reopens the one-time "copy a RimSort setup" offer. */
   onOpenSorterImport?: () => void;
 }
@@ -290,8 +290,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   steamCmdLabel,
   steamCmdLogs,
   onAutoDetectSteamCmd,
-  onOpenTroubleshooting,
-  onOpenLogViewer,
   onOpenSorterImport,
 }) => {
   const { t } = useTranslation();
@@ -302,6 +300,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [modsConfigInput, setModsConfigInput] = useState(config.modsConfigPath);
   const [instancesFolderInput, setInstancesFolderInput] = useState(
     config.instancesFolder
+  );
+  const [sharedPacksRepoInput, setSharedPacksRepoInput] = useState(
+    config.sharedPacksRepo ?? ''
   );
   const [tokenInput, setTokenInput] = useState('');
   const [saving, setSaving] = useState(false);
@@ -334,6 +335,65 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Deep links (a broken path, say) pass their own starting section.
   const [activeSection, setActiveSection] =
     useState<SettingsSectionId>('general');
+  /** Release notes for this build, read the first time About is opened. */
+  const [releaseNotes, setReleaseNotes] = useState<{
+    version: string;
+    notes: string;
+    releaseUrl: string;
+    /** The notes describe a version newer than the one running. */
+    updateAvailable: boolean;
+  } | null>(null);
+  const [releaseNotesLoading, setReleaseNotesLoading] = useState(false);
+  const [releaseNotesError, setReleaseNotesError] = useState<string | null>(
+    null
+  );
+
+  // Fetched on the first visit to About only: the request goes to GitHub, so it
+  // has no business running while the dialog sits on another section.
+  useEffect(() => {
+    if (
+      !isOpen ||
+      activeSection !== 'about' ||
+      releaseNotes ||
+      releaseNotesLoading ||
+      // A failed attempt stays failed until the dialog is reopened; without
+      // this the guard would retry on every render of the error state.
+      releaseNotesError
+    )
+      return;
+    let active = true;
+    setReleaseNotesLoading(true);
+    setReleaseNotesError(null);
+    void desktopApi
+      .checkAppUpdate()
+      .then((res) => {
+        if (!active) return;
+        setReleaseNotes({
+          version: res.latestVersion || res.currentVersion,
+          notes: res.releaseNotes ?? '',
+          releaseUrl: res.releaseUrl ?? '',
+          updateAvailable: Boolean(res.updateAvailable),
+        });
+      })
+      .catch(() => {
+        if (active) {
+          setReleaseNotesError(
+            t('patchNotes.loadFailed', 'Could not load the release notes.')
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setReleaseNotesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, activeSection, releaseNotes, releaseNotesLoading, releaseNotesError, t]);
+
+  useEffect(() => {
+    // Closing the dialog clears a failure so the next visit asks GitHub again.
+    if (!isOpen) setReleaseNotesError(null);
+  }, [isOpen]);
 
   const activeInstance =
     instances.find((i) => i.id === config.activeInstanceId) ??
@@ -351,6 +411,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setRimWorldExeInput(config.rimWorldExePath);
       setModsConfigInput(config.modsConfigPath);
       setInstancesFolderInput(config.instancesFolder);
+      setSharedPacksRepoInput(config.sharedPacksRepo ?? '');
       setTokenInput('');
       setFeedback(null);
     }
@@ -385,7 +446,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    setColorEditorTheme(config.theme === 'custom' ? 'custom' : null);
+    // Selecting Custom does not open its editor; the popup is opened by the
+    // gear on a theme card and nowhere else.
+    setColorEditorTheme(null);
     setCustomColors(readColorsForTheme(config.theme));
   }, [isOpen, config.theme]);
 
@@ -397,11 +460,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (theme === config.theme) applyCustomTheme(next);
   };
 
-  // The color editor is per theme and only exists while one is open — the
-  // Custom theme keeps it open, a preset opens it from its gear button.
-  const editorTheme: ThemeId | null =
-    colorEditorTheme ?? (config.theme === 'custom' ? 'custom' : null);
+  // The color editor is per theme and only exists while one is open.
+  const editorTheme: ThemeId | null = colorEditorTheme;
   const editorPreset = THEME_OPTIONS.find((theme) => theme.id === editorTheme);
+
+  // The popup is the top layer, so Escape closes it rather than the settings.
+  useEffect(() => {
+    if (!colorEditorTheme) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setColorEditorTheme(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [colorEditorTheme]);
 
   if (!isOpen) return null;
 
@@ -431,15 +502,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSavePathsAndToken = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    // Only what actually changed: sending the paths back unchanged makes the
+    // app rescan the Mods folder and the load order for nothing.
+    const patch: ConfigUpdatePatch = {};
+    if (steamCmdInput !== config.steamCmdPath) {
+      patch.steamCmdPath = steamCmdInput;
+    }
+    const exePath = rimWorldExeInput.trim();
+    if (exePath !== config.rimWorldExePath) patch.rimWorldExePath = exePath;
+    const modsConfigPath = modsConfigInput.trim();
+    if (modsConfigPath !== config.modsConfigPath) {
+      patch.modsConfigPath = modsConfigPath;
+    }
+    if (tokenInput.trim()) patch.githubToken = tokenInput.trim();
+    if (Object.keys(patch).length === 0) {
+      setFeedback(t('settings.noChanges', 'Nothing to save — no paths changed.'));
+      return;
+    }
+
     setSaving(true);
     setFeedback(null);
     try {
-      await onSaveConfig({
-        steamCmdPath: steamCmdInput,
-        rimWorldExePath: rimWorldExeInput.trim(),
-        modsConfigPath: modsConfigInput.trim(),
-        ...(tokenInput.trim() ? { githubToken: tokenInput.trim() } : {}),
-      });
+      await onSaveConfig(patch);
       setTokenInput('');
       setFeedback(t('settings.saved', 'Settings saved to local configuration.'));
     } catch (err) {
@@ -571,7 +655,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <label className="flex items-center justify-between gap-3 cursor-pointer">
               <span className="text-[12px] text-[var(--text-secondary)]">
-                {t('settings.showCollabProjects', 'Show FCP & ESCP collaboration mod tabs')}
+                {t(
+                  'settings.showCollabProjects',
+                  'Show the Git tab (FCP & ESCP projects)'
+                )}
               </span>
               <input
                 type="checkbox"
@@ -727,6 +814,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
                 className="mt-0.5 w-4 h-4 rounded accent-[var(--accent)] cursor-pointer shrink-0"
               />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 p-3 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)]">
+              <div className="space-y-0.5">
+                <div className="text-[12.5px] font-semibold text-[var(--text-heading)]">
+                  {t('settings.updateCheckInterval', 'Check for mod updates every')}
+                </div>
+                <p className="text-[11.5px] text-[var(--text-muted)]">
+                  {t(
+                    'settings.updateCheckIntervalBody',
+                    'Only Steam metadata is read, so this never downloads or changes a mod. The update list refreshes on its own while RIMU stays open.'
+                  )}
+                </p>
+              </div>
+              <select
+                value={String(config.modUpdateCheckMinutes ?? 10)}
+                onChange={async (e) => {
+                  await onSaveConfig({
+                    modUpdateCheckMinutes: Number(e.target.value),
+                  });
+                }}
+                className="shrink-0 px-2.5 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
+              >
+                <option value="0">{t('settings.updateCheckOff', 'Off')}</option>
+                <option value="10">
+                  {t('settings.updateCheckEvery10', 'Every 10 minutes')}
+                </option>
+                <option value="30">
+                  {t('settings.updateCheckEvery30', 'Every 30 minutes')}
+                </option>
+                <option value="60">
+                  {t('settings.updateCheckEvery60', 'Every hour')}
+                </option>
+              </select>
             </label>
           </section>
 
@@ -1128,6 +1249,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {t('nav.instances', 'Instances')}
                 </button>
               </div>
+            </div>
+
+            <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5">
+              <label
+                htmlFor="shared-packs-repo-input"
+                className="block text-[12px] font-medium text-[var(--text-primary)]"
+              >
+                {t('settings.sharedPacksRepo', 'Shared modpack list')}
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id="shared-packs-repo-input"
+                  type="text"
+                  value={sharedPacksRepoInput}
+                  onChange={(e) => setSharedPacksRepoInput(e.target.value)}
+                  placeholder="owner/repo"
+                  spellCheck={false}
+                  className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
+                />
+                {(normalizeRepoSlug(sharedPacksRepoInput) ?? '') !==
+                  (config.sharedPacksRepo ?? '') && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onSaveConfig({
+                        sharedPacksRepo: normalizeRepoSlug(sharedPacksRepoInput) ?? '',
+                      });
+                      setFeedback(t('settings.sharedPacksSaved', 'Shared list saved.'));
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[11.5px] font-semibold text-[var(--accent-fg)]"
+                  >
+                    {t('settings.save', 'Save')}
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+                {t(
+                  'settings.sharedPacksRepoHint',
+                  'GitHub owner/repo of a list built from the registry template. Leave it empty to hide Shared modpacks.'
+                )}
+              </p>
+              {sharedPacksRepoInput.trim() &&
+                !normalizeRepoSlug(sharedPacksRepoInput) && (
+                  <p className="text-[11px] text-[var(--status-err)]">
+                    {t(
+                      'settings.sharedPacksRepoBad',
+                      'Use the form owner/repo, or paste the repository URL.'
+                    )}
+                  </p>
+                )}
             </div>
 
             {config.instanceMode && (
@@ -1684,68 +1855,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* 5b. Layout, corners and density (device-local) */}
           <AppearanceSettings />
 
-          {/* 6. Colors for the theme whose editor was opened (hidden otherwise) */}
-          {editorTheme && (
-            <section className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]">
-                  <Palette className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                  <span className="truncate">
-                    {t('settings.themeColorsFor', {
-                      name:
-                        editorPreset?.name ?? t('settings.themeName', 'Theme'),
-                    })}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setColorEditorTheme(null)}
-                  className="text-[11.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-                >
-                  {t('settings.close', 'Close')}
-                </button>
-              </div>
-              <p className="break-words text-[11.5px] text-[var(--text-muted)]">
-                {t(
-                  'settings.colorOverridesHint',
-                  'Overrides saved with this theme only; the other themes keep their own. Reset a color to go back to the preset.'
-                )}
-              </p>
-              <div className="space-y-2">
-                <ColorRow
-                  label={t('settings.customAccent', 'Buttons & accent')}
-                  hint={t(
-                    'settings.customAccentHint',
-                    'Using the preset accent'
-                  )}
-                  value={customColors.accent}
-                  fallback={editorPreset?.accent ?? '#b9530a'}
-                  onChange={(accent) => updateCustomColors({ accent })}
-                />
-                <ColorRow
-                  label={t('settings.customBackground', 'Background')}
-                  hint={t(
-                    'settings.customBackgroundHint',
-                    'Using the preset background'
-                  )}
-                  value={customColors.background}
-                  fallback={editorPreset?.bg ?? '#040506'}
-                  onChange={(background) => updateCustomColors({ background })}
-                />
-              </div>
-              {themeHasCustomColors(editorTheme) && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateCustomColors({ accent: null, background: null })
-                  }
-                  className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)]"
-                >
-                  {t('settings.usePresetColors', 'Use preset colors')}
-                </button>
-              )}
-            </section>
-          )}
               </>
             )}
             {activeSection === 'advanced' && (
@@ -1807,77 +1916,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               autoComplete="off"
               className="w-full px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
             />
-            <p className="text-[11.5px] text-[var(--text-muted)]">
-              {t(
-                'settings.tokenHint',
-                'Saved locally on disk to raise the GitHub API rate limit for the FCP tab from 60 to 5,000 requests/hour.'
-              )}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11.5px] text-[var(--text-muted)]">
+                {t(
+                  'settings.tokenHint',
+                  'Saved locally on disk. Raises the FCP tab\u2019s GitHub limit from 60 to 5,000 requests/hour, and lets you vote and post to the shared list.'
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  window.open(GITHUB_TOKEN_URL, '_blank', 'noopener')
+                }
+                className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-[var(--accent)] hover:underline"
+              >
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                {t('settings.tokenCreate', 'Create a token')}
+              </button>
+            </div>
           </section>
 
-          {/* 5. Troubleshooting: deliberately not a main tab, but always here */}
-          {onOpenTroubleshooting && (
-            <section className="pt-3 border-t border-[var(--border-subtle)]">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-3 py-2.5">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]">
-                    <Wrench
-                      className="w-3.5 h-3.5 text-[var(--accent)]"
-                      aria-hidden="true"
-                    />
-                    {t('settings.troubleshooting', 'Troubleshooting')}
-                  </div>
-                  <p className="text-[11.5px] text-[var(--text-muted)]">
-                    {t(
-                      'settings.troubleshootingBody',
-                      'Checks the mods folder, ModsConfig.xml, SteamCMD, Git and the RimWorld log. Everything stays on this PC.'
-                    )}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  // Settings stays open behind it, so closing the
-                  // diagnostics view lands back here instead of the app.
-                  onClick={() => onOpenTroubleshooting()}
-                  className="shrink-0 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
-                >
-                  {t('settings.openDiagnostics', 'Open diagnostics')}
-                </button>
-              </div>
-            </section>
-          )}
-
-          {/* 6. Log viewer: raw Player.log lines, separate from the checks */}
-          {onOpenLogViewer && (
-            <section className="pt-2.5 border-t border-[var(--border-subtle)]">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-3 py-2.5">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]">
-                    <FileText
-                      className="w-3.5 h-3.5 text-[var(--accent)]"
-                      aria-hidden="true"
-                    />
-                    {t('settings.logViewer', 'Log viewer')}
-                  </div>
-                  <p className="text-[11.5px] text-[var(--text-muted)]">
-                    {t(
-                      'settings.logViewerBody',
-                      "Reads RimWorld's Player.log with search and error/warning filters. Read-only; no checks are run here."
-                    )}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  // Same as diagnostics: the log viewer closes back to
-                  // Settings rather than dropping the user into the app.
-                  onClick={() => onOpenLogViewer()}
-                  className="shrink-0 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
-                >
-                  {t('settings.openLogViewer', 'Open log viewer')}
-                </button>
-              </div>
-            </section>
-          )}
               </>
             )}
             {activeSection === 'about' && (
@@ -1969,6 +2027,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
           </section>
+
+          {/* What changed in this build, the same notes the version label
+              opens elsewhere, so About answers "what did I just install?". */}
+          <section className="space-y-1.5 pt-3 border-t border-[var(--border-subtle)]">
+            <div className="flex flex-wrap items-center gap-1.5 text-[12px] font-semibold text-[var(--text-heading)]">
+              <FileText
+                className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]"
+                aria-hidden="true"
+              />
+              {releaseNotes?.version
+                ? t('patchNotes.titleWithVersion', {
+                    version: releaseNotes.version.replace(/^v/i, ''),
+                  })
+                : t('patchNotes.title', 'Patch notes')}
+              {releaseNotes?.updateAvailable && (
+                <span className="text-[10.5px] font-medium text-[var(--accent)]">
+                  {t('patchNotes.updateAvailable', 'update available')}
+                </span>
+              )}
+            </div>
+            <div className="max-h-64 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2">
+              {releaseNotesLoading && (
+                <p className="text-[12px] text-[var(--text-muted)]">
+                  {t('patchNotes.loading', 'Loading notes…')}
+                </p>
+              )}
+              {!releaseNotesLoading && releaseNotesError && (
+                <p className="text-[12px] text-[var(--status-warn)]">
+                  {releaseNotesError}
+                </p>
+              )}
+              {!releaseNotesLoading && !releaseNotesError && (
+                <ReleaseNotes notes={releaseNotes?.notes ?? ''} />
+              )}
+              {!releaseNotesLoading &&
+                !releaseNotesError &&
+                !releaseNotes?.notes.trim() && (
+                  <p className="text-[12px] text-[var(--text-muted)]">
+                    {t(
+                      'patchNotes.empty',
+                      'No release notes were published for this version.'
+                    )}
+                  </p>
+                )}
+            </div>
+            {releaseNotes?.releaseUrl &&
+              /^https:\/\//i.test(releaseNotes.releaseUrl) && (
+                <a
+                  href={releaseNotes.releaseUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--accent)]"
+                >
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  {t('patchNotes.openRelease', 'Open release on GitHub')}
+                </a>
+              )}
+          </section>
               </>
             )}
           </form>
@@ -2000,6 +2116,118 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
       </div>
+
+      {/* Color popup. It floats over the settings pane instead of sitting at the
+          bottom of it, so the swatches are reachable without scrolling. */}
+      {editorTheme && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 backdrop-blur-md p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('settings.themeColorsFor', {
+            name: editorPreset?.name ?? t('settings.themeName', 'Theme'),
+          })}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setColorEditorTheme(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-topbar)] px-4 py-3">
+              <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]">
+                <Palette
+                  className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  {t('settings.themeColorsFor', {
+                    name:
+                      editorPreset?.name ?? t('settings.themeName', 'Theme'),
+                  })}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setColorEditorTheme(null)}
+                aria-label={t('settings.close', 'Close')}
+                className="rounded p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-3 p-4">
+              <p className="break-words text-[11.5px] text-[var(--text-muted)]">
+                {t(
+                  'settings.colorOverridesHint',
+                  'Overrides saved with this theme only; the other themes keep their own. Reset a color to go back to the preset.'
+                )}
+              </p>
+
+              <div
+                className="flex h-12 items-center justify-center rounded-md border border-[var(--border-subtle)]"
+                style={{
+                  backgroundColor:
+                    customColors.background ?? editorPreset?.bg ?? '#040506',
+                }}
+              >
+                <span
+                  className="h-4 w-16 rounded-sm"
+                  style={{
+                    backgroundColor:
+                      customColors.accent ?? editorPreset?.accent ?? '#b9530a',
+                  }}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <ColorRow
+                  label={t('settings.customAccent', 'Buttons & accent')}
+                  hint={t(
+                    'settings.customAccentHint',
+                    'Using the preset accent'
+                  )}
+                  value={customColors.accent}
+                  fallback={editorPreset?.accent ?? '#b9530a'}
+                  onChange={(accent) => updateCustomColors({ accent })}
+                />
+                <ColorRow
+                  label={t('settings.customBackground', 'Background')}
+                  hint={t(
+                    'settings.customBackgroundHint',
+                    'Using the preset background'
+                  )}
+                  value={customColors.background}
+                  fallback={editorPreset?.bg ?? '#040506'}
+                  onChange={(background) => updateCustomColors({ background })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                {themeHasCustomColors(editorTheme) ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateCustomColors({ accent: null, background: null })
+                    }
+                    className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    {t('settings.usePresetColors', 'Use preset colors')}
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setColorEditorTheme(null)}
+                  className="rounded bg-[var(--accent)] px-3.5 py-1.5 text-[12px] font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)]"
+                >
+                  {t('settings.close', 'Close')}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

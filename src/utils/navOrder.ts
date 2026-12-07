@@ -13,9 +13,13 @@ export const DEFAULT_NAV_ORDER: MainTab[] = [
   'updater',
   'downloader',
   'downloaded',
+  'textures',
+  'troubleshooting',
   'fcp',
   'escp',
   'instances',
+  'shared',
+  'git',
 ];
 
 export function isMainTab(value: unknown): value is MainTab {

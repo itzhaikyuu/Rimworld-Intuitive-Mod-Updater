@@ -1,5 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { FolderOpen, Layers, Palette, Sparkles } from 'lucide-react';
+import {
+  FolderOpen,
+  LayoutDashboard,
+  Layers,
+  Palette,
+  Sparkles,
+} from 'lucide-react';
 import type {
   AppConfig,
   ConfigUpdatePatch,
@@ -12,6 +18,12 @@ import type {
 } from '../types/mods';
 import { LanguageId, SUPPORTED_LANGUAGES, useTranslation } from '../i18n';
 import { desktopApi } from '../utils/desktopApi';
+import {
+  readUiPrefs,
+  writeUiPrefs,
+  type AppearanceLayout,
+} from '../utils/uiPrefs';
+import { applyAppearance } from '../utils/appearance';
 import {
   tryNativeDirectoryPicker,
   tryNativeRimWorldExePicker,
@@ -206,6 +218,15 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
     config.autoProvisionInstances
   );
   const [theme, setTheme] = useState<ThemeId>(config.theme);
+  // The interface layout is a UI preference rather than a config field.
+  const [layout, setLayout] = useState<AppearanceLayout>(
+    () => readUiPrefs().appearanceLayout
+  );
+  const [showCollab, setShowCollab] = useState(
+    Boolean(config.showCollabProjects)
+  );
+  const [sharedRepo, setSharedRepo] = useState(config.sharedPacksRepo ?? '');
+  const [autoUpdateMods, setAutoUpdateMods] = useState(config.autoUpdateMods);
   const [language, setLanguage] = useState<LanguageId>(config.language ?? 'en');
   const [saving, setSaving] = useState(false);
   /** Result of the last check, kept with the path it was made for. */
@@ -262,6 +283,9 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
   const handleFinish = async () => {
     setSaving(true);
     try {
+      // Applied now as well as saved, so the shell switches as setup closes.
+      writeUiPrefs({ appearanceLayout: layout });
+      applyAppearance(readUiPrefs());
       await onComplete(
         {
           instanceMode,
@@ -272,6 +296,9 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
           syncRimPyConfig: instanceBackend === 'rimpy' ? true : syncRimPyConfig,
           autoDownloadDependencies,
           autoProvisionInstances,
+          autoUpdateMods,
+          showCollabProjects: showCollab,
+          sharedPacksRepo: sharedRepo.trim(),
           theme,
           language,
           hasCompletedSetup: true,
@@ -740,6 +767,128 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                 {t(
                   'firstRun.autoProvisionHint',
                   'After a Workshop download, RIMU creates or updates an instance, switches the new mods on and sorts them into place. Turn it off to leave downloads disabled until you enable them yourself.'
+                )}
+              </p>
+            </div>
+            <div className="space-y-1">
+              <label className="flex items-center justify-between gap-3 cursor-pointer text-[12px] text-[var(--text-secondary)]">
+                <span>
+                  {t(
+                    'settings.autoUpdateTitle',
+                    'Check for mod updates at startup and queue them'
+                  )}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={autoUpdateMods}
+                  onChange={(e) => setAutoUpdateMods(e.target.checked)}
+                  className="accent-[var(--accent)] w-4 h-4"
+                />
+              </label>
+              <p className="break-words text-[11px] text-[var(--text-muted)]">
+                {t(
+                  'settings.autoUpdateBody',
+                  'Off by default. When on, RIMU asks Steam which installed Workshop mods are behind and adds those updates to the download queue at launch.'
+                )}
+              </p>
+            </div>
+          </div>
+
+          {/* 4b. Where the tabs live, and the optional projects and list */}
+          <div className="space-y-2.5 pt-1">
+            <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-heading)]">
+              <LayoutDashboard
+                className="w-3.5 h-3.5 text-[var(--accent)]"
+                aria-hidden="true"
+              />
+              {t('appearance.layoutTitle', 'Layout')}
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {([
+                {
+                  id: 'top' as const,
+                  label: t('appearance.layout.top.label', 'Top bar'),
+                  hint: t(
+                    'appearance.layout.top.hint',
+                    'Tabs along the top, as before.'
+                  ),
+                },
+                {
+                  id: 'sidebar' as const,
+                  label: t('appearance.layout.sidebar.label', 'Sidebar'),
+                  hint: t(
+                    'appearance.layout.sidebar.hint',
+                    'Tabs down the left side, with labels.'
+                  ),
+                },
+                {
+                  id: 'rail' as const,
+                  label: t('appearance.layout.rail.label', 'Rail'),
+                  hint: t(
+                    'appearance.layout.rail.hint',
+                    'Icons only, down the left side.'
+                  ),
+                },
+              ]).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setLayout(option.id)}
+                  className={`px-2.5 py-2 rounded-lg border text-left transition-colors ${
+                    layout === option.id
+                      ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--text-heading)]'
+                      : 'bg-black/20 border-white/10 text-[var(--text-secondary)] hover:border-white/25'
+                  }`}
+                >
+                  <div className="text-[11.5px] font-semibold">{option.label}</div>
+                  <div className="mt-0.5 text-[10.5px] leading-snug text-[var(--text-muted)]">
+                    {option.hint}
+                  </div>
+                </button>
+              ))}
+            </div>
+            <label className="flex items-start gap-2 text-[11.5px]">
+              <input
+                type="checkbox"
+                checked={showCollab}
+                onChange={(e) => setShowCollab(e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--accent)]"
+              />
+              <span className="min-w-0">
+                <span className="block font-medium text-[var(--text-heading)]">
+                  {t(
+                    'settings.showCollabProjects',
+                    'Show the Git tab (FCP & ESCP projects)'
+                  )}
+                </span>
+                <span className="mt-0.5 block text-[11px] text-[var(--text-muted)]">
+                  {t(
+                    'firstRun.showCollabHint',
+                    'Adds a Git tab holding the Fallout and Elder Scrolls collaboration projects. It only lists mods; nothing is installed until you ask for it.'
+                  )}
+                </span>
+              </span>
+            </label>
+            <div className="space-y-1">
+              <label
+                htmlFor="first-run-shared-repo"
+                className="text-[12.5px] font-semibold text-[var(--text-heading)]"
+              >
+                {t('settings.sharedPacksRepo', 'Shared modpack list')}
+              </label>
+              <input
+                id="first-run-shared-repo"
+                type="text"
+                value={sharedRepo}
+                onChange={(e) => setSharedRepo(e.target.value)}
+                placeholder="owner/repo"
+                spellCheck={false}
+                className="w-full px-3 py-1.5 rounded-lg bg-black/30 border border-white/10 font-mono text-[11.5px] text-[var(--text-primary)]"
+              />
+              <p className="break-words text-[11px] text-[var(--text-muted)]">
+                {t(
+                  'settings.sharedPacksRepoHint',
+                  "GitHub owner/repo of a list made from the registry template. Empty uses RIMU's list."
                 )}
               </p>
             </div>

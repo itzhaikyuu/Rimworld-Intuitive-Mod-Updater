@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Copy,
   FileClock,
-  FileDown,
   FolderOpen,
   Layers,
   Loader2,
@@ -13,6 +12,7 @@ import {
   PackageOpen,
   PackagePlus,
   RotateCcw,
+  Share2,
   Trash2,
   X,
 } from 'lucide-react';
@@ -25,17 +25,21 @@ import {
 import type {
   InstanceBackupEntry,
   InstanceTransferProgress,
+  ModpackSummary,
 } from '../types/electron';
 import { desktopApi } from '../utils/desktopApi';
 import { useTranslation } from '../i18n';
 import { pickDirectory, pickModsConfigFile } from '../utils/folderPicker';
 import { UnusedModsModal } from './UnusedModsModal';
 import { SaveCompareModal } from './SaveCompareModal';
+import { ModpackLinkModal } from './ModpackLinkModal';
 
 interface InstancesViewProps {
   instancesFolder: string;
   instances: GameInstance[];
   activeInstanceId: string;
+  /** packageId -> mod name, used by the save comparison labels. */
+  modNames?: Record<string, string>;
   rimSortStatus?: RimSortDetectionStatus | null;
   /** Which app owns instances; RimSort tools only apply when it is selected. */
   instanceBackend?: InstanceBackendMode;
@@ -48,6 +52,7 @@ interface InstancesViewProps {
     modsConfigPath?: string;
     description?: string;
     setActive?: boolean;
+    modsMode?: 'isolated' | 'shared';
   }) => Promise<void>;
   onUpdateInstance: (input: {
     id: string;
@@ -73,6 +78,13 @@ interface InstancesViewProps {
   onExportModpack?: (instance: GameInstance) => void;
   /** Asks for a .rimu-modpack file and installs it as a new instance. */
   onImportModpack?: () => void;
+  /** A list opened from a shared link, ready for the modpack dialog. */
+  onSharedModpackPreview?: (preview: {
+    path: string;
+    pack: ModpackSummary;
+  }) => void;
+  /** GitHub `owner/repo` of the shared list, empty when it is not set up. */
+  registryRepo?: string;
 }
 
 interface InstanceFormState {
@@ -80,6 +92,8 @@ interface InstanceFormState {
   description: string;
   modsFolderPath: string;
   modsConfigPath: string;
+  /** False keeps its own copy of the mods; true uses the game's folder. */
+  sharedMods: boolean;
 }
 
 const EMPTY_FORM: InstanceFormState = {
@@ -87,12 +101,14 @@ const EMPTY_FORM: InstanceFormState = {
   description: '',
   modsFolderPath: '',
   modsConfigPath: '',
+  sharedMods: false,
 };
 
 export const InstancesView: React.FC<InstancesViewProps> = ({
   instancesFolder,
   instances,
   activeInstanceId,
+  modNames,
   rimSortStatus,
   instanceBackend,
   onRefreshRimSort,
@@ -109,7 +125,13 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   onCopyMods,
   onExportModpack,
   onImportModpack,
+  onSharedModpackPreview,
+  registryRepo = '',
 }) => {
+  // Which instance the Saves comparison runs against, so the dialog can say so
+  // instead of leaving the user to guess from a path.
+  const activeInstanceName =
+    instances.find((instance) => instance.id === activeInstanceId)?.name ?? '';
   const { t } = useTranslation();
   /** Resolves a key with an English fallback, then fills `{{placeholders}}`. */
   const withParams = (
@@ -122,6 +144,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
     );
   const [folderDraft, setFolderDraft] = useState(instancesFolder);
   const [savingFolder, setSavingFolder] = useState(false);
+  /** Which half of this page is showing: instances, or the shared list. */
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -195,6 +218,9 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
     );
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [savesOpen, setSavesOpen] = useState(false);
+  /** Instance whose list is being uploaded, and the link dialog's mode. */
+  const [shareTarget, setShareTarget] = useState<GameInstance | null>(null);
+  const [importLinkOpen, setImportLinkOpen] = useState(false);
   // Backups are listed in the app: picking one from a file dialog meant you
   // could not see what you had or which instance it belonged to.
   const [backupsOpen, setBackupsOpen] = useState(false);
@@ -275,6 +301,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
       description: inst.description,
       modsFolderPath: inst.modsFolderPath,
       modsConfigPath: inst.modsConfigPath,
+      sharedMods: Boolean(inst.sharedMods),
     });
     setErrorMsg(null);
     setFormOpen(true);
@@ -337,6 +364,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           modsFolderPath: form.modsFolderPath.trim() || undefined,
           modsConfigPath: form.modsConfigPath.trim() || undefined,
           setActive: true,
+          modsMode: form.sharedMods ? 'shared' : 'isolated',
         });
       }
       setFormOpen(false);
@@ -388,13 +416,13 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             {t('instances.unusedMods', 'Unused mods…')}
           </button>
-          {onImportModpack && (
+          {onSharedModpackPreview && (
             <button
               type="button"
-              onClick={onImportModpack}
+              onClick={() => setImportLinkOpen(true)}
               title={t(
                 'instances.importModpackHint',
-                'Install a .rimu-modpack file as a new instance'
+                'Install a modpack from a .rimu-modpack file or a shared link'
               )}
               className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
             >
@@ -731,6 +759,56 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                 </button>
               </div>
             </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-[12px] font-medium text-[var(--text-primary)] mb-1">
+                {t('instances.modsStorage', 'How should this instance store mods?')}
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(editingId) || Boolean(form.modsFolderPath.trim())}
+                  aria-pressed={!form.sharedMods}
+                  onClick={() => setForm((prev) => ({ ...prev, sharedMods: false }))}
+                  className={`rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-50 ${
+                    !form.sharedMods
+                      ? 'border-[var(--accent)] bg-[var(--bg-selected)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  <span className="block text-[12.5px] font-semibold text-[var(--text-heading)]">
+                    {t('instances.ownCopy', 'Own copy of the mods')}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-muted)]">
+                    {t(
+                      'instances.ownCopyHint',
+                      'Mods are copied into this instance, so every instance is fully independent. Uses more disk space.'
+                    )}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(editingId) || Boolean(form.modsFolderPath.trim())}
+                  aria-pressed={form.sharedMods}
+                  onClick={() => setForm((prev) => ({ ...prev, sharedMods: true }))}
+                  className={`rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-50 ${
+                    form.sharedMods
+                      ? 'border-[var(--accent)] bg-[var(--bg-selected)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  <span className="block text-[12.5px] font-semibold text-[var(--text-heading)]">
+                    {t('instances.sharedMods', 'Use the game\u2019s Mods folder')}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-muted)]">
+                    {t(
+                      'instances.sharedModsHint',
+                      'Nothing is copied. Instances share one installed library and differ in load order, saves and mod settings.'
+                    )}
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-1">
@@ -756,7 +834,6 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
         </form>
       )}
 
-      {/* Instances List */}
       <div className="flex-1 overflow-y-auto px-4 lg:px-6 py-4">
         {instances.length === 0 ? (
           <div className="py-16 text-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6">
@@ -805,6 +882,18 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                               aria-hidden="true"
                             />
                             {t('instances.activeInstance', 'Active Instance')}
+                          </span>
+                        )}
+                        {inst.sharedMods && (
+                          <span
+                            title={t(
+                              'instances.badgeSharedHint',
+                              'Uses the game\u2019s Mods folder instead of its own copy'
+                            )}
+                            className="inline-flex shrink-0 items-center gap-1 px-2 py-0.5 rounded border border-[var(--border-strong)] text-[var(--text-muted)] text-[11px] font-semibold"
+                          >
+                            <Share2 className="w-3 h-3" aria-hidden="true" />
+                            {t('instances.badgeShared', 'Shared mods')}
                           </span>
                         )}
                       </div>
@@ -974,20 +1063,18 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                         <PackagePlus className="w-3 h-3" aria-hidden="true" />
                         {t('instances.copyMods', 'Copy mods')}
                       </button>
-                      {onExportModpack && (
-                        <button
-                          type="button"
-                          onClick={() => onExportModpack(inst)}
-                          title={t(
-                            'instances.exportModpackHint',
-                            "Save this instance's mod list and load order as a .rimu-modpack file"
-                          )}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
-                        >
-                          <FileDown className="w-3 h-3" aria-hidden="true" />
-                          {t('instances.exportModpack', 'Export modpack')}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShareTarget(inst)}
+                        title={t(
+                          'instances.shareModpackHint',
+                          "Share this instance's mod list as a link, a .rimu-modpack file, or a pack on the shared list"
+                        )}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-inset)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
+                      >
+                        <Share2 className="w-3 h-3" aria-hidden="true" />
+                        {t('instances.shareModpack', 'Share modpack')}
+                      </button>
                       <button
                         type="button"
                         disabled={busyAction !== null}
@@ -1178,6 +1265,36 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
         isOpen={savesOpen}
         onClose={() => setSavesOpen(false)}
         onApplied={setNotice}
+        instanceLabel={activeInstanceName}
+        modNames={modNames}
+      />
+
+      <ModpackLinkModal
+        isOpen={shareTarget !== null}
+        mode="share"
+        instance={shareTarget}
+        registryRepo={registryRepo}
+        onExportFile={
+          shareTarget && onExportModpack
+            ? () => onExportModpack(shareTarget)
+            : undefined
+        }
+        onClose={() => setShareTarget(null)}
+      />
+
+      <ModpackLinkModal
+        isOpen={importLinkOpen}
+        mode="import"
+        onImportFile={
+          onImportModpack
+            ? () => {
+                setImportLinkOpen(false);
+                onImportModpack();
+              }
+            : undefined
+        }
+        onClose={() => setImportLinkOpen(false)}
+        onImported={(preview) => onSharedModpackPreview?.(preview)}
       />
     </div>
   );

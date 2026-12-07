@@ -117,6 +117,30 @@ export async function readActiveModPackageIds(
 
 
 /**
+ * The active list in ModsConfig.xml order, lowercased and deduped. The Set
+ * above is for membership tests; this is for anything that cares about order,
+ * like the load-order history.
+ */
+export async function readActiveModList(
+  configuredPath?: string
+): Promise<string[]> {
+  const modsConfigPath = resolveModsConfigPath(configuredPath);
+  try {
+    const xml = await fsp.readFile(modsConfigPath, 'utf-8');
+    const block = xml.match(/<activeMods>([\s\S]*?)<\/activeMods>/i);
+    if (!block) return [];
+    const ids: string[] = [];
+    for (const match of block[1].matchAll(/<li>([\s\S]*?)<\/li>/gi)) {
+      const id = match[1].trim().toLowerCase();
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Persists an enable/disable toggle to the instance's ModsConfig.xml. RimSort
  * reads that same file, so the change shows up there instead of only in RIMU.
  */
@@ -144,6 +168,62 @@ export interface SortModsResult {
  * ModsConfig.xml. External rules and version settings come from RimSort, so
  * this produces the same order RimSort would for the same data.
  */
+/**
+ * Whether the list on disk already matches what the sorter would write.
+ *
+ * A dry run over the same inputs the sort uses: nothing is written, so the
+ * button can say "this list is out of order" without touching ModsConfig.xml.
+ */
+export async function checkLoadOrderSorted(params: {
+  modsFolderPath: string;
+  configuredModsConfigPath?: string;
+  options?: SortOptions;
+}): Promise<{ sorted: boolean; unplaced: number }> {
+  const modsConfigPath = resolveModsConfigPath(params.configuredModsConfigPath);
+  if (!fs.existsSync(modsConfigPath)) {
+    throw new Error(`ModsConfig.xml not found at ${modsConfigPath}.`);
+  }
+
+  const active = await readActiveModPackageIds(modsConfigPath);
+  const entries = await fsp.readdir(params.modsFolderPath, {
+    withFileTypes: true,
+  });
+
+  const mods: AboutOrderRules[] = [];
+  await Promise.all(
+    entries
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map(async (entry) => {
+        const aboutPath = path.join(
+          params.modsFolderPath,
+          entry.name,
+          'About',
+          'About.xml'
+        );
+        if (!fs.existsSync(aboutPath)) return;
+        try {
+          const aboutXml = await fsp.readFile(aboutPath, 'utf-8');
+          mods.push(parseAboutOrderRules(aboutXml, entry.name, params.options));
+        } catch {
+          // Same tolerance as the sort itself: one bad About.xml is skipped.
+        }
+      })
+  );
+
+  const result = computeLoadOrder(
+    [...active.activePackageIds],
+    mods,
+    params.options
+  );
+  const current = [...active.activePackageIds]
+    .map((id) => id.trim().toLowerCase())
+    .filter(Boolean);
+  const sorted =
+    current.length === result.order.length &&
+    current.every((id, index) => id === result.order[index]);
+  return { sorted, unplaced: result.unplaced.length };
+}
+
 export async function sortModsLoadOrder(params: {
   modsFolderPath: string;
   configuredModsConfigPath?: string;
@@ -256,7 +336,8 @@ export async function scanModsFolder(
       let name = entry.name;
       let author = 'Unknown Author';
       let packageId = `local.${entry.name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
-      let version = '1.0.0';
+      // No guessed default: a mod that declares nothing shows no version.
+      let version = '';
       let declaresPackageId = false;
       // No guessed default: a mod that declares nothing gets no version badge.
       let supportedVersions: string[] = [];

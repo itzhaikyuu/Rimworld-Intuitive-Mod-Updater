@@ -2,9 +2,13 @@ export type MainTab =
   | 'updater'
   | 'downloader'
   | 'downloaded'
+  | 'textures'
+  | 'troubleshooting'
   | 'fcp'
   | 'escp'
-  | 'instances';
+  | 'instances'
+  | 'shared'
+  | 'git';
 
 /**
  * The only list of theme ids. The ThemeId type is derived from it, so adding a
@@ -34,6 +38,24 @@ export function isThemeId(value: unknown): value is ThemeId {
   );
 }
 
+/** User tags and a private note for one mod, keyed by packageId. */
+export interface ModMetaEntry {
+  tags: string[];
+  note: string;
+  updatedAt: string;
+}
+
+export type ModMetaMap = Record<string, ModMetaEntry>;
+
+/** A named snapshot of one instance's active load order. */
+export interface SavedLoadOrder {
+  id: string;
+  name: string;
+  instanceId: string;
+  ids: string[];
+  createdAt: string;
+}
+
 export interface GameInstance {
   id: string;
   name: string;
@@ -42,6 +64,12 @@ export interface GameInstance {
   description: string;
   createdAt: string;
   updatedAt: string;
+  /**
+   * True when the instance uses the game's own Mods folder instead of keeping
+   * a copy. Missing means the instance owns its folder, which is what every
+   * instance created before this option existed did.
+   */
+  sharedMods?: boolean;
 }
 
 export type InstanceBackendMode = 'auto' | 'rimsort' | 'rimpy' | 'standalone';
@@ -87,6 +115,13 @@ export interface ProvisionInstanceInput {
   packageIds?: string[];
   sourceModsFolder?: string;
   copySourceMods?: boolean;
+  /**
+   * 'isolated' (the default) copies mods into the instance's own folder;
+   * 'shared' points the instance at the game's Mods folder and copies nothing,
+   * so several instances can differ in load order and saves while sharing one
+   * installed library.
+   */
+  modsMode?: 'isolated' | 'shared';
   backend?: InstanceBackendMode;
   setActive?: boolean;
   activateInstanceMode?: boolean;
@@ -126,6 +161,8 @@ export interface AppConfig {
   autoDownloadDependencies: boolean;
   /** Check for mod updates at startup and queue them without asking. */
   autoUpdateMods: boolean;
+  /** Minutes between automatic Workshop update checks; 0 turns them off. */
+  modUpdateCheckMinutes: number;
   hasGithubToken: boolean;
   githubTokenMasked: string;
   instanceMode: boolean;
@@ -143,6 +180,8 @@ export interface AppConfig {
   /** packageId (lowercase) -> pinned version; pinned mods are never updated. */
   modVersionLocks?: Record<string, string>;
   hideOlderVersionWarnings?: boolean;
+  /** GitHub `owner/repo` of the shared modpack list, empty when unset. */
+  sharedPacksRepo: string;
 }
 
 export interface ConfigUpdatePatch {
@@ -156,6 +195,7 @@ export interface ConfigUpdatePatch {
   backupUpdatedMods?: boolean;
   autoDownloadDependencies?: boolean;
   autoUpdateMods?: boolean;
+  modUpdateCheckMinutes?: number;
   instanceMode?: boolean;
   activeInstanceId?: string;
   instancesFolder?: string;
@@ -169,6 +209,8 @@ export interface ConfigUpdatePatch {
   language?: 'en' | 'zh' | 'ru' | 'es' | 'de' | 'ja';
   modVersionLocks?: Record<string, string>;
   hideOlderVersionWarnings?: boolean;
+  /** GitHub `owner/repo` of the shared modpack list; empty clears it. */
+  sharedPacksRepo?: string;
 }
 
 export interface QueueLogEntry {
@@ -287,6 +329,13 @@ export interface AboutDependency {
   displayName: string;
   steamWorkshopUrl?: string;
   workshopId?: string;
+}
+
+/** One automatic snapshot of ModsConfig.xml, kept for recovery. */
+export interface LoadOrderHistoryEntry {
+  id: string;
+  createdAt: string;
+  ids: string[];
 }
 
 export interface DownloadedMod {

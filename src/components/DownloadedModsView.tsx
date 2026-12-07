@@ -1,23 +1,36 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   FileArchive,
-  Folder,
   FolderOpen,
   GitBranch,
+  GripVertical,
   ListChecks,
   ListOrdered,
   PanelRight,
   Power,
   RefreshCw,
   Check,
+  ClipboardCopy,
+  Columns2,
+  Bookmark,
+  FileSearch,
+  Redo2,
+  Split,
   Search,
   Trash2,
   TriangleAlert,
+  Undo2,
 } from 'lucide-react';
-import { DownloadedMod } from '../types/mods';
+import { DownloadedMod, ModMetaMap } from '../types/mods';
 import { LoadOrderCheckModal } from './LoadOrderCheckModal';
+import { ModSearchModal } from './ModSearchModal';
+import { LoadOrdersModal } from './LoadOrdersModal';
+import { BisectModal } from './BisectModal';
+import { ModMetaPanel } from './ModMetaPanel';
 import { ModContextMenu, ModContextTarget } from './ModContextMenu';
 import { RestoreModModal } from './RestoreModModal';
 import { useTranslation } from '../i18n';
@@ -37,9 +50,22 @@ interface DownloadedModsViewProps {
   activeOrder: string[];
   targetFolder: string;
   onRefresh: () => void | Promise<void>;
-  onToggleEnabled: (id: string) => void;
+  onToggleEnabled: (id: string) => void | Promise<void>;
+  /** Applies a batch of enabled flags with one rescan, used by the bisect helper. */
+  onSetModsEnabled: (
+    changes: Array<{ id: string; enabled: boolean }>
+  ) => void | Promise<void>;
+  /** Writes a whole order back, used by undo and redo. */
+  onSetLoadOrder: (ids: string[]) => void | Promise<void>;
   onRemoveMod: (id: string) => void | Promise<void>;
   onSortMods: () => void | Promise<void>;
+  /** The list is not in sorter order, and nothing sorts it automatically. */
+  needsSort?: boolean;
+  /** Hand edit of the load order: one slot, or dropped next to another mod. */
+  onMoveMod: (
+    packageId: string,
+    move: { direction: 'up' | 'down' } | { before: string } | { after: string }
+  ) => void | Promise<void>;
   onOpenInstall: (tab: 'github' | 'file') => void;
   /** RimWorld version from Version.txt, e.g. "1.7.2610 rev1". */
   gameVersion: string;
@@ -62,8 +88,12 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
   targetFolder,
   onRefresh,
   onToggleEnabled,
+  onSetModsEnabled,
+  onSetLoadOrder,
   onRemoveMod,
   onSortMods,
+  needsSort = false,
+  onMoveMod,
   onOpenInstall,
   gameVersion,
   versionLocks,
@@ -78,6 +108,14 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
   const [search, setSearch] = useState('');
   const [selectedModId, setSelectedModId] = useState<string>(mods[0]?.id ?? '');
   const [showInspector, setShowInspector] = useState(false);
+  // Two columns: switched off (and newly installed) next to switched on.
+  const [splitView, setSplitView] = useState(
+    () => readUiPrefs().installedSplitView
+  );
+
+  useEffect(() => {
+    writeUiPrefs({ installedSplitView: splitView });
+  }, [splitView]);
   const [filterMode, setFilterMode] = useState<
     'all' | 'enabled' | 'disabled' | 'warnings'
   >('all');
@@ -85,6 +123,45 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ModContextTarget | null>(null);
   const [loadOrderOpen, setLoadOrderOpen] = useState(false);
+  const [modSearchOpen, setModSearchOpen] = useState(false);
+  const [loadOrdersOpen, setLoadOrdersOpen] = useState(false);
+  const [bisectOpen, setBisectOpen] = useState(false);
+  // Tags and notes, keyed by packageId; loaded once and updated optimistically.
+  const [modMeta, setModMeta] = useState<ModMetaMap>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    desktopApi
+      .getModMeta()
+      .then((meta) => {
+        if (!cancelled) setModMeta(meta);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const saveModMeta = (
+    packageId: string,
+    patch: { tags?: string[]; note?: string }
+  ) => {
+    const id = packageId.trim().toLowerCase();
+    if (!id) return;
+    const current = modMeta[id];
+    const tags = patch.tags ?? current?.tags ?? [];
+    const note = patch.note ?? current?.note ?? '';
+    setModMeta((prev) => {
+      const next = { ...prev };
+      if (tags.length === 0 && note.trim() === '') delete next[id];
+      else next[id] = { tags, note, updatedAt: new Date().toISOString() };
+      return next;
+    });
+    desktopApi
+      .setModMeta({ packageId: id, tags, note })
+      .then((meta) => setModMeta(meta))
+      .catch(() => {});
+  };
   const [restoreTarget, setRestoreTarget] = useState<{
     folder: string;
     name: string;
@@ -97,6 +174,13 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
     () => readUiPrefs().installedSortAsc
   );
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  // Drag state lives on the packageId, because the row key is a disk id and
+  // the load order is keyed by packageId.
+  const [dragPackageId, setDragPackageId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    id: string;
+    side: 'before' | 'after';
+  } | null>(null);
 
   useEffect(() => {
     writeUiPrefs({ installedSortKey: sortKey, installedSortAsc: sortAsc });
@@ -146,21 +230,199 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
       if (filterMode === 'disabled' && mod.enabled) return false;
       if (filterMode === 'warnings' && !isWarned(mod)) return false;
       if (!q) return true;
+      const meta = modMeta[mod.packageId.trim().toLowerCase()];
       return (
         mod.name.toLowerCase().includes(q) ||
         mod.packageId.toLowerCase().includes(q) ||
         mod.folder.toLowerCase().includes(q) ||
-        mod.author.toLowerCase().includes(q)
+        mod.author.toLowerCase().includes(q) ||
+        (meta ? meta.tags.join(' ').toLowerCase().includes(q) : false) ||
+        (meta ? meta.note.toLowerCase().includes(q) : false)
       );
     });
-  }, [orderedMods, search, filterMode, hideOlderWarnings, compatByModId]);
+  }, [orderedMods, search, filterMode, hideOlderWarnings, compatByModId, modMeta]);
 
   const visibleMods = useMemo(
     () => sortModsByKey(filteredMods, sortKey, sortAsc),
     [filteredMods, sortKey, sortAsc]
   );
+
+  // One list normally; two when the split view is on. Core and the DLC count
+  // as enabled, so they stay in the right-hand column where they belong.
+  const listGroups = useMemo(() => {
+    if (!splitView) return [{ key: 'all', mods: visibleMods }];
+    return [
+      { key: 'disabled', mods: visibleMods.filter((mod) => !mod.enabled) },
+      { key: 'enabled', mods: visibleMods.filter((mod) => mod.enabled) },
+    ];
+  }, [splitView, visibleMods]);
   const sortLabel =
     INSTALLED_SORT_FIELDS.find((f) => f.key === sortKey)?.label ?? 'Load order';
+
+  // Reordering only makes sense while the list shows the real load order: when
+  // it is sorted by name, the row above is not the mod above in the order.
+  const canReorder =
+    sortKey === 'loadOrder' && sortAsc && !search.trim() && filterMode === 'all';
+
+  // Undo/redo only needs the previous active lists: every hand edit (a drag, an
+  // arrow) snapshots the order first, and undoing writes the snapshot back.
+  const [pastOrders, setPastOrders] = useState<string[][]>([]);
+  const [futureOrders, setFutureOrders] = useState<string[][]>([]);
+  const [selectedModIds, setSelectedModIds] = useState<string[]>([]);
+  const [copied, setCopied] = useState(false);
+
+  const snapshotOrder = () => {
+    setPastOrders((prev) => [...prev, [...activeOrder]].slice(-50));
+    setFutureOrders([]);
+  };
+
+  const moveMod = (
+    packageId: string,
+    move: { direction: 'up' | 'down' } | { before: string } | { after: string }
+  ) => {
+    snapshotOrder();
+    void onMoveMod(packageId, move);
+  };
+
+  const undo = () => {
+    if (pastOrders.length === 0) return;
+    const previous = pastOrders[pastOrders.length - 1];
+    setPastOrders(pastOrders.slice(0, -1));
+    setFutureOrders((prev) => [[...activeOrder], ...prev].slice(0, 50));
+    void onSetLoadOrder(previous);
+  };
+
+  const redo = () => {
+    if (futureOrders.length === 0) return;
+    const next = futureOrders[0];
+    setFutureOrders(futureOrders.slice(1));
+    setPastOrders((prev) => [...prev, [...activeOrder]].slice(-50));
+    void onSetLoadOrder(next);
+  };
+
+  // Ctrl+Z / Ctrl+Shift+Z undo and redo, Ctrl+A selects every mod, Ctrl+I
+  // inverts the selection. None of them fire while typing in the search box.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (/^(input|textarea|select)$/i.test(target.tagName) || target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (key === 'a') {
+        event.preventDefault();
+        selectAll();
+        return;
+      }
+      if (key === 'i') {
+        event.preventDefault();
+        invertSelection();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const toggleSelected = (id: string) =>
+    setSelectedModIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+
+  // A plain click shows a mod's details. Once a batch selection is running,
+  // clicking a row toggles it instead, and Shift+click selects a range, so the
+  // checkbox is a shortcut rather than the only way in.
+  const selectionAnchorRef = useRef<string | null>(null);
+  const handleRowClick = (
+    mod: DownloadedMod,
+    event: React.MouseEvent<HTMLDivElement>
+  ) => {
+    setSelectedModId(mod.id);
+    if (mod.isCore || mod.isDlc) return;
+    const anchorId = selectionAnchorRef.current;
+    if (event.shiftKey && anchorId) {
+      const ids = visibleMods.map((m) => m.id);
+      const from = ids.indexOf(anchorId);
+      const to = ids.indexOf(mod.id);
+      if (from >= 0 && to >= 0) {
+        const [start, end] = from < to ? [from, to] : [to, from];
+        const range = visibleMods
+          .slice(start, end + 1)
+          .filter((m) => !m.isCore && !m.isDlc)
+          .map((m) => m.id);
+        setSelectedModIds((prev) => Array.from(new Set([...prev, ...range])));
+        return;
+      }
+    }
+    if (
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      selectedModIds.length > 0
+    ) {
+      toggleSelected(mod.id);
+      selectionAnchorRef.current = mod.id;
+    }
+  };
+
+  // Core and the DLC are never turned off or on by hand, so they cannot be
+  // selected for a batch action.
+  const selectableMods = visibleMods.filter((mod) => !mod.isCore && !mod.isDlc);
+  const selectAll = () => setSelectedModIds(selectableMods.map((mod) => mod.id));
+  const invertSelection = () =>
+    setSelectedModIds(
+      selectableMods
+        .filter((mod) => !selectedModIds.includes(mod.id))
+        .map((mod) => mod.id)
+    );
+
+  const runBatch = async (enabled: boolean) => {
+    const targets = mods.filter(
+      (mod) => selectedModIds.includes(mod.id) && mod.enabled !== enabled
+    );
+    for (const mod of targets) {
+      await onToggleEnabled(mod.id);
+    }
+    setSelectedModIds([]);
+  };
+
+  const copyLoadOrder = async () => {
+    const lines = activeOrder.map((id, index) => {
+      const mod = mods.find((m) => m.packageId.trim().toLowerCase() === id);
+      const name = mod?.name ?? id;
+      return mod?.workshopId
+        ? `${index + 1}. ${name} — https://steamcommunity.com/sharedfiles/filedetails/?id=${mod.workshopId}`
+        : `${index + 1}. ${name} — ${id}`;
+    });
+    const text = `RIMU load order (${lines.length} mods)\n\n${lines.join('\n')}`;
+    // The Electron clipboard is the reliable path: the browser clipboard API
+    // needs a focused document and silently rejects in some windows, which is
+    // why this button used to do nothing.
+    try {
+      if (window.electronAPI?.copyText) await window.electronAPI.copyText(text);
+      else await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+  const activeIds = useMemo(
+    () =>
+      visibleMods
+        .filter((mod) => mod.enabled)
+        .map((mod) => mod.packageId.trim().toLowerCase()),
+    [visibleMods]
+  );
 
   const activeMod =
     mods.find((m) => m.id === selectedModId) ?? visibleMods[0] ?? null;
@@ -334,16 +596,9 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
           )}
         </div>
 
+        {/* The Mods folder path already sits in the bar above this view, so the
+            actions start the row and read from the left edge. */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex min-w-0 flex-1 basis-[240px] items-center gap-2 font-mono text-[12px] text-[var(--text-muted)]">
-            <Folder
-              className="w-3.5 h-3.5 text-[var(--accent)] shrink-0"
-              aria-hidden="true"
-            />
-            <span className="truncate" title={targetFolder}>
-              {targetFolder}
-            </span>
-          </div>
           <button
             type="button"
             onClick={async () => {
@@ -375,52 +630,140 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
               'downloaded.sortLoadOrderTitle',
               'Sort the active mod list by load order'
             )}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[12px] font-medium bg-[var(--bg-surface-elevated)] border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--accent)] bg-[var(--accent)] text-[12px] font-semibold text-[var(--accent-fg)] transition-colors shrink-0 hover:bg-[var(--accent-hover)] ${
+              needsSort ? 'rimu-attention' : ''
+            }`}
           >
             <ListOrdered
-              className="w-3.5 h-3.5 text-[var(--accent)]"
+              className="w-3.5 h-3.5"
               aria-hidden="true"
             />
             {t('downloaded.sortLoadOrder', 'Sort Load Order')}
           </button>
           <button
             type="button"
-            onClick={() => setLoadOrderOpen(true)}
-            title={t(
-              'updater.checkLoadOrderHint',
-              'Find missing or switched-off dependencies, incompatible mods and version mismatches'
-            )}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[12px] font-medium bg-[var(--bg-surface-elevated)] border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0"
+            onClick={undo}
+            disabled={pastOrders.length === 0}
+            title={t('downloaded.undoTitle', 'Undo the last load-order change')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[12px] font-medium bg-[var(--bg-surface-elevated)] border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0 disabled:opacity-40"
           >
-            <ListChecks
-              className="w-3.5 h-3.5 text-[var(--accent)]"
-              aria-hidden="true"
-            />
-            {t('updater.checkLoadOrder', 'Check list')}
+            <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+            {t('downloaded.undo', 'Undo')}
           </button>
           <button
             type="button"
-            onClick={() => onOpenInstall('github')}
-            title={t(
-              'downloaded.fromGithubTitle',
-              'Clone a mod from a GitHub repository'
-            )}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0"
+            onClick={redo}
+            disabled={futureOrders.length === 0}
+            title={t('downloaded.redoTitle', 'Redo the last undone change')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[12px] font-medium bg-[var(--bg-surface-elevated)] border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0 disabled:opacity-40"
           >
-            <GitBranch className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-            {t('downloaded.fromGithub', 'From GitHub')}
+            <Redo2 className="w-3.5 h-3.5" aria-hidden="true" />
+            {t('downloaded.redo', 'Redo')}
           </button>
+          {[
+            {
+              id: 'copy',
+              icon: ClipboardCopy,
+              label: copied
+                ? t('downloaded.copied', 'Copied')
+                : t('downloaded.copyList', 'Copy list'),
+              hint: t(
+                'downloaded.copyListTitle',
+                'Copy the active load order as a numbered list with Workshop links'
+              ),
+              run: () => void copyLoadOrder(),
+            },
+            {
+              id: 'loadOrders',
+              icon: Bookmark,
+              label: t('downloaded.loadOrders', 'Load orders'),
+              hint: t(
+                'downloaded.loadOrdersTitle',
+                'Save or restore a named load order'
+              ),
+              run: () => setLoadOrdersOpen(true),
+            },
+            {
+              id: 'search',
+              icon: FileSearch,
+              label: t('downloaded.searchText', 'Search text'),
+              hint: t(
+                'downloaded.searchTextTitle',
+                'Search the contents of every installed mod'
+              ),
+              run: () => setModSearchOpen(true),
+            },
+            {
+              id: 'check',
+              icon: ListChecks,
+              label: t('updater.checkLoadOrder', 'Check list'),
+              hint: t(
+                'updater.checkLoadOrderHint',
+                'Find missing or switched-off dependencies, incompatible mods and version mismatches'
+              ),
+              run: () => setLoadOrderOpen(true),
+            },
+            {
+              id: 'bisect',
+              icon: Split,
+              label: t('downloaded.bisect', 'Find a problem mod'),
+              hint: t(
+                'downloaded.bisectTitle',
+                'Switch off half the active mods at a time until the culprit is found'
+              ),
+              run: () => setBisectOpen(true),
+            },
+            {
+              id: 'github',
+              icon: GitBranch,
+              label: t('downloaded.fromGithub', 'From GitHub'),
+              hint: t(
+                'downloaded.fromGithubTitle',
+                'Clone a mod from a GitHub repository'
+              ),
+              run: () => onOpenInstall('github'),
+            },
+            {
+              id: 'file',
+              icon: FileArchive,
+              label: t('downloaded.fromFile', 'From file'),
+              hint: t(
+                'downloaded.fromFileTitle',
+                'Install a mod from an archive or folder'
+              ),
+              run: () => onOpenInstall('file'),
+            },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              title={item.hint}
+              onClick={item.run}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[12px] font-medium bg-[var(--bg-surface-elevated)] border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0"
+            >
+              <item.icon
+                className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                aria-hidden="true"
+              />
+              {item.label}
+            </button>
+          ))}
           <button
             type="button"
-            onClick={() => onOpenInstall('file')}
+            onClick={() => setSplitView((v) => !v)}
+            aria-pressed={splitView}
             title={t(
-              'downloaded.fromFileTitle',
-              'Install a mod from an archive or folder'
+              'downloaded.splitTitle',
+              'Show switched-off and switched-on mods side by side'
             )}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[12px] font-medium transition-colors shrink-0 ${
+              splitView
+                ? 'bg-[var(--bg-selected)] border-[var(--accent)]/50 text-[var(--accent)]'
+                : 'bg-[var(--bg-surface-elevated)] border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            }`}
           >
-            <FileArchive className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-            {t('downloaded.fromFile', 'From file')}
+            <Columns2 className="w-3.5 h-3.5" aria-hidden="true" />
+            {t('downloaded.splitView', 'Two panels')}
           </button>
           <button
             type="button"
@@ -442,6 +785,49 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {selectedModIds.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 lg:px-6 py-2">
+          <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+            {t('downloaded.selectedCount', { count: selectedModIds.length })}
+          </span>
+          <button
+            type="button"
+            onClick={() => void runBatch(true)}
+            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+          >
+            {t('downloaded.enableSelected', 'Enable selected')}
+          </button>
+          <button
+            type="button"
+            onClick={selectAll}
+            className="rounded px-2 py-1 text-[11.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            {t('downloaded.selectAll', 'Select all')}
+          </button>
+          <button
+            type="button"
+            onClick={invertSelection}
+            className="rounded px-2 py-1 text-[11.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            {t('downloaded.invertSelection', 'Invert')}
+          </button>
+          <button
+            type="button"
+            onClick={() => void runBatch(false)}
+            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+          >
+            {t('downloaded.disableSelected', 'Disable selected')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedModIds([])}
+            className="rounded px-2 py-1 text-[11.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            {t('downloaded.clearSelection', 'Clear')}
+          </button>
+        </div>
+      )}
 
       {brokenCount > 0 && (
         <div className="flex items-start gap-2 border-b border-[var(--border-subtle)] bg-[var(--status-err)]/10 px-4 lg:px-6 py-2 text-[11.5px] leading-snug text-[var(--text-secondary)]">
@@ -474,31 +860,109 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
         }`}
       >
         <div
-          className={`overflow-y-auto border-b lg:border-b-0 border-[var(--border-subtle)] ${
+          className={`border-b lg:border-b-0 border-[var(--border-subtle)] ${
             showInspector ? 'lg:col-span-2 lg:border-r' : ''
-          }`}
+          } ${splitView ? 'grid min-h-0 grid-cols-2' : 'overflow-y-auto'}`}
         >
           {visibleMods.length === 0 ? (
             <div className="px-6 py-16 text-center text-[var(--text-muted)]">
               {t('downloaded.emptyFolder', { folder: targetFolder })}
             </div>
           ) : (
+            listGroups.map((group) => (
+              <div
+                key={group.key}
+                className={
+                  splitView
+                    ? 'min-h-0 overflow-y-auto border-r border-[var(--border-subtle)] last:border-r-0'
+                    : ''
+                }
+              >
+                {splitView && (
+                  <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                    <span>
+                      {group.key === 'enabled'
+                        ? t('downloaded.splitEnabled', 'Enabled')
+                        : t('downloaded.splitDisabled', 'Disabled / new')}
+                    </span>
+                    <span className="tabular-nums">{group.mods.length}</span>
+                  </div>
+                )}
             <div className="divide-y divide-[var(--border-subtle)]">
-              {visibleMods.map((mod) => {
+              {group.mods.map((mod) => {
                 const isSelected = activeMod?.id === mod.id;
+                const isBatchSelected = selectedModIds.includes(mod.id);
                 const loadOrderPosition = loadOrderNumber.get(
                   mod.packageId.trim().toLowerCase()
                 );
                 const compat = compatByModId.get(mod.id);
                 const lockVersion =
                   versionLocks[mod.packageId.trim().toLowerCase()];
+                const packageId = mod.packageId.trim().toLowerCase();
+                const orderIndex = mod.enabled ? activeIds.indexOf(packageId) : -1;
+                const canMoveUp = canReorder && orderIndex > 0 && !mod.isCore;
+                const canMoveDown =
+                  canReorder &&
+                  orderIndex >= 0 &&
+                  orderIndex < activeIds.length - 1 &&
+                  !mod.isCore;
+                const isDragging = dragPackageId === packageId;
+                const dropSide = dropTarget?.id === mod.id ? dropTarget.side : null;
                 const showCompatBadge =
                   Boolean(compat?.latest) &&
                   !(compat?.level === 'behind' && hideOlderWarnings);
                 return (
                   <div
                     key={mod.id}
-                    onClick={() => setSelectedModId(mod.id)}
+                    onClick={(event) => handleRowClick(mod, event)}
+                    draggable={canReorder && mod.enabled && !mod.isCore}
+                    onDragStart={(event) => {
+                      if (!mod.enabled || mod.isCore) return;
+                      setDragPackageId(packageId);
+                      event.dataTransfer.effectAllowed = 'move';
+                      // Firefox needs data set before a drag starts.
+                      event.dataTransfer.setData('text/plain', mod.packageId);
+                    }}
+                    onDragOver={(event) => {
+                      if (!dragPackageId || packageId === dragPackageId) return;
+                      if (!mod.enabled) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'move';
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      const side =
+                        event.clientY - rect.top < rect.height / 2
+                          ? 'before'
+                          : 'after';
+                      setDropTarget((prev) =>
+                        prev?.id === mod.id && prev.side === side
+                          ? prev
+                          : { id: mod.id, side }
+                      );
+                    }}
+                    onDragLeave={() => {
+                      setDropTarget((prev) =>
+                        prev?.id === mod.id ? null : prev
+                      );
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      const side =
+                        dropTarget?.id === mod.id ? dropTarget.side : null;
+                      const dragged = dragPackageId;
+                      setDragPackageId(null);
+                      setDropTarget(null);
+                      if (!dragged || !side || dragged === packageId) return;
+                      moveMod(
+                        dragged,
+                        side === 'before'
+                          ? { before: mod.packageId }
+                          : { after: mod.packageId }
+                      );
+                    }}
+                    onDragEnd={() => {
+                      setDragPackageId(null);
+                      setDropTarget(null);
+                    }}
                     onContextMenu={(event) => {
                       event.preventDefault();
                       setContextMenu({
@@ -509,7 +973,9 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
                         workshopId: mod.workshopId,
                       });
                     }}
-                    className={`px-5 py-3 flex items-center justify-between gap-4 cursor-pointer transition-colors ${
+                    className={`relative px-5 py-3 flex items-center justify-between gap-4 cursor-pointer transition-colors ${
+                      isDragging ? 'opacity-60' : ''
+                    } ${
                       isSelected
                         ? 'bg-[var(--bg-selected)]'
                         : 'hover:bg-[var(--bg-surface-hover)]'
@@ -521,6 +987,62 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
                           : ''
                     }`}
                   >
+                    {dropSide === 'before' && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-[var(--accent)]"
+                      />
+                    )}
+                    {dropSide === 'after' && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-[var(--accent)]"
+                      />
+                    )}
+                    {!mod.isCore && !mod.isDlc && (
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isBatchSelected}
+                        aria-label={t('downloaded.selectModAria', {
+                          name: mod.name,
+                        })}
+                        title={t(
+                          'downloaded.selectModTitle',
+                          'Select for batch actions. Shift+click a row to select a range.'
+                        )}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleSelected(mod.id);
+                          selectionAnchorRef.current = mod.id;
+                        }}
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
+                          isBatchSelected
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--bg-surface)]'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] text-transparent hover:border-[var(--accent)]'
+                        }`}
+                      >
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                    {canReorder && mod.enabled && !mod.isCore && (
+                      <span
+                        title={t(
+                          'downloaded.reorderHint',
+                          'Drag to reorder, or use the arrows. Saved to ModsConfig.xml as you go.'
+                        )}
+                        className="-ml-1 flex shrink-0 items-center"
+                      >
+                        <GripVertical
+                          aria-hidden="true"
+                          className={`w-3.5 h-3.5 cursor-grab ${
+                            isDragging
+                              ? 'text-[var(--accent)]'
+                              : 'text-[var(--text-muted)]'
+                          }`}
+                        />
+                      </span>
+                    )}
                     <span
                       title={
                         loadOrderPosition
@@ -564,9 +1086,11 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
                             {t('downloaded.badgeDlc', 'DLC')}
                           </span>
                         )}
-                        <span className="text-[12px] text-[var(--text-muted)] font-mono tabular-nums">
-                          v{mod.version}
-                        </span>
+                        {mod.version.trim() ? (
+                          <span className="text-[12px] text-[var(--text-muted)] font-mono tabular-nums">
+                            v{mod.version}
+                          </span>
+                        ) : null}
                         {showCompatBadge && (
                           <span
                             title={
@@ -586,15 +1110,6 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
                             {compat?.latest}
                           </span>
                         )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--text-muted)] font-mono mt-0.5">
-                        <span>{mod.packageId}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>/{mod.folder}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{mod.sizeLabel}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{mod.source}</span>
                       </div>
                     </div>
 
@@ -637,6 +1152,38 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
                         </div>
                       ) : (
                         <>
+                      {canReorder && mod.enabled && !mod.isCore && (
+                        <div className="flex items-center overflow-hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]">
+                          <button
+                            type="button"
+                            disabled={!canMoveUp}
+                            onClick={() =>
+                              moveMod(mod.packageId, { direction: 'up' })
+                            }
+                            title={t('downloaded.moveUp', 'Move up')}
+                            aria-label={t('downloaded.moveUpAria', {
+                              name: mod.name,
+                            })}
+                            className="px-1 py-1 text-[var(--text-muted)] transition-colors hover:text-[var(--accent)] disabled:opacity-30 disabled:hover:text-[var(--text-muted)]"
+                          >
+                            <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canMoveDown}
+                            onClick={() =>
+                              moveMod(mod.packageId, { direction: 'down' })
+                            }
+                            title={t('downloaded.moveDown', 'Move down')}
+                            aria-label={t('downloaded.moveDownAria', {
+                              name: mod.name,
+                            })}
+                            className="px-1 py-1 text-[var(--text-muted)] transition-colors hover:text-[var(--accent)] disabled:opacity-30 disabled:hover:text-[var(--text-muted)]"
+                          >
+                            <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
                       {!mod.isDlc && !mod.isCore && (
                         <select
                           value={lockVersion ?? ''}
@@ -732,6 +1279,8 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
                 );
               })}
             </div>
+              </div>
+            ))
           )}
         </div>
 
@@ -783,6 +1332,12 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
                 {activeMod.description}
               </p>
 
+              <ModMetaPanel
+                key={activeMod.packageId}
+                entry={modMeta[activeMod.packageId.trim().toLowerCase()]}
+                onChange={(patch) => saveModMeta(activeMod.packageId, patch)}
+              />
+
               <dl className="p-3.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2 text-[12px]">
                 <div className="flex justify-between gap-2">
                   <dt className="text-[var(--text-muted)]">
@@ -798,6 +1353,22 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
                   </dt>
                   <dd className="font-mono text-[var(--text-primary)]">
                     {activeMod.folder}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[var(--text-muted)]">
+                    {t('downloaded.size', 'Size')}
+                  </dt>
+                  <dd className="font-mono text-[var(--text-primary)]">
+                    {activeMod.sizeLabel}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[var(--text-muted)]">
+                    {t('downloaded.source', 'Source')}
+                  </dt>
+                  <dd className="text-right text-[var(--text-primary)]">
+                    {activeMod.source}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
@@ -931,6 +1502,26 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
       <LoadOrderCheckModal
         isOpen={loadOrderOpen}
         onClose={() => setLoadOrderOpen(false)}
+      />
+
+      <ModSearchModal
+        isOpen={modSearchOpen}
+        onClose={() => setModSearchOpen(false)}
+        onOpenModFolder={(folder) => void desktopApi.openModFolder(folder)}
+      />
+
+      <LoadOrdersModal
+        isOpen={loadOrdersOpen}
+        onClose={() => setLoadOrdersOpen(false)}
+        activeOrder={activeOrder}
+        onApply={(ids) => onSetLoadOrder(ids)}
+      />
+
+      <BisectModal
+        isOpen={bisectOpen}
+        onClose={() => setBisectOpen(false)}
+        mods={mods}
+        onSetEnabled={onSetModsEnabled}
       />
 
       <RestoreModModal

@@ -35,6 +35,8 @@ export interface UiPrefs {
   updaterStatusFilter: UpdaterStatusFilter;
   installedSortKey: InstalledSortKey;
   installedSortAsc: boolean;
+  /** Installed Mods as two columns: switched off | switched on. Off by default. */
+  installedSplitView: boolean;
   /** Add downloads to the queue without starting them (off by default). */
   queueWithoutStarting: boolean;
   /** Installed/Available sub-tab, remembered per collaboration project. */
@@ -52,6 +54,8 @@ const MAIN_TABS: MainTab[] = [
   'updater',
   'downloader',
   'downloaded',
+  'textures',
+  'troubleshooting',
   'fcp',
   'escp',
   'instances',
@@ -89,6 +93,7 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
   updaterStatusFilter: 'all',
   installedSortKey: 'loadOrder',
   installedSortAsc: true,
+  installedSplitView: false,
   queueWithoutStarting: false,
   collabSubTabs: {},
   appearanceStyle: 'classic',
@@ -185,6 +190,10 @@ export function sanitizeUiPrefs(raw: unknown): UiPrefs {
     installedSortAsc: pickBool(
       record.installedSortAsc,
       DEFAULT_UI_PREFS.installedSortAsc
+    ),
+    installedSplitView: pickBool(
+      record.installedSplitView,
+      DEFAULT_UI_PREFS.installedSplitView
     ),
     queueWithoutStarting: pickBool(record.queueWithoutStarting, false),
     collabSubTabs: sanitizeCollabSubTabs(record.collabSubTabs),

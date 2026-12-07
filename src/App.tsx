@@ -7,16 +7,19 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { DirectoryPickerModal } from './components/DirectoryPickerModal';
 import { DownloadQueueDrawer } from './components/DownloadQueueDrawer';
 import { DownloadedModsView } from './components/DownloadedModsView';
+import { TexturesView } from './components/TexturesView';
 import { LaunchModal } from './components/LaunchModal';
+import { CommandPalette, type CommandItem } from './components/CommandPalette';
+import { useNavItems } from './components/TopNav';
 import { DownloaderView } from './components/DownloaderView';
 import { FcpGitView } from './components/FcpGitView';
 import { FirstRunSetupModal } from './components/FirstRunSetupModal';
 import { InstancesView } from './components/InstancesView';
+import { SharedPacksModal } from './components/SharedPacksModal';
 import { ModInstallModal } from './components/ModInstallModal';
 import { ModsFolderBar } from './components/ModsFolderBar';
 import { PatchNotesPanel } from './components/PatchNotesPanel';
-import { TroubleshootingModal } from './components/TroubleshootingModal';
-import { LogViewerModal } from './components/LogViewerModal';
+import { TroubleshootingView } from './components/TroubleshootingView';
 import { CopyModsModal } from './components/CopyModsModal';
 import { SettingsConflictModal } from './components/SettingsConflictModal';
 import { SorterImportModal } from './components/SorterImportModal';
@@ -39,6 +42,7 @@ import {
 } from './components/ModpackModal';
 import { SettingsModal, SteamCmdPhase } from './components/SettingsModal';
 import { APPEARANCE_EVENT } from './utils/appearance';
+import { syncTitleBar } from './utils/windowChrome';
 import { SideNav } from './components/SideNav';
 import { TopNav } from './components/TopNav';
 import { I18nProvider, useTranslation } from './i18n';
@@ -109,6 +113,8 @@ const DOWNLOAD_BATCH_SIZE = 5;
 export default function App() {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<MainTab>('updater');
+  // The Git tab holds both collaboration projects, one shown at a time.
+  const [collabPane, setCollabPane] = useState<'fcp' | 'escp'>('fcp');
   // The remembered tab is applied once the config is loaded, so a saved
   // "Instances" tab is not restored while instance mode is still unknown.
   const uiPrefsRestoredRef = useRef(false);
@@ -126,6 +132,7 @@ export default function App() {
     writeUiPrefs({ queueWithoutStarting: queueOnlyMode });
   }, [queueOnlyMode]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [launchOpen, setLaunchOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [resolutionNote, setResolutionNote] = useState<string | null>(null);
@@ -151,6 +158,7 @@ export default function App() {
     backupUpdatedMods: true,
     autoDownloadDependencies: true,
     autoUpdateMods: false,
+    modUpdateCheckMinutes: 10,
     syncRimPyConfig: false,
     hasGithubToken: false,
     githubTokenMasked: '',
@@ -159,6 +167,7 @@ export default function App() {
     instancesFolder: '',
     instanceBackend: 'auto',
     autoProvisionInstances: true,
+    sharedPacksRepo: '',
   });
   const [instances, setInstances] = useState<GameInstance[]>([]);
   const [activeInstanceId, setActiveInstanceId] = useState<string>('');
@@ -198,8 +207,7 @@ export default function App() {
   const [patchNotesLoading, setPatchNotesLoading] = useState(false);
   const [patchNotesError, setPatchNotesError] = useState<string | null>(null);
   const [installOpen, setInstallOpen] = useState(false);
-  const [troubleshootingOpen, setTroubleshootingOpen] = useState(false);
-  const [logViewerOpen, setLogViewerOpen] = useState(false);
+
   const [copyModsTarget, setCopyModsTarget] = useState<GameInstance | null>(null);
   // Two settings folders holding separate configs: asked here, in the app.
   const [settingsConflict, setSettingsConflict] =
@@ -531,6 +539,100 @@ export default function App() {
     return res;
   }, [applyActiveModIds]);
 
+  // Steam's published-file metadata, applied to whatever rows are on screen.
+  // The folder scan and the periodic check both go through this, so a row
+  // describes a mod the same way whichever path filled in the date.
+  const applyWorkshopInfo = useCallback(
+    (
+      steamInfo: Record<
+        string,
+        { timeUpdated: number; fileSizeBytes: number; title: string }
+      >
+    ) => {
+      if (!steamInfo || Object.keys(steamInfo).length === 0) return;
+      setUpdaterMods((prev) =>
+        prev.map((row) => {
+          const info = row.workshopId
+            ? steamInfo[row.workshopId]
+            : steamInfo[row.folder];
+          if (!info) return row;
+          const steamDate =
+            info.timeUpdated > 0
+              ? new Date(info.timeUpdated * 1000).toISOString().slice(0, 10)
+              : row.steamVersion;
+          const localMs =
+            row.aboutUpdatedMs ??
+            Date.parse(row.updated.replace(' ', 'T') + 'Z');
+          const steamMs = info.timeUpdated * 1000;
+          const needsUpdate =
+            info.timeUpdated > 0 &&
+            !Number.isNaN(localMs) &&
+            steamMs > localMs + 60_000;
+          const sizeMb =
+            info.fileSizeBytes > 0
+              ? Number((info.fileSizeBytes / (1024 * 1024)).toFixed(2))
+              : row.sizeMb;
+          const downloadSize =
+            info.fileSizeBytes > 0
+              ? `${sizeMb.toFixed(2)} MB`
+              : row.downloadSize;
+          return {
+            ...row,
+            modName:
+              row.modName === row.folder && info.title
+                ? info.title
+                : row.modName,
+            steamVersion: steamDate,
+            needsUpdate,
+            sizeMb,
+            downloadSize,
+          };
+        })
+      );
+    },
+    []
+  );
+
+  // Asks Steam which of these mods changed. Metadata only: nothing is
+  // downloaded or written here.
+  const checkWorkshopUpdatesFor = useCallback(
+    async (
+      sourceMods: Array<{
+        workshopId?: string;
+        folder: string;
+        isDlc?: boolean;
+        isCore?: boolean;
+      }>
+    ) => {
+      const workshopIds = Array.from(
+        new Set(
+          sourceMods
+            .filter((dm) => !dm.isDlc && !dm.isCore)
+            .map((dm) =>
+              dm.workshopId && /^\d{5,12}$/.test(dm.workshopId)
+                ? dm.workshopId
+                : /^\d{5,12}$/.test(dm.folder)
+                  ? dm.folder
+                  : undefined
+            )
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+      if (workshopIds.length === 0 || !window.electronAPI) {
+        setUpdaterCheckDone(true);
+        return;
+      }
+      try {
+        applyWorkshopInfo(await desktopApi.checkWorkshopUpdates(workshopIds));
+      } catch {
+        // A transient Steam error leaves the rows as they were.
+      } finally {
+        setUpdaterCheckDone(true);
+      }
+    },
+    [applyWorkshopInfo]
+  );
+
   // Scan modsFolderPath on disk and sync Updater + Downloaded Mods
   const scanModsFolder = useCallback(async () => {
     try {
@@ -610,82 +712,29 @@ export default function App() {
           // A failed walk only leaves the size column empty.
         });
 
-      const workshopIds = Array.from(
-        new Set(
-          diskMods
-            .filter((dm) => !dm.isDlc && !dm.isCore)
-            .map((dm) =>
-              dm.workshopId && /^\d{5,12}$/.test(dm.workshopId)
-                ? dm.workshopId
-                : /^\d{5,12}$/.test(dm.folder)
-                  ? dm.folder
-                  : undefined
-            )
-            .filter((id): id is string => Boolean(id))
-        )
-      );
-      if (workshopIds.length > 0 && window.electronAPI) {
-        void desktopApi
-          .checkWorkshopUpdates(workshopIds)
-          .then((steamInfo) => {
-            if (!steamInfo || Object.keys(steamInfo).length === 0) {
-              setUpdaterCheckDone(true);
-              return;
-            }
-            setUpdaterMods((prev) =>
-              prev.map((row) => {
-                const info = row.workshopId
-                  ? steamInfo[row.workshopId]
-                  : steamInfo[row.folder];
-                if (!info) return row;
-                const steamDate =
-                  info.timeUpdated > 0
-                    ? new Date(info.timeUpdated * 1000)
-                        .toISOString()
-                        .slice(0, 10)
-                    : row.steamVersion;
-                const localMs =
-                  row.aboutUpdatedMs ??
-                  Date.parse(row.updated.replace(' ', 'T') + 'Z');
-                const steamMs = info.timeUpdated * 1000;
-                const needsUpdate =
-                  info.timeUpdated > 0 &&
-                  !Number.isNaN(localMs) &&
-                  steamMs > localMs + 60_000;
-                const sizeMb =
-                  info.fileSizeBytes > 0
-                    ? Number((info.fileSizeBytes / (1024 * 1024)).toFixed(2))
-                    : row.sizeMb;
-                const downloadSize =
-                  info.fileSizeBytes > 0
-                    ? `${sizeMb.toFixed(2)} MB`
-                    : row.downloadSize;
-                return {
-                  ...row,
-                  modName:
-                    row.modName === row.folder && info.title
-                      ? info.title
-                      : row.modName,
-                  steamVersion: steamDate,
-                  needsUpdate,
-                  sizeMb,
-                  downloadSize,
-                };
-              })
-            );
-            setUpdaterCheckDone(true);
-          })
-          .catch(() => {
-            // ignore transient Steam API errors
-            setUpdaterCheckDone(true);
-          });
-      } else {
-        setUpdaterCheckDone(true);
-      }
+      void checkWorkshopUpdatesFor(diskMods);
     } catch {
       // keep existing state if scan fails transiently
     }
-  }, []);
+  }, [checkWorkshopUpdatesFor]);
+
+  // A session left open still notices mod updates: the timer asks Steam again
+  // without rescanning the disk. The ref keeps the interval stable while the
+  // mod list itself changes underneath it.
+  const downloadedModsRef = useRef<DownloadedMod[]>([]);
+  useEffect(() => {
+    downloadedModsRef.current = downloadedMods;
+  }, [downloadedMods]);
+
+  useEffect(() => {
+    const minutes = config.modUpdateCheckMinutes ?? 0;
+    if (!minutes || minutes <= 0) return;
+    const timer = window.setInterval(() => {
+      if (downloadedModsRef.current.length === 0) return;
+      void checkWorkshopUpdatesFor(downloadedModsRef.current);
+    }, minutes * 60_000);
+    return () => window.clearInterval(timer);
+  }, [config.modUpdateCheckMinutes, checkWorkshopUpdatesFor]);
 
   const startSteamCmdAutoSetup = useCallback(() => {
     steamCmdEsRef.current?.close();
@@ -932,6 +981,28 @@ export default function App() {
     void refreshActiveModIds().catch(() => {});
   }, [effectiveModsFolderPath, scanModsFolder, refreshActiveModIds]);
 
+  // A mod installed or removed by Steam, RimSort or Explorer shows up without
+  // the user pressing Refresh: the main process watches the active Mods folder
+  // and tells us when it settles.
+  useEffect(() => {
+    return desktopApi.onModsFolderChanged(() => {
+      void scanModsFolder().catch(() => {});
+      void refreshActiveModIds().catch(() => {});
+    });
+  }, [scanModsFolder, refreshActiveModIds]);
+
+  // Ctrl+K (Cmd+K) opens the palette from anywhere; Ctrl+K again closes it.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      setCommandPaletteOpen((open) => !open);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   // Load persisted config on startup, scan Mods folder, and trigger non-blocking SteamCMD + FCP + ESCP auto-checks
   useEffect(() => {
     let active = true;
@@ -945,9 +1016,25 @@ export default function App() {
         ]);
         if (!active) return;
         const savedTab = readUiPrefs().mainTab;
-        setActiveTab(
-          savedTab === 'instances' && !loaded.instanceMode ? 'updater' : savedTab
-        );
+        // FCP and ESCP no longer have tabs of their own; an old saved one
+        // reopens the Installed Mods page on that pane.
+        const savedCollabPane =
+          (savedTab === 'fcp' || savedTab === 'escp') &&
+          loaded.showCollabProjects
+            ? savedTab
+            : null;
+        if (savedCollabPane) setCollabPane(savedCollabPane);
+        // A saved tab whose setting is off would leave the window blank, so
+        // fall back to one that is always there.
+        let tab = savedCollabPane ?? savedTab;
+        if (tab === 'git' && !loaded.showCollabProjects) tab = 'updater';
+        if (
+          (tab === 'instances' || tab === 'shared') &&
+          !loaded.instanceMode
+        ) {
+          tab = 'updater';
+        }
+        setActiveTab(tab);
         uiPrefsRestoredRef.current = true;
         setConfig(loaded);
         autoUpdateAtStartupRef.current = loaded.autoUpdateMods === true;
@@ -1022,7 +1109,14 @@ export default function App() {
   const handleSaveConfig = async (patch: ConfigUpdatePatch) => {
     const data = await desktopApi.saveConfig(patch);
     setConfig(data as AppConfig);
-    if (patch.instanceMode === false && activeTab === 'instances') {
+    if (
+      patch.instanceMode === false &&
+      (activeTab === 'instances' || activeTab === 'shared')
+    ) {
+      setActiveTab('updater');
+    }
+    // Its tab disappears with the setting, so leave it if it was open.
+    if (patch.showCollabProjects === false && activeTab === 'git') {
       setActiveTab('updater');
     }
     if (
@@ -1138,12 +1232,14 @@ export default function App() {
     modsConfigPath?: string;
     description?: string;
     setActive?: boolean;
+    modsMode?: 'isolated' | 'shared';
   }) => {
     if (!input.modsFolderPath?.trim()) {
       await handleProvisionInstance({
         name: input.name,
         description: input.description,
         setActive: input.setActive,
+        modsMode: input.modsMode,
         backend: config.instanceBackend,
       });
       return;
@@ -1301,6 +1397,20 @@ export default function App() {
     }
   };
 
+  /** Hands a mod list to the confirmation dialog, from a file or a link. */
+  const openModpackPreview = async (preview: ModpackPreviewState) => {
+    setModpackResult(null);
+    setModpackProgress(null);
+    setModpackPreview(preview);
+    setModpackImportCurrentSetup(true);
+    // A modpack import builds a brand-new instance with fresh downloads by
+    // default; copying from an existing folder is opt-in in the dialog.
+    setModpackCopyFrom('');
+    const version = await desktopApi.getInstalledGameVersion();
+    const match = version.match(/(\d+)\.(\d+)/);
+    setModpackGameLine(match ? `${match[1]}.${match[2]}` : '');
+  };
+
   const handleImportModpack = async () => {
     try {
       const picked = await desktopApi.pickModpackFile();
@@ -1311,16 +1421,7 @@ export default function App() {
         );
         return;
       }
-      setModpackResult(null);
-      setModpackProgress(null);
-      setModpackPreview({ path: picked.path, pack: picked.pack });
-      setModpackImportCurrentSetup(true);
-      // A modpack import builds a brand-new instance with fresh downloads by
-      // default; copying from an existing folder is opt-in in the dialog.
-      setModpackCopyFrom('');
-      const version = await desktopApi.getInstalledGameVersion();
-      const match = version.match(/(\d+)\.(\d+)/);
-      setModpackGameLine(match ? `${match[1]}.${match[2]}` : '');
+      await openModpackPreview({ path: picked.path, pack: picked.pack });
     } catch (err) {
       showToast(t('toasts.couldNotOpenTheModpack', { message: (err as Error).message }));
     }
@@ -2573,9 +2674,63 @@ export default function App() {
     }
   };
 
+  // A batch of enabled flags in one pass: the bisect helper switches half the
+  // list at a time, and rescanning after every single mod would make each round
+  // take minutes.
+  const handleSetModsEnabled = async (
+    changes: Array<{ id: string; enabled: boolean }>
+  ) => {
+    const targets = changes
+      .map((change) => ({
+        ...change,
+        mod: downloadedMods.find((m) => m.id === change.id),
+      }))
+      .filter(
+        (entry): entry is { id: string; enabled: boolean; mod: DownloadedMod } =>
+          Boolean(entry.mod)
+      );
+    if (targets.length === 0) return;
+    const nextState = new Map(targets.map((t) => [t.id, t.enabled]));
+    setDownloadedMods((prev) =>
+      prev.map((m) =>
+        nextState.has(m.id)
+          ? { ...m, enabled: nextState.get(m.id) as boolean }
+          : m
+      )
+    );
+    try {
+      for (const target of targets) {
+        await desktopApi.setModEnabled(target.mod.packageId, target.enabled);
+      }
+    } finally {
+      await scanModsFolder().catch(() => {});
+      await refreshActiveModIds().catch(() => {});
+    }
+  };
+
+  /** True when the list on disk is not in the order the sorter would write. */
+  const [loadOrderNeedsSort, setLoadOrderNeedsSort] = useState(false);
+  const refreshLoadOrderSorted = useCallback(async () => {
+    try {
+      const res = await desktopApi.checkLoadOrderSorted();
+      setLoadOrderNeedsSort(!res.sorted);
+    } catch {
+      // No ModsConfig to compare against, so there is nothing to warn about.
+      setLoadOrderNeedsSort(false);
+    }
+  }, []);
+
+  // Checked on opening the tab and after any hand change to the order. The
+  // check reads every About.xml, so it is never run on a timer.
+  useEffect(() => {
+    if (activeTab !== 'downloaded') return;
+    void refreshLoadOrderSorted();
+  }, [activeTab, activeModOrder, refreshLoadOrderSorted]);
+
   const handleSortInstalledMods = async () => {
     try {
       const res = await desktopApi.sortModsLoadOrder();
+      setLoadOrderNeedsSort(false);
       await scanModsFolder();
       await refreshActiveModIds().catch(() => {});
       const sortedCount = res.order.length - res.unplaced.length;
@@ -2586,6 +2741,42 @@ export default function App() {
       showToast(t('toasts.sortedActiveModsInModsconfigXml', { sortedCount: sortedCount, note: note }));
     } catch (err) {
       showToast(t('toasts.couldNotSortLoadOrder', { message: (err as Error).message }));
+    }
+  };
+
+  // Hand edits to the load order. The main process rewrites ModsConfig.xml and
+  // returns the order it actually wrote, so the list can never drift from disk.
+  const handleMoveMod = async (
+    packageId: string,
+    move: { direction: 'up' | 'down' } | { before: string } | { after: string }
+  ) => {
+    try {
+      const res = await desktopApi.moveModInLoadOrder({ packageId, move });
+      if (res.order.length > 0) applyActiveModIds(res.order);
+    } catch (err) {
+      showToast(
+        t('toasts.couldNot', {
+          value1: 'move',
+          name: packageId,
+          message: (err as Error).message,
+        })
+      );
+    }
+  };
+
+  // Undo/redo of hand edits: write a whole order back and mirror what landed.
+  const handleSetLoadOrder = async (ids: string[]) => {
+    try {
+      const res = await desktopApi.setLoadOrder(ids);
+      if (res.order.length > 0) applyActiveModIds(res.order);
+    } catch (err) {
+      showToast(
+        t('toasts.couldNot', {
+          value1: 'restore',
+          name: 'the load order',
+          message: (err as Error).message,
+        })
+      );
     }
   };
 
@@ -2663,13 +2854,155 @@ export default function App() {
     (q) => q.status === 'Downloading'
   ).length;
 
+  const navItems = useNavItems(
+    config.instanceMode,
+    Boolean(config.showCollabProjects)
+  );
+  const commandItems: CommandItem[] = [
+    ...navItems.map((item) => ({
+      id: `nav:${item.id}`,
+      label: t('command.goTo', { name: item.label }),
+      hint: t('command.navigate', 'Navigate'),
+      keywords: item.id,
+      run: () => setActiveTab(item.id),
+    })),
+    {
+      id: 'action:settings',
+      label: t('command.settings', 'Open settings'),
+      hint: t('command.action', 'Action'),
+      run: () => setSettingsOpen(true),
+    },
+    {
+      id: 'action:queue',
+      label: t('command.queue', 'Open download queue'),
+      hint: t('command.action', 'Action'),
+      run: () => setQueueOpen(true),
+    },
+    {
+      id: 'action:play',
+      label: t('command.play', 'Play RimWorld'),
+      hint: t('command.action', 'Action'),
+      run: () => setLaunchOpen(true),
+    },
+    {
+      id: 'action:refresh',
+      label: t('command.refresh', 'Rescan the Mods folder'),
+      hint: t('command.action', 'Action'),
+      run: () => void scanModsFolder().catch(() => {}),
+    },
+    {
+      id: 'action:sort',
+      label: t('command.sort', 'Sort the load order'),
+      hint: t('command.action', 'Action'),
+      run: () => void handleSortInstalledMods(),
+    },
+    {
+      id: 'action:patch-notes',
+      label: t('command.patchNotes', 'Open patch notes'),
+      hint: t('command.action', 'Action'),
+      run: () => setPatchNotesOpen(true),
+    },
+  ];
+
+  // packageId -> name for the places that show a mod list without the mods
+  // themselves, like the save comparison.
+  // The window's own buttons are drawn over the app, so they follow the theme
+  // the same way the top bar does, including a custom palette. When they are,
+  // the shell puts Play up there beside them instead of in the side nav.
+  // Both projects render the same view, so the props live in one place.
+  const collabProjectProps = (code: 'fcp' | 'escp') => {
+    const project = code === 'fcp' ? fcpProject : escpProject;
+    return {
+      projectName:
+        code === 'fcp'
+          ? 'Fallout Collaboration Project'
+          : 'Elder Scrolls Collaboration Project',
+      shortCode: code === 'fcp' ? 'FCP' : 'ESCP',
+      githubOrgName:
+        code === 'fcp'
+          ? 'FalloutCollaborationProject'
+          : 'ElderScrollsCollaborationProject',
+      repoPrefix: code === 'fcp' ? 'FCP-*' : 'ESCP-*',
+      modsFolderPath: effectiveModsFolderPath,
+      installed: project.installed,
+      available: project.available,
+      rateLimit: project.rateLimit,
+      githubError: project.githubError,
+      loading: project.loading,
+      checkingRepos: project.checkingRepos,
+      logs: project.logs,
+      runningJob: project.runningJob,
+      onRefreshRepos: () => void project.loadReposAndCheck(true),
+      onCheckUpdates: (repos?: string[]) => void project.checkUpdates(repos),
+      onRunGitAction: project.runGitAction,
+      onClearLogs: project.clearLogs,
+      history: project.history,
+      historyLoading: project.historyLoading,
+      onLoadHistory: (repo: string) => void project.loadHistory(repo),
+    };
+  };
+
+  const [hasTitleBarOverlay, setHasTitleBarOverlay] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    const sync = () => {
+      void syncTitleBar().then((active) => {
+        if (!cancelled) setHasTitleBarOverlay(active);
+      });
+    };
+    sync();
+    window.addEventListener(APPEARANCE_EVENT, sync);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(APPEARANCE_EVENT, sync);
+    };
+  }, [config.theme]);
+
+  // With a drawn-over title bar the folder bar is the window's top row, so it is
+  // rendered inside the strip instead of as a row of its own.
+  const inTitleStrip = appLayout !== 'top' && hasTitleBarOverlay;
+  // The Git tab is optional, so nothing renders there once it is switched off.
+  const showGitTab = Boolean(config.showCollabProjects);
+  const folderBar = (
+    <ModsFolderBar
+      modsFolderPath={effectiveModsFolderPath}
+      onChangeFolder={handleChangeModsFolder}
+      onOpenFolder={handleOpenModsFolder}
+      resolutionNote={resolutionNote}
+      instanceMode={config.instanceMode}
+      instances={instances}
+      activeInstance={activeInstance}
+      onSelectInstance={(id) => void handleSelectActiveInstance(id)}
+      onManageInstances={() => setActiveTab('instances')}
+      inline={inTitleStrip}
+    />
+  );
+
+  const modNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const mod of downloadedMods) {
+      const key = mod.packageId.trim().toLowerCase();
+      if (key) map[key] = mod.name;
+    }
+    return map;
+  }, [downloadedMods]);
+
   return (
     <I18nProvider language={config.language}>
     <div
-      className={`h-screen w-screen overflow-hidden flex ${
-        appLayout === 'top' ? 'flex-col' : ''
+      className={`h-screen w-screen overflow-hidden flex rimu-shell ${
+        appLayout === 'top' ? 'flex-col rimu-shell-top' : ''
       } bg-[var(--bg-canvas)] text-[var(--text-primary)]`}
     >
+      {/* Without a top bar the folder bar doubles as the window's own bar, so
+          the instance, its path and the folder buttons sit on that top row
+          rather than in a second, mostly empty one. */}
+      {appLayout !== 'top' && hasTitleBarOverlay && (
+        <div className="rimu-titlebar-strip">
+          {folderBar}
+        </div>
+      )}
+
       {appLayout === 'top' ? (
         <TopNav
           activeTab={activeTab}
@@ -2685,7 +3018,7 @@ export default function App() {
           onOpenPatchNotes={() => setPatchNotesOpen((open) => !open)}
         />
       ) : (
-        <SideNav
+                <SideNav
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           instanceMode={config.instanceMode}
@@ -2716,17 +3049,8 @@ export default function App() {
         onClose={() => setPatchNotesOpen(false)}
       />
 
-      <ModsFolderBar
-        modsFolderPath={effectiveModsFolderPath}
-        onChangeFolder={handleChangeModsFolder}
-        onOpenFolder={handleOpenModsFolder}
-        resolutionNote={resolutionNote}
-        instanceMode={config.instanceMode}
-        instances={instances}
-        activeInstance={activeInstance}
-        onSelectInstance={(id) => void handleSelectActiveInstance(id)}
-        onManageInstances={() => setActiveTab('instances')}
-      />
+      {inTitleStrip ? null : folderBar}
+
 
       <main className="flex-1 min-h-0 flex flex-col relative">
         {appUpdateInfo && (
@@ -2801,19 +3125,14 @@ export default function App() {
           <DownloaderView
             tabs={browserTabs}
             activeTabId={activeBrowserTabId}
-            modsFolderPath={effectiveModsFolderPath}
-            steamCmdPath={config.steamCmdPath}
             queue={queue}
             onSelectTab={setActiveBrowserTabId}
             onNewTab={handleNewBrowserTab}
             onCloseTab={handleCloseBrowserTab}
             onUpdateTab={handleUpdateBrowserTab}
-            queueCount={pendingQueueCount}
-            onToggleQueue={() => setQueueOpen((v) => !v)}
             onDownloadWorkshopId={handleDownloadWorkshopId}
             queueOnly={queueOnlyMode}
             onToggleQueueOnly={setQueueOnlyMode}
-            onImportModpack={() => void handleImportModpack()}
           />
         )}
 
@@ -2824,7 +3143,14 @@ export default function App() {
             targetFolder={effectiveModsFolderPath}
             onRefresh={handleRefreshInstalledMods}
             onToggleEnabled={handleToggleDownloadedEnabled}
+            onSetModsEnabled={handleSetModsEnabled}
             onSortMods={handleSortInstalledMods}
+            needsSort={
+              // With automatic sorting on, being out of order is momentary.
+              loadOrderNeedsSort && !config.autoProvisionInstances
+            }
+            onMoveMod={handleMoveMod}
+            onSetLoadOrder={handleSetLoadOrder}
             onRemoveMod={handleRemoveDownloadedMod}
             gameVersion={gameVersion}
             versionLocks={config.modVersionLocks ?? {}}
@@ -2841,54 +3167,51 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'fcp' && (
-          <FcpGitView
-            projectName="Fallout Collaboration Project"
-            shortCode="FCP"
-            githubOrgName="FalloutCollaborationProject"
-            repoPrefix="FCP-*"
-            modsFolderPath={effectiveModsFolderPath}
-            installed={fcpProject.installed}
-            available={fcpProject.available}
-            rateLimit={fcpProject.rateLimit}
-            githubError={fcpProject.githubError}
-            loading={fcpProject.loading}
-            checkingRepos={fcpProject.checkingRepos}
-            logs={fcpProject.logs}
-            runningJob={fcpProject.runningJob}
-            onRefreshRepos={() => void fcpProject.loadReposAndCheck(true)}
-            onCheckUpdates={(repos) => void fcpProject.checkUpdates(repos)}
-            onRunGitAction={fcpProject.runGitAction}
-            onClearLogs={fcpProject.clearLogs}
-            history={fcpProject.history}
-            historyLoading={fcpProject.historyLoading}
-            onLoadHistory={(repo) => void fcpProject.loadHistory(repo)}
+        {activeTab === 'git' && showGitTab && (
+          <div className="flex flex-col flex-1 min-h-0">
+            <div className="flex items-center gap-1 bg-[var(--bg-surface)] px-4 lg:px-6 pt-2">
+              <div
+                role="tablist"
+                aria-label={t('git.panes', 'FCP and ESCP projects')}
+                className="flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-0.5"
+              >
+                {[
+                  { id: 'fcp' as const, label: t('nav.fcp') },
+                  { id: 'escp' as const, label: t('nav.escp') },
+                ].map((pane) => (
+                  <button
+                    key={pane.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={collabPane === pane.id}
+                    onClick={() => setCollabPane(pane.id)}
+                    className={`rounded px-3 py-1 text-[12.5px] font-medium transition-colors ${
+                      collabPane === pane.id
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]'
+                    }`}
+                  >
+                    {pane.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <FcpGitView {...collabProjectProps(collabPane)} />
+          </div>
+        )}
+
+        {activeTab === 'textures' && (
+          <TexturesView
+            mods={downloadedMods}
+            activeOrder={activeModOrder}
+            onSetLoadOrder={handleSetLoadOrder}
+            onOpenModFolder={(folder) => void desktopApi.openModFolder(folder)}
+            gameVersion={gameVersion}
           />
         )}
 
-        {activeTab === 'escp' && (
-          <FcpGitView
-            projectName="Elder Scrolls Collaboration Project"
-            shortCode="ESCP"
-            githubOrgName="ElderScrollsCollaborationProject"
-            repoPrefix="ESCP-*"
-            modsFolderPath={effectiveModsFolderPath}
-            installed={escpProject.installed}
-            available={escpProject.available}
-            rateLimit={escpProject.rateLimit}
-            githubError={escpProject.githubError}
-            loading={escpProject.loading}
-            checkingRepos={escpProject.checkingRepos}
-            logs={escpProject.logs}
-            runningJob={escpProject.runningJob}
-            onRefreshRepos={() => void escpProject.loadReposAndCheck(true)}
-            onCheckUpdates={(repos) => void escpProject.checkUpdates(repos)}
-            onRunGitAction={escpProject.runGitAction}
-            onClearLogs={escpProject.clearLogs}
-            history={escpProject.history}
-            historyLoading={escpProject.historyLoading}
-            onLoadHistory={(repo) => void escpProject.loadHistory(repo)}
-          />
+        {activeTab === 'troubleshooting' && (
+          <TroubleshootingView modsFolderPath={effectiveModsFolderPath} />
         )}
 
         {activeTab === 'instances' && config.instanceMode && (
@@ -2914,6 +3237,19 @@ export default function App() {
             onOpenBackupsFolder={handleOpenBackupsFolder}
             onExportModpack={(instance) => void handleExportModpack(instance)}
             onImportModpack={() => void handleImportModpack()}
+            onSharedModpackPreview={(preview) => void openModpackPreview(preview)}
+            registryRepo={config.sharedPacksRepo ?? ''}
+            modNames={modNameById}
+          />
+        )}
+
+        {activeTab === 'shared' && config.instanceMode && (
+          <SharedPacksModal
+            isOpen
+            variant="inline"
+            registryRepo={config.sharedPacksRepo ?? ''}
+            onClose={() => setActiveTab('instances')}
+            onImported={(preview) => void openModpackPreview(preview)}
           />
         )}
 
@@ -2943,7 +3279,7 @@ export default function App() {
         {toastText && (
           <div
             role="status"
-            className={`fixed left-4 z-40 max-w-[340px] px-4 py-2.5 rounded-md bg-[var(--bg-surface-elevated)] border border-[var(--accent)]/60 shadow-xl text-[12.5px] font-medium text-[var(--text-heading)] ${
+            className={`fixed left-4 z-40 max-w-[340px] px-4 py-2.5 rounded-md bg-[var(--bg-surface-elevated)] border border-[var(--accent)]/60 shadow-xl text-[12.5px] font-medium leading-snug break-words [overflow-wrap:anywhere] text-[var(--text-heading)] ${
               appUpdateInfo ? 'top-28' : 'top-14'
             }`}
           >
@@ -2983,11 +3319,6 @@ export default function App() {
         }}
       />
 
-      <LogViewerModal
-        isOpen={logViewerOpen}
-        onClose={() => setLogViewerOpen(false)}
-      />
-
       <CopyModsModal
         isOpen={copyModsTarget !== null}
         target={copyModsTarget}
@@ -3018,12 +3349,6 @@ export default function App() {
               : 'Keeping the current settings folder.'
           );
         }}
-      />
-
-      <TroubleshootingModal
-        isOpen={troubleshootingOpen}
-        onClose={() => setTroubleshootingOpen(false)}
-        modsFolderPath={effectiveModsFolderPath}
       />
 
       <ModInstallModal
@@ -3079,8 +3404,6 @@ export default function App() {
           await refreshInstancesAndMods(res.modsDir);
         }}
         onSaveConfig={handleSaveConfig}
-        onOpenTroubleshooting={() => setTroubleshootingOpen(true)}
-        onOpenLogViewer={() => setLogViewerOpen(true)}
         onOpenSorterImport={() => setSorterImportOpen(true)}
         onChangeModsFolder={handleChangeModsFolder}
         onOpenModsFolder={handleOpenModsFolder}
@@ -3222,6 +3545,12 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        items={commandItems}
+      />
       </div>
     </div>
     </I18nProvider>

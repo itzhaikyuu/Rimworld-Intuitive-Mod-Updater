@@ -8,8 +8,6 @@ import {
   Globe,
   Home,
   Loader2,
-  ListOrdered,
-  PackageOpen,
   Plus,
   RotateCw,
   Search,
@@ -32,6 +30,7 @@ import type {
   SteamServiceStatus,
 } from '../types/mods';
 import { desktopApi, extractWorkshopId } from '../utils/desktopApi';
+import { isOverlayOpen } from '../utils/overlayVisibility';
 import {
   clampPageScale,
   DEFAULT_PAGE_SCALE,
@@ -47,21 +46,16 @@ import {
 interface DownloaderViewProps {
   tabs: BrowserTab[];
   activeTabId: string;
-  modsFolderPath: string;
-  steamCmdPath: string;
   queue: QueueItem[];
   onSelectTab: (id: string) => void;
   onNewTab: (initialUrl?: string) => void;
   onCloseTab: (id: string) => void;
   onUpdateTab: (id: string, updater: (tab: BrowserTab) => BrowserTab) => void;
-  queueCount: number;
-  onToggleQueue: () => void;
   onDownloadWorkshopId: (workshopId: string) => void;
   /** When true, adding a mod queues it without starting the download. */
   queueOnly: boolean;
   onToggleQueueOnly: (value: boolean) => void;
   /** Opens the modpack import; available outside instance mode too. */
-  onImportModpack?: () => void;
 }
 
 interface BrowserTabSurfaceProps {
@@ -135,13 +129,21 @@ const BrowserTabSurface: React.FC<BrowserTabSurfaceProps> = React.memo(
   // so a layout move only needs to report the pane's new rectangle. While the
   // page is loading or failed there is no view to place, and the overlay below
   // is what the user sees.
+  //
+  // A dialog is renderer DOM and would be drawn behind the page, so while one
+  // is open the page is taken out of the window too: zero bounds is the same
+  // signal the main process already uses for a detached view.
   useEffect(() => {
     const el = paneRef.current;
     if (!el || !isActive) return;
 
+    const hide = () => {
+      void desktopApi.setBrowserBounds({ x: 0, y: 0, width: 0, height: 0 });
+    };
+
     const report = () => {
-      if (loadPhase !== 'ready') {
-        void desktopApi.setBrowserBounds({ x: 0, y: 0, width: 0, height: 0 });
+      if (loadPhase !== 'ready' || isOverlayOpen()) {
+        hide();
         return;
       }
       const rect = el.getBoundingClientRect();
@@ -154,17 +156,33 @@ const BrowserTabSurface: React.FC<BrowserTabSurfaceProps> = React.memo(
       });
     };
 
+    // A dialog appearing or closing changes nothing about the pane's size, so
+    // the document is watched as well. Resizes and mutations often arrive in
+    // the same frame; one report per frame keeps that from spamming IPC.
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        report();
+      });
+    };
+
     report();
-    const observer = new ResizeObserver(report);
+    const observer = new ResizeObserver(schedule);
     observer.observe(el);
-    window.addEventListener('resize', report);
+    window.addEventListener('resize', schedule);
     // Maximize and unmaximize are handled in the main process; this places the
     // view again once the pane has its new rectangle.
-    const unlisten = desktopApi.onBrowserRelayout(report);
+    const unlisten = desktopApi.onBrowserRelayout(schedule);
+    const dialogs = new MutationObserver(schedule);
+    dialogs.observe(document.body, { childList: true, subtree: true });
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       observer.disconnect();
-      window.removeEventListener('resize', report);
+      window.removeEventListener('resize', schedule);
       unlisten();
+      dialogs.disconnect();
     };
   }, [isActive, loadPhase]);
 
@@ -276,19 +294,14 @@ const BrowserTabSurface: React.FC<BrowserTabSurfaceProps> = React.memo(
 export const DownloaderView: React.FC<DownloaderViewProps> = ({
   tabs,
   activeTabId,
-  modsFolderPath,
-  steamCmdPath,
   queue,
   onSelectTab,
   onNewTab,
   onCloseTab,
   onUpdateTab,
-  queueCount,
-  onToggleQueue,
   onDownloadWorkshopId,
   queueOnly,
   onToggleQueueOnly,
-  onImportModpack,
 }) => {
   const { t } = useTranslation();
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
@@ -548,82 +561,27 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
 
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-[var(--bg-canvas)]">
-      {/* Quick Action Bar Above Browser Area */}
-      <div className="px-4 lg:px-6 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Quick download bar: only exists when a workshop item is open, so the
+          page gets the rest of the height. */}
+      {quickDownloadId && (
+        <div className="px-4 lg:px-6 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={onToggleQueue}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12.5px] font-medium text-[var(--text-primary)] whitespace-nowrap transition-colors"
+            onClick={() => onDownloadWorkshopId(quickDownloadId)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12.5px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
           >
-            <ListOrdered
-              className="w-3.5 h-3.5 text-[var(--accent)]"
-              aria-hidden="true"
-            />
-            <span className="tabular-nums">
-              {t('downloader.viewQueueCount', { count: queueCount })}
-            </span>
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            {activeQueueEntry
+              ? activeQueueEntry.status === 'Downloading'
+                ? t('downloader.downloadingMod', {
+                    id: quickDownloadId,
+                    progress: activeQueueEntry.progress,
+                  })
+                : t('downloader.queuedMod', { id: quickDownloadId })
+              : t('downloader.downloadMod', { id: quickDownloadId })}
           </button>
-
-          <label
-            title={t('downloader.queueOnlyHint')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-secondary)] cursor-pointer select-none hover:border-[var(--border-strong)] transition-colors"
-          >
-            <input
-              type="checkbox"
-              checked={queueOnly}
-              onChange={(e) => onToggleQueueOnly(e.target.checked)}
-              className="w-3.5 h-3.5 accent-[var(--accent)] rounded cursor-pointer"
-            />
-            <span className="whitespace-nowrap">{t('downloader.queueOnly')}</span>
-          </label>
-
-          {onImportModpack && (
-            <button
-              type="button"
-              onClick={onImportModpack}
-              title={t(
-                'instances.importModpackHint',
-                'Install a .rimu-modpack file as a new instance'
-              )}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12.5px] font-medium text-[var(--text-primary)] whitespace-nowrap transition-colors"
-            >
-              <PackageOpen
-                className="w-3.5 h-3.5 text-[var(--accent)]"
-                aria-hidden="true"
-              />
-              {t('downloader.importModpack', 'Import modpack…')}
-            </button>
-          )}
-
-          {quickDownloadId ? (
-            <button
-              type="button"
-              onClick={() => onDownloadWorkshopId(quickDownloadId)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12.5px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              {activeQueueEntry
-                ? activeQueueEntry.status === 'Downloading'
-                  ? t('downloader.downloadingMod', {
-                      id: quickDownloadId,
-                      progress: activeQueueEntry.progress,
-                    })
-                  : t('downloader.queuedMod', { id: quickDownloadId })
-                : t('downloader.downloadMod', { id: quickDownloadId })}
-            </button>
-          ) : (
-            <span className="text-[12px] text-[var(--text-muted)] px-2">
-              {t('downloader.quickDownloadHint')}
-            </span>
-          )}
         </div>
-
-        <div className="text-[11.5px] font-mono text-[var(--text-muted)] truncate max-w-md">
-          SteamCMD ({steamCmdPath || t('downloader.autoDetect')}) →{' '}
-          {modsFolderPath || t('downloader.noModsFolder')}
-        </div>
-      </div>
+      )}
 
       {/* Steam status warning: shown only when Steam is not answering normally */}
       {steamStatus && steamStatus.level !== 'ok' && !steamWarningDismissed && (
@@ -811,6 +769,19 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             <Globe className="w-3.5 h-3.5" aria-hidden="true" />
             {t('downloader.google')}
           </button>
+
+          <label
+            title={t('downloader.queueOnlyHint')}
+            className="inline-flex items-center gap-1.5 ml-1 mb-0.5 px-2 py-1 rounded text-[11.5px] text-[var(--text-muted)] whitespace-nowrap shrink-0 cursor-pointer select-none hover:text-[var(--text-primary)] transition-colors"
+          >
+            <input
+              type="checkbox"
+              checked={queueOnly}
+              onChange={(e) => onToggleQueueOnly(e.target.checked)}
+              className="w-3.5 h-3.5 accent-[var(--accent)] rounded cursor-pointer"
+            />
+            {t('downloader.queueOnly')}
+          </label>
         </div>
 
         {showBookmarks && (

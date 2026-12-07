@@ -314,9 +314,11 @@ export async function updateInstance(input: {
       : existing.name;
 
   let nextModsFolder = existing.modsFolderPath;
+  let folderChanged = false;
   if (typeof input.modsFolderPath === 'string' && input.modsFolderPath.trim()) {
     const resolved = await resolveRimWorldModsFolder(input.modsFolderPath);
     nextModsFolder = resolved.resolvedPath;
+    folderChanged = true;
     await ensureDir(nextModsFolder);
   }
 
@@ -324,6 +326,8 @@ export async function updateInstance(input: {
     ...existing,
     name: nextName,
     modsFolderPath: nextModsFolder,
+    // Pointing a shared instance at its own folder makes it an ordinary one.
+    sharedMods: folderChanged ? undefined : existing.sharedMods,
     modsConfigPath:
       typeof input.modsConfigPath === 'string'
         ? input.modsConfigPath.trim()

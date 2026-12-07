@@ -37,25 +37,11 @@ function formatDate(value: string): string {
 }
 
 /**
- * Compact "what changed" panel. Deliberately small and dismissable: it opens
- * from the version label rather than interrupting the user.
+ * Release notes drawn as plain lines: headings, bullets and inline markers
+ * turned into text. Settings' About section shows the same notes, so the
+ * formatting lives here rather than in two places.
  */
-export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
-  open,
-  loading,
-  error,
-  version,
-  publishedAt,
-  notes,
-  releaseUrl,
-  updateAvailable,
-  currentVersion,
-  installing,
-  onInstallUpdate,
-  onClose,
-}) => {
-  const { t } = useTranslation();
-
+export const ReleaseNotes: React.FC<{ notes: string }> = ({ notes }) => {
   const body = useMemo(() => {
     if (!notes.trim()) return null;
     const lines = notes.split(/\r?\n/);
@@ -88,6 +74,31 @@ export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
       );
     });
   }, [notes]);
+
+  return <>{body}</>;
+};
+
+/**
+ * Compact "what changed" panel. Deliberately small and dismissable: it opens
+ * from the version label rather than interrupting the user.
+ */
+export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
+  open,
+  loading,
+  error,
+  version,
+  publishedAt,
+  notes,
+  releaseUrl,
+  updateAvailable,
+  currentVersion,
+  installing,
+  onInstallUpdate,
+  onClose,
+}) => {
+  const { t } = useTranslation();
+
+  const hasNotes = notes.trim().length > 0;
 
   if (!open) return null;
 
@@ -140,8 +151,8 @@ export const PatchNotesPanel: React.FC<PatchNotesPanelProps> = ({
         {!loading && error && (
           <p className="text-[12px] text-[var(--status-warn)]">{error}</p>
         )}
-        {!loading && !error && body}
-        {!loading && !error && !body && (
+        {!loading && !error && <ReleaseNotes notes={notes} />}
+        {!loading && !error && !hasNotes && (
           <p className="text-[12px] text-[var(--text-muted)]">
             {t(
               'patchNotes.empty',

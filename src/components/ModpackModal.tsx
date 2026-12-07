@@ -1,6 +1,7 @@
-import React from 'react';
-import { AlertTriangle, Loader2, PackageOpen, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, Github, Loader2, PackageOpen, X } from 'lucide-react';
 import { useTranslation } from '../i18n';
+import { desktopApi } from '../utils/desktopApi';
 import type {
   ModpackInstallProgress,
   ModpackInstallResult,
@@ -69,6 +70,30 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
   copyingOutOfDate,
 }) => {
   const { t } = useTranslation();
+  /** Pack mods that a Collaboration Project repository will supply. */
+  const [collabMatches, setCollabMatches] = useState<
+    Record<string, { project: string; repo: string }>
+  >({});
+
+  useEffect(() => {
+    const mods = preview?.pack?.mods ?? [];
+    if (mods.length === 0) {
+      setCollabMatches({});
+      return;
+    }
+    let cancelled = false;
+    void desktopApi
+      .collabAvailability(mods)
+      .then((result) => {
+        if (!cancelled) setCollabMatches(result.matches ?? {});
+      })
+      .catch(() => {
+        if (!cancelled) setCollabMatches({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [preview?.path, preview?.pack?.id]);
 
   if (!preview && !result && !installing) return null;
 
@@ -79,11 +104,17 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
   );
   // Mods with no Workshop id can never be downloaded, so the warning belongs
   // here, before the user commits to an install, not only in the result.
-  const notOnWorkshop = pack
+  const unavailable = pack
     ? pack.mods.filter(
         (mod) => !mod.workshopId && !mod.packageId.startsWith('ludeon.')
       )
     : [];
+  // FCP and ESCP mods are fetched from GitHub, so they are not "unavailable":
+  // saying they cannot be downloaded would be wrong for most of this list.
+  const fromGit = unavailable.filter((mod) => collabMatches[mod.packageId]);
+  const notOnWorkshop = unavailable.filter(
+    (mod) => !collabMatches[mod.packageId]
+  );
 
   return (
     <div
@@ -346,6 +377,37 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                       current: currentGameLine,
                     })}
                   </p>
+                )}
+                {fromGit.length > 0 && (
+                  <div className="space-y-1 rounded border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3 py-2">
+                    <p className="flex items-start gap-1.5 break-words text-[11.5px] font-medium text-[var(--text-primary)]">
+                      <Github
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                        aria-hidden="true"
+                      />
+                      {t('modpack.previewFromGit', {
+                        count: fromGit.length,
+                        defaultValue:
+                          '{{count}} mods come from FCP/ESCP on GitHub and will be installed from there:',
+                      })}
+                    </p>
+                    <ul className="space-y-0.5 pl-5 text-[11.5px] text-[var(--text-secondary)]">
+                      {fromGit.map((item) => (
+                        <li key={item.packageId} className="break-words">
+                          {item.name || item.packageId}
+                          <span className="ml-1 text-[var(--text-muted)]">
+                            {collabMatches[item.packageId]?.repo}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      {t(
+                        'modpack.previewFromGitHint',
+                        'They are cloned into the new instance while the rest downloads. Git has to be installed.'
+                      )}
+                    </p>
+                  </div>
                 )}
                 {notOnWorkshop.length > 0 && (
                   <div className="space-y-1 rounded border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/10 px-3 py-2">

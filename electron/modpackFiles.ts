@@ -32,6 +32,7 @@ import {
   newestDeclaredLine,
 } from '../src/utils/modpackCopyCompat';
 import { downloadWorkshopModWithSteamCmd } from './steamcmd';
+import { installCollabMod } from './collabMods';
 
 /**
  * Reading and writing `.rimu-modpack` files.
@@ -52,7 +53,13 @@ export interface ModpackExportResult {
 
 export async function exportInstanceModpack(
   instanceId: string,
-  options?: { targetPath?: string }
+  options?: {
+    targetPath?: string;
+    /** What the author said about the list, overriding the instance's own. */
+    description?: string;
+    /** `data:image/...` picture for the list. */
+    thumbnail?: string;
+  }
 ): Promise<ModpackExportResult> {
   const cfg = await readConfig();
   const instances = await loadInstancesFromFolder(cfg.instancesFolder);
@@ -109,7 +116,8 @@ export async function exportInstanceModpack(
   const pack = buildModpack({
     name: instance.name,
     gameVersion,
-    description: instance.description,
+    description: options?.description ?? instance.description,
+    thumbnail: options?.thumbnail,
     mods,
     loadOrder,
   });
@@ -508,10 +516,22 @@ export async function installModpack(params: {
     if (!mod.workshopId) {
       // Core and the DLC ship with the game, so they need no copy at all.
       if (mod.packageId.startsWith('ludeon.')) continue;
-      // Nothing can fetch a mod that is not on the Workshop, so it is reported
-      // instead of disappearing from the pack silently.
+      // FCP and ESCP mods are published on GitHub only. They are cloned here
+      // before the pack reports them as impossible, which is what a pack using
+      // them used to do.
+      const collab = await installCollabMod(
+        provisioned.modsDir,
+        { name: label, packageId: mod.packageId },
+        reportCopyLog
+      ).catch((err: Error) => ({ ok: false, error: err.message }));
+      if (collab.ok) {
+        installed += 1;
+        continue;
+      }
+      // Nothing else can fetch a mod that is not on the Workshop, so it is
+      // reported instead of disappearing from the pack silently.
       notOnWorkshop.push({ name: label, packageId: mod.packageId });
-      reportCopyLog(`${label} is not on the Workshop, so it was left out.`);
+      reportCopyLog(`${label} was left out: ${collab.error ?? 'not on the Workshop.'}`);
       continue;
     }
 

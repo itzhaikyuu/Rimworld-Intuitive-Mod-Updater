@@ -29,6 +29,10 @@ interface SaveCompareModalProps {
   onClose: () => void;
   /** Called after the active list was rewritten, so the caller can rescan. */
   onApplied: (message: string) => void;
+  /** Instance whose Mods folder and load order the saves are compared to. */
+  instanceLabel?: string;
+  /** packageId (lowercase) -> display name, so differences read as mod names. */
+  modNames?: Record<string, string>;
 }
 
 function formatBytes(bytes: number): string {
@@ -41,8 +45,9 @@ const IdList: React.FC<{
   hint: string;
   ids: string[];
   tone: 'error' | 'warn' | 'muted' | 'info';
-}> = ({ title, hint, ids, tone }) => {
-  if (ids.length === 0) return null;
+  modNames: Record<string, string>;
+}> = ({ title, hint, ids, tone, modNames }) => {
+  const { t } = useTranslation();
   const toneClass =
     tone === 'error'
       ? 'text-[var(--status-err)]'
@@ -57,16 +62,23 @@ const IdList: React.FC<{
         {title} <span className="tabular-nums">({ids.length})</span>
       </p>
       <p className="mt-0.5 text-[11.5px] leading-snug text-[var(--text-muted)]">{hint}</p>
-      <ul className="mt-1.5 flex flex-wrap gap-1">
-        {ids.map((id) => (
-          <li
-            key={id}
-            className="rounded bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]"
-          >
-            {id}
-          </li>
-        ))}
-      </ul>
+      {ids.length === 0 ? (
+        <p className="mt-1.5 text-[11.5px] text-[var(--text-muted)]">
+          {t('saveCompare.none', 'None')}
+        </p>
+      ) : (
+        <ul className="mt-1.5 flex flex-wrap gap-1">
+          {ids.map((id) => (
+            <li
+              key={id}
+              title={id}
+              className="rounded bg-[var(--bg-inset)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-secondary)]"
+            >
+              {modNames[id] ?? id}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 };
@@ -75,6 +87,8 @@ export const SaveCompareModal: React.FC<SaveCompareModalProps> = ({
   isOpen,
   onClose,
   onApplied,
+  instanceLabel,
+  modNames = {},
 }) => {
   const { t } = useTranslation();
   const [savesDir, setSavesDir] = useState('');
@@ -189,7 +203,9 @@ export const SaveCompareModal: React.FC<SaveCompareModalProps> = ({
               {t('saveCompare.title', 'Compare with a save')}
             </h2>
             <p className="truncate font-mono text-[11px] text-[var(--text-muted)]" title={savesDir}>
-              {savesDir || t('saveCompare.locating', 'Locating the Saves folder…')}
+              {instanceLabel
+                ? t('saveCompare.comparingAgainst', { name: instanceLabel })
+                : savesDir || t('saveCompare.locating', 'Locating the Saves folder…')}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -287,9 +303,20 @@ export const SaveCompareModal: React.FC<SaveCompareModalProps> = ({
                           count: problemCount,
                         })}
                   </p>
+                  <p className="mt-0.5 text-[11px] tabular-nums text-[var(--text-muted)]">
+                    {t('saveCompare.counts', {
+                      save: result.save.packageIds.length,
+                      active:
+                        result.save.packageIds.length -
+                        result.comparison.missing.length -
+                        result.comparison.inactive.length +
+                        result.comparison.extraActive.length,
+                    })}
+                  </p>
                 </div>
 
                 <IdList
+                  modNames={modNames}
                   title={t('saveCompare.missingTitle', 'Installed nowhere')}
                   hint={t(
                     'saveCompare.missingHint',
@@ -299,6 +326,7 @@ export const SaveCompareModal: React.FC<SaveCompareModalProps> = ({
                   tone="error"
                 />
                 <IdList
+                  modNames={modNames}
                   title={t('saveCompare.inactiveTitle', 'Installed but switched off')}
                   hint={t(
                     'saveCompare.inactiveHint',
@@ -308,6 +336,7 @@ export const SaveCompareModal: React.FC<SaveCompareModalProps> = ({
                   tone="warn"
                 />
                 <IdList
+                  modNames={modNames}
                   title={t('saveCompare.extraTitle', 'On now, unused by this save')}
                   hint={t(
                     'saveCompare.extraHint',
@@ -317,6 +346,7 @@ export const SaveCompareModal: React.FC<SaveCompareModalProps> = ({
                   tone="muted"
                 />
                 <IdList
+                  modNames={modNames}
                   title={t('saveCompare.orderTitle', 'In a different order')}
                   hint={t(
                     'saveCompare.orderHint',

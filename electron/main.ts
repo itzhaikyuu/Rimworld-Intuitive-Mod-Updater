@@ -10,6 +10,7 @@ import {
 } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { ConfigUpdatePatch } from '../src/types/mods';
 import {
@@ -78,7 +79,38 @@ import { readGameLog } from './logs';
 import { copyModsToInstance, listInstanceMods } from './instanceMods';
 import type { TransferProgress } from './transferProgress';
 import { detectGamePackages, findRimWorldGameFolder } from './dlc';
-import { mirrorModsConfig, pruneModsConfigToAvailable } from './modsConfigXml';
+import {
+  mirrorModsConfig,
+  moveModInModsConfig,
+  pruneModsConfigToAvailable,
+  type LoadOrderMove,
+} from './modsConfigXml';
+import { searchModsText } from './modTextSearch';
+import {
+  readTexturePreview,
+  scanTextureConflicts,
+} from './textureConflicts';
+import {
+  clearLastScan,
+  gameCachePaths,
+  optimizeTextures,
+  readLastScan,
+  rollbackTextures,
+  scanTextures,
+  writeLastScan,
+  type MaxSize,
+} from './textureOptimizer';
+import {
+  applyModMeta,
+  readModMeta,
+  writeModMeta,
+} from './modMeta';
+import {
+  normalizeOrderIds,
+  readSavedLoadOrders,
+  upsertSavedLoadOrder,
+  writeSavedLoadOrders,
+} from './loadOrders';
 import { writePathsReference } from './pathsDoc';
 import { detectRimPy } from './rimpy';
 import { isAppUrl } from './appUrl';
@@ -104,16 +136,22 @@ import {
 import { modFolderSizes } from './folderSizes';
 import { closeRimSort, detectRimSort, launchRimSort, watchRimSortSettings } from './rimsort';
 import {
+  readLoadOrderHistory,
+  recordLoadOrderHistory,
+} from './loadOrderHistory';
+import {
   browseDirectory,
   deleteModFolder,
   getDefaultRimWorldModsConfigPath,
   isConfinedChild,
+  readActiveModList,
   readActiveModPackageIds,
   readModAboutXml,
   resolveModsConfigPath,
   scanModsFolder,
   setModActive,
   sortModsLoadOrder,
+  checkLoadOrderSorted,
 } from './mods';
 import {
   detectExistingSteamCmd,
@@ -162,6 +200,18 @@ import {
   installModpack,
   pickModpackFile,
 } from './modpackFiles';
+import { fetchModpackLink, fetchPackInfo, shareModpackLink } from './modpackShare';
+import { readPackExtra, savePackExtra } from './packExtras';
+import { submitModpackToRegistry } from './registrySubmit';
+import { resolveCollabMods } from './collabMods';
+import { fetchRegistry } from './registry';
+import { issueVotes, voteRegistryPack } from './registryVotes';
+import {
+  removeSubmission,
+  submissionOf,
+  updateSubmission,
+} from './registryManage';
+import { normalizeRepoSlug } from './registryUrls';
 import { isReadOnlyChannel, isSandboxMode, sandboxRefusal } from './sandbox';
 import { loadRimSortSortConfig } from './rimsortSortConfig';
 import { isAllowedLaunchArg } from '../src/utils/launchOptions';
@@ -375,6 +425,22 @@ function createMainWindow(): BrowserWindow {
     title: 'RimWorld Mod Updater',
     icon: resolveAppIconPath(),
     autoHideMenuBar: true,
+    // On Windows and Linux the window buttons are drawn over the app's own
+    // top bar, so the strip above the UI carries the theme's color instead of
+    // the system's grey. The renderer recolors it whenever the theme changes.
+    ...(process.platform === 'darwin'
+      ? {}
+      : {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: {
+            color: '#040506',
+            symbolColor: '#e6edf3',
+            // Shorter than the strip the renderer draws (44px) with room to
+            // spare: this painted area sits on top of the page, so anything of
+            // the strip inside it is hidden, including its bottom border.
+            height: 34,
+          },
+        }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -541,6 +607,25 @@ function registerIpcHandlers(): void {
   };
 
   /**
+   * Snapshot of the active list after a write. Cheap to call after anything
+   * that touches ModsConfig.xml: identical lists are dropped by the store.
+   */
+  const recordActiveOrder = async (
+    effective: Awaited<ReturnType<typeof resolveEffectivePaths>>
+  ): Promise<void> => {
+    try {
+      const ids = await readActiveModList(effective.modsConfigPath);
+      await recordLoadOrderHistory(
+        getUserDataDir(),
+        effective.activeInstance?.id ?? '',
+        ids
+      );
+    } catch {
+      // History is a convenience; never let it fail a real change.
+    }
+  };
+
+  /**
    * Paths the user just chose in a native dialog, for this session.
    *
    * A dialog is the one place a path outside RIMU's folders is legitimate: a mod
@@ -677,6 +762,11 @@ function registerIpcHandlers(): void {
         typeof patch.autoUpdateMods === 'boolean'
           ? patch.autoUpdateMods
           : current.autoUpdateMods,
+      modUpdateCheckMinutes:
+        typeof patch.modUpdateCheckMinutes === 'number' &&
+        [0, 10, 30, 60].includes(patch.modUpdateCheckMinutes)
+          ? patch.modUpdateCheckMinutes
+          : current.modUpdateCheckMinutes,
       instanceMode:
         typeof patch.instanceMode === 'boolean'
           ? patch.instanceMode
@@ -713,6 +803,11 @@ function registerIpcHandlers(): void {
         typeof patch.sorterImportPromptSeen === 'boolean'
           ? patch.sorterImportPromptSeen
           : (current.sorterImportPromptSeen ?? false),
+      // Stored in the form the reader expects, so a pasted repository URL works.
+      sharedPacksRepo:
+        typeof patch.sharedPacksRepo === 'string'
+          ? (normalizeRepoSlug(patch.sharedPacksRepo) ?? '')
+          : (current.sharedPacksRepo ?? ''),
       language:
         typeof patch.language === 'string' &&
         ['en', 'zh', 'ru', 'es', 'de', 'ja'].includes(patch.language)
@@ -849,6 +944,40 @@ function registerIpcHandlers(): void {
    * -savedatafolder would start the game with the global config and the wrong
    * mod list.
    */
+  // Watches the active Mods folder so a mod installed by Steam, RimSort or
+  // Explorer shows up without the user pressing Refresh. Debounced because a
+  // single download fires dozens of events.
+  let modsWatcher: fs.FSWatcher | null = null;
+  let modsWatchPath = '';
+  let modsWatchTimer: NodeJS.Timeout | null = null;
+
+  async function watchModsFolder(): Promise<void> {
+    try {
+      const effective = await resolveEffectivePaths(undefined, {
+        createDirs: false,
+      });
+      const target = effective.modsFolderPath;
+      if (!target || target === modsWatchPath) return;
+      modsWatcher?.close();
+      modsWatchPath = target;
+      modsWatcher = fs.watch(target, { persistent: false }, () => {
+        if (modsWatchTimer) clearTimeout(modsWatchTimer);
+        modsWatchTimer = setTimeout(() => {
+          mainWindow?.webContents.send('mods:folderChanged');
+        }, 1200);
+      });
+      modsWatcher.on('error', () => {
+        modsWatcher?.close();
+        modsWatcher = null;
+        modsWatchPath = '';
+      });
+    } catch {
+      // A missing folder is normal before setup; the next scan retries.
+      modsWatcher = null;
+      modsWatchPath = '';
+    }
+  }
+
   function resolveInstanceSaveDataFolder(
     modsConfigPath: string,
     modsFolderPath: string
@@ -1119,6 +1248,8 @@ function registerIpcHandlers(): void {
 
   ipcHandle('mods:scan', async () => {
     const effective = await resolveEffectivePaths();
+    // Cheap when the path is unchanged: it only re-attaches after a switch.
+    void watchModsFolder();
     const cfg = await readConfig();
     const mods = await scanModsFolder(
       effective.modsFolderPath,
@@ -1187,23 +1318,366 @@ function registerIpcHandlers(): void {
     'mods:setEnabled',
     async (_event, input: { packageId: string; enabled: boolean }) => {
       const effective = await resolveEffectivePaths();
-      return setModActive(
+      const result = await setModActive(
         effective.modsConfigPath,
         input.packageId,
         input.enabled
       );
+      await recordActiveOrder(effective);
+      return result;
+    }
+  );
+
+  // The caption buttons sit on top of the app, so their two colors follow the
+  // active theme. Anything that is not a plain hex color is ignored.
+  ipcHandle(
+    'app:titleBarOverlay',
+    async (
+      event,
+      colors: { color?: string; symbolColor?: string }
+    ): Promise<{ ok: boolean }> => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      if (!window || typeof window.setTitleBarOverlay !== 'function') {
+        return { ok: false };
+      }
+      const hex = (value: unknown, fallback: string) =>
+        typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value.trim())
+          ? value.trim()
+          : fallback;
+      try {
+        window.setTitleBarOverlay({
+          color: hex(colors?.color, '#040506'),
+          symbolColor: hex(colors?.symbolColor, '#e6edf3'),
+          height: 40,
+        });
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
     }
   );
 
   ipcHandle('mods:sortLoadOrder', async () => {
     const effective = await resolveEffectivePaths();
     const sortConfig = await loadRimSortSortConfig(effective.modsConfigPath);
-    return sortModsLoadOrder({
+    const result = await sortModsLoadOrder({
+      modsFolderPath: effective.modsFolderPath,
+      configuredModsConfigPath: effective.modsConfigPath,
+      options: { ...sortConfig.settings, externalRules: sortConfig.rules },
+    });
+    await recordActiveOrder(effective);
+    return result;
+  });
+
+  // The same sort without writing: used to show whether the list is out of
+  // order before anything is changed.
+  ipcHandle('mods:sortState', async () => {
+    const effective = await resolveEffectivePaths();
+    const sortConfig = await loadRimSortSortConfig(effective.modsConfigPath);
+    return checkLoadOrderSorted({
       modsFolderPath: effective.modsFolderPath,
       configuredModsConfigPath: effective.modsConfigPath,
       options: { ...sortConfig.settings, externalRules: sortConfig.rules },
     });
   });
+
+  // Tags and private notes, keyed by packageId so they survive mod updates.
+  ipcHandle('modMeta:list', async () => readModMeta(getUserDataDir()));
+
+  ipcHandle(
+    'modMeta:set',
+    async (_event, input: { packageId?: string; tags?: unknown; note?: unknown }) => {
+      const packageId = typeof input?.packageId === 'string' ? input.packageId : '';
+      if (!packageId.trim()) throw new Error('A packageId is required.');
+      const dir = getUserDataDir();
+      const meta = await readModMeta(dir);
+      const next = applyModMeta(meta, packageId, {
+        tags: input?.tags,
+        note: input?.note,
+      });
+      await writeModMeta(dir, next);
+      return next;
+    }
+  );
+
+  // Saved load orders ("profiles") for the active instance. The ids are the
+  // same ones ModsConfig.xml holds, and applying one goes through
+  // mods:setLoadOrder, so a snapshot can never write a mod that is gone.
+  ipcHandle('loadOrders:list', async () => {
+    const effective = await resolveEffectivePaths(undefined, {
+      createDirs: false,
+    });
+    const instanceId = effective.activeInstance?.id ?? '';
+    const list = await readSavedLoadOrders(getUserDataDir());
+    return list.filter((entry) => entry.instanceId === instanceId);
+  });
+
+  ipcHandle(
+    'loadOrders:save',
+    async (_event, input: { name?: string; ids?: unknown }) => {
+      const effective = await resolveEffectivePaths(undefined, {
+        createDirs: false,
+      });
+      const instanceId = effective.activeInstance?.id ?? '';
+      const ids = normalizeOrderIds(input?.ids);
+      if (ids.length === 0) {
+        throw new Error('There is no active load order to save yet.');
+      }
+      const dir = getUserDataDir();
+      const list = await readSavedLoadOrders(dir);
+      const name =
+        (typeof input?.name === 'string' ? input.name : '').trim().slice(0, 80) ||
+        'Untitled order';
+      const next = upsertSavedLoadOrder(list, {
+        id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+        name,
+        instanceId,
+        ids,
+        createdAt: new Date().toISOString(),
+      });
+      await writeSavedLoadOrders(dir, next);
+      return next.filter((entry) => entry.instanceId === instanceId);
+    }
+  );
+
+  ipcHandle('loadOrders:delete', async (_event, id: unknown) => {
+    const effective = await resolveEffectivePaths(undefined, {
+      createDirs: false,
+    });
+    const instanceId = effective.activeInstance?.id ?? '';
+    const dir = getUserDataDir();
+    const list = await readSavedLoadOrders(dir);
+    const next = list.filter((entry) => entry.id !== id);
+    await writeSavedLoadOrders(dir, next);
+    return next.filter((entry) => entry.instanceId === instanceId);
+  });
+
+  // Texture paths provided by more than one mod. Read-only: RimWorld loads
+  // the last one, so this only tells the user what is overlapping.
+  ipcHandle('mods:textureConflicts', async () => {
+    const effective = await resolveEffectivePaths();
+    return scanTextureConflicts({ modsFolderPath: effective.modsFolderPath });
+  });
+
+  // One conflicting texture, as an image the renderer can show next to the
+  // other mod's copy so the user can see which one they want. Read-only.
+  ipcHandle(
+    'mods:texturePreview',
+    async (_event, input: { folder?: unknown; path?: unknown }) => {
+      const effective = await resolveEffectivePaths();
+      return readTexturePreview({
+        modsFolderPath: effective.modsFolderPath,
+        folder: typeof input?.folder === 'string' ? input.folder : '',
+        relativePath: typeof input?.path === 'string' ? input.path : '',
+      });
+    }
+  );
+
+  // Batch optimizer. The renderer picks the scope, so it sends the folders it
+  // means; names are validated here rather than trusted.
+  const optimizerFolders = (input: unknown): string[] => {
+    const list = (input as { folders?: unknown })?.folders;
+    if (!Array.isArray(list)) return [];
+    return list.filter(
+      (item): item is string =>
+        typeof item === 'string' &&
+        item.length > 0 &&
+        item !== '.' &&
+        item !== '..' &&
+        !/[\\/]/.test(item)
+    );
+  };
+  const optimizerMaxSize = (input: unknown): MaxSize => {
+    const value = (input as { maxSize?: unknown })?.maxSize;
+    return value === 512 || value === 1024 || value === 2048 ? value : 0;
+  };
+
+  ipcHandle(
+    'textures:optimizeScan',
+    async (
+      _event,
+      input: {
+        folders?: unknown;
+        forceReencode?: unknown;
+        maxSize?: unknown;
+        scope?: unknown;
+      }
+    ) => {
+      const effective = await resolveEffectivePaths();
+      const userData = getUserDataDir();
+      const maxSize = optimizerMaxSize(input);
+      const forceReencode = input?.forceReencode === true;
+      const scan = await scanTextures({
+        modsFolderPath: effective.modsFolderPath,
+        folders: optimizerFolders(input),
+        forceReencode,
+      });
+      // Remember the numbers so the tab opens with them next time instead of
+      // asking for another scan.
+      await writeLastScan(userData, {
+        modsFolderPath: effective.modsFolderPath,
+        scope: input?.scope === 'all' ? 'all' : 'active',
+        maxSize,
+        forceReencode,
+        scannedAt: new Date().toISOString(),
+        scan,
+      }).catch(() => {});
+      return scan;
+    }
+  );
+
+  ipcHandle('textures:optimizeLastScan', async () => {
+    const effective = await resolveEffectivePaths();
+    const saved = await readLastScan(getUserDataDir());
+    // A scan of another Mods folder says nothing about this one.
+    return saved && saved.modsFolderPath === effective.modsFolderPath
+      ? saved
+      : null;
+  });
+
+  ipcHandle(
+    'textures:optimize',
+    async (
+      event,
+      input: {
+        folders?: unknown;
+        forceReencode?: unknown;
+        maxSize?: unknown;
+        backupOriginals?: unknown;
+      }
+    ) => {
+      const effective = await resolveEffectivePaths();
+      const userData = getUserDataDir();
+      const result = await optimizeTextures({
+        modsFolderPath: effective.modsFolderPath,
+        folders: optimizerFolders(input),
+        forceReencode: input?.forceReencode === true,
+        maxSize: optimizerMaxSize(input),
+        backupOriginals: input?.backupOriginals === true,
+        backupRoot: path.join(userData, 'texture-backups'),
+        manifestDir: userData,
+        onProgress: (done, total) => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send('textures:optimizeProgress', { done, total });
+          }
+        },
+      });
+      // The files changed under the saved scan, so its numbers no longer hold.
+      await clearLastScan(userData);
+      return result;
+    }
+  );
+
+  ipcHandle('textures:optimizeRollback', async () => {
+    const userData = getUserDataDir();
+    const result = await rollbackTextures({ manifestDir: userData });
+    await clearLastScan(userData);
+    return result;
+  });
+
+  // RimWorld rebuilds these caches on start. Trashing rather than deleting
+  // keeps a mistake recoverable from the Recycle Bin.
+  ipcHandle('textures:resetCache', async () => {
+    const { texture, shader } = gameCachePaths(app.getPath('home'));
+    const moved: string[] = [];
+    const errors: string[] = [];
+    for (const dir of [texture, shader]) {
+      try {
+        await fsp.access(dir);
+        await shell.trashItem(dir);
+        moved.push(path.basename(dir));
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT') errors.push(`${path.basename(dir)}: ${(err as Error).message}`);
+      }
+    }
+    return { moved, errors };
+  });
+
+  // Read-only text search across the installed mods. Every cap lives in the
+  // scanner, so a broad term returns promptly and reports a partial result.
+  ipcHandle('mods:searchText', async (_event, input: { query?: string }) => {
+    const effective = await resolveEffectivePaths();
+    return searchModsText({
+      modsFolderPath: effective.modsFolderPath,
+      query: typeof input?.query === 'string' ? input.query : '',
+    });
+  });
+
+  // Undo/redo writes a whole order back. Mods that are no longer installed are
+  // dropped rather than written into the config, the same rule saves:applyList
+  // follows, so an undone order can never resurrect a deleted mod.
+  // Automatic history of the active list, newest first, per instance.
+  ipcHandle('loadOrders:history', async () => {
+    const effective = await resolveEffectivePaths(undefined, {
+      createDirs: false,
+    });
+    return readLoadOrderHistory(
+      getUserDataDir(),
+      effective.activeInstance?.id ?? ''
+    );
+  });
+
+  ipcHandle('mods:setLoadOrder', async (_event, rawIds: unknown) => {
+    const effective = await resolveEffectivePaths();
+    const ids = Array.isArray(rawIds)
+      ? rawIds.filter((value): value is string => typeof value === 'string')
+      : [];
+    if (ids.length === 0) throw new Error('No mods to apply.');
+    const installed = new Set(
+      await collectPackageIdsFromModsFolder(effective.modsFolderPath)
+    );
+    const applied: string[] = [];
+    for (const raw of ids) {
+      const id = normalizePackageId(raw);
+      if (!id) continue;
+      // Core and the DLC ship with the game, so they are never missing.
+      if (installed.has(id) || id.startsWith('ludeon.')) applied.push(id);
+    }
+    if (applied.length === 0) {
+      throw new Error('None of those mods are installed in this instance.');
+    }
+    const xml = await fs.promises.readFile(effective.modsConfigPath, 'utf-8');
+    const next = replaceActiveModsInXml(xml, applied);
+    const temp = `${effective.modsConfigPath}.rimu-undo.tmp`;
+    await fs.promises.writeFile(temp, next, 'utf-8');
+    await fs.promises.rename(temp, effective.modsConfigPath);
+    await recordActiveOrder(effective);
+    return { path: effective.modsConfigPath, order: applied };
+  });
+
+  // Hand-made load order: one slot up or down, or dropped next to another mod.
+  // Only the instance's own ModsConfig.xml is written, the same file the
+  // enable/disable toggle and the sorter already edit.
+  ipcHandle(
+    'mods:moveMod',
+    async (
+      _event,
+      input: { packageId?: string; move?: LoadOrderMove }
+    ) => {
+      const effective = await resolveEffectivePaths();
+      const packageId = input?.packageId;
+      if (typeof packageId !== 'string' || !packageId.trim()) {
+        throw new Error('No mod was chosen.');
+      }
+      const move = input?.move;
+      const valid =
+        move === undefined
+          ? false
+          : 'direction' in move
+            ? move.direction === 'up' || move.direction === 'down'
+            : ('before' in move && typeof move.before === 'string') ||
+              ('after' in move && typeof move.after === 'string');
+      if (!move || !valid) throw new Error('Unsupported load-order move.');
+      const result = await moveModInModsConfig(
+        effective.modsConfigPath,
+        packageId,
+        move
+      );
+      await recordActiveOrder(effective);
+      return result;
+    }
+  );
 
   // Cheap check the renderer polls so changes made in RimSort or RimWorld show
   // up without reloading the whole mods folder.
@@ -1217,6 +1691,9 @@ function registerIpcHandlers(): void {
     } catch {
       signature = '';
     }
+    // The renderer polls this, so an order changed in RimSort or RimWorld is
+    // captured here without adding a watcher. Identical lists are dropped.
+    await recordActiveOrder(effective);
     return {
       path: active.path,
       found: active.found,
@@ -1768,6 +2245,7 @@ function registerIpcHandlers(): void {
     });
     await fs.promises.writeFile(temp, next, 'utf-8');
     await fs.promises.rename(temp, effective.modsConfigPath);
+    await recordActiveOrder(effective);
     return { applied, skipped };
   });
 
@@ -1869,6 +2347,108 @@ function registerIpcHandlers(): void {
     if (picked?.path) rememberPick(picked.path);
     return picked;
   });
+
+  // Sharing a list is an upload of text to a paste host; importing reads it
+  // back and hands the same preview a picked file would produce.
+  // What the author wrote about this instance's list, asked for when sharing.
+  ipcHandle('modpackExtra:read', async (_event, instanceId: string) =>
+    readPackExtra(String(instanceId ?? ''))
+  );
+  ipcHandle(
+    'modpackExtra:save',
+    async (
+      _event,
+      instanceId: string,
+      extra: { description?: string; thumbnail?: string }
+    ) =>
+      savePackExtra(String(instanceId ?? ''), {
+        description: String(extra?.description ?? ''),
+        thumbnail: String(extra?.thumbnail ?? ''),
+      })
+  );
+  ipcHandle(
+    'modpacks:shareInstance',
+    async (_event, instanceId: string, force = false) =>
+      shareModpackLink(String(instanceId ?? ''), { force: Boolean(force) })
+  );
+  // Which pack mods FCP/ESCP publish on GitHub, so the preview can stop
+  // calling them impossible to download.
+  ipcHandle(
+    'modpacks:collabAvailability',
+    async (_event, mods: { name?: string; packageId?: string }[]) => {
+      const input = Array.isArray(mods)
+        ? mods
+            .slice(0, 600)
+            .map((mod) => ({
+              name: String(mod?.name ?? '').slice(0, 200),
+              packageId: String(mod?.packageId ?? '').slice(0, 200),
+            }))
+            .filter((mod) => mod.packageId)
+        : [];
+      return resolveCollabMods(input);
+    }
+  );
+  ipcHandle('modpacks:fetchLink', async (_event, url: string) => {
+    const preview = await fetchModpackLink(String(url ?? ''));
+    if (preview?.path) rememberPick(preview.path);
+    return preview;
+  });
+  // Posting to the shared list uploads the pack as a gist under the user's own
+  // account, then opens the submission issue filled in with its address.
+  ipcHandle(
+    'modpacks:submitToRegistry',
+    async (_event, instanceId: string, repo: string) =>
+      submitModpackToRegistry(String(instanceId ?? ''), String(repo ?? ''))
+  );
+
+  // The GitHub list is read-only: the repository is written by its own
+  // workflow, and this app never has a token that could change it.
+  // Description and picture for one pack on the shared list, read from the
+  // pack's own document when the index has none.
+  ipcHandle('registry:packInfo', async (_event, url: string) =>
+    fetchPackInfo(String(url ?? ''))
+  );
+  ipcHandle('registry:list', async () =>
+    fetchRegistry((await readConfig()).sharedPacksRepo ?? '')
+  );
+  // A vote is a GitHub reaction on the pack's submission issue, cast with the
+  // user's own token: there is no RIMU server holding votes.
+  ipcHandle(
+    'registry:vote',
+    async (_event, input: { issue?: number; value?: number }) => {
+      const cfg = await readConfig();
+      const value =
+        input?.value === 1 || input?.value === -1 ? input.value : 0;
+      return voteRegistryPack({
+        repo: cfg.sharedPacksRepo ?? '',
+        issue: Number(input?.issue ?? 0),
+        value,
+      });
+    }
+  );
+  // Counts and this account's own vote, straight from the submission issues.
+  // The index only carries counts written by the repository's workflow, which
+  // runs twice an hour and goes stale the moment anyone votes.
+  ipcHandle('registry:votes', async (_event, issues: number[]) => {
+    const cfg = await readConfig();
+    return issueVotes({
+      repo: cfg.sharedPacksRepo ?? '',
+      issues: Array.isArray(issues) ? issues.map((n) => Number(n ?? 0)) : [],
+    });
+  });
+
+  // What this instance posted, and the two things it can do about it later.
+  // An update re-uploads the instance into the same gist and comments on the
+  // submission issue; the repository's workflow does the rest.
+  ipcHandle('registry:submission', async (_event, instanceId: string) =>
+    submissionOf(String(instanceId ?? ''))
+  );
+  ipcHandle('registry:updateSubmission', async (_event, instanceId: string) =>
+    updateSubmission(String(instanceId ?? ''))
+  );
+  ipcHandle('registry:removeSubmission', async (_event, instanceId: string) =>
+    removeSubmission(String(instanceId ?? ''))
+  );
 
   // The installed game's Version.txt, used to warn when a modpack targets
   // another RimWorld version. Reads only.

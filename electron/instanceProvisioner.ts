@@ -52,6 +52,8 @@ export interface ProvisionInstanceInput {
   packageIds?: string[];
   sourceModsFolder?: string;
   copySourceMods?: boolean;
+  /** 'shared' points the instance at the game's Mods folder and copies nothing. */
+  modsMode?: 'isolated' | 'shared';
   backend?: 'auto' | InstanceBackend;
   setActive?: boolean;
   activateInstanceMode?: boolean;
@@ -337,7 +339,21 @@ export async function provisionInstance(
 
   const safeFolder = sanitizeFolderSegment(name);
   const instanceRoot = path.join(instancesBaseDir, safeFolder);
-  const modsDir = path.join(instanceRoot, 'Mods');
+
+  // A shared instance keeps its own SaveData but points at the game's Mods
+  // folder, so nothing is copied and several instances can sit on one library.
+  // SaveData still derives from modsConfigPath, which stays inside the
+  // instance, so the launch and backup paths need no special case.
+  const sharedMods = input.modsMode === 'shared';
+  const configuredModsFolder = cfg.modsFolderPath?.trim() ?? '';
+  if (sharedMods && !configuredModsFolder) {
+    throw new Error(
+      'Set your RimWorld Mods folder in Settings before creating a shared instance.'
+    );
+  }
+  const modsDir = sharedMods
+    ? path.resolve(configuredModsFolder)
+    : path.join(instanceRoot, 'Mods');
   const saveDataDir = path.join(instanceRoot, 'SaveData');
   const configDir = path.join(saveDataDir, 'Config');
   const savesDir = path.join(saveDataDir, 'Saves');
@@ -372,7 +388,7 @@ export async function provisionInstance(
     scenariosDir: path.join(saveDataDir, 'Scenarios'),
   }).catch(() => ({ configFiles: 0, scenarios: 0 }));
 
-  if (input.copySourceMods && input.sourceModsFolder) {
+  if (!sharedMods && input.copySourceMods && input.sourceModsFolder) {
     await copyModsBetweenFolders(
       input.sourceModsFolder,
       modsDir,
@@ -433,11 +449,16 @@ export async function provisionInstance(
 
   // Keep the app's instances.json synchronized so InstancesView and ModsFolderBar work seamlessly
   const now = new Date().toISOString();
+  // Matching on the Mods folder is what makes re-provisioning idempotent, but
+  // shared instances all point at the same folder, so only their name can
+  // identify them.
   const existingMatch = existingInstances.find(
     (inst) =>
       inst.name.toLowerCase() === name.toLowerCase() ||
-      path.resolve(inst.modsFolderPath).toLowerCase() ===
-        path.resolve(modsDir).toLowerCase()
+      (!sharedMods &&
+        !inst.sharedMods &&
+        path.resolve(inst.modsFolderPath).toLowerCase() ===
+          path.resolve(modsDir).toLowerCase())
   );
 
   let targetInstance: GameInstance;
@@ -449,6 +470,7 @@ export async function provisionInstance(
       name,
       modsFolderPath: modsDir,
       modsConfigPath,
+      sharedMods: sharedMods || undefined,
       description:
         input.description?.trim() ?? existingMatch.description,
       updatedAt: now,
@@ -463,6 +485,7 @@ export async function provisionInstance(
       name,
       modsFolderPath: modsDir,
       modsConfigPath,
+      sharedMods: sharedMods || undefined,
       description:
         input.description?.trim() ||
         (backend === 'rimsort'
