@@ -112,6 +112,11 @@ export interface RimSortRegistrationStatus {
 export interface ProvisionInstanceInput {
   name: string;
   description?: string;
+  /**
+   * Mods folder a shared instance should use. Blank means the Mods folder from
+   * Settings, so several instances can share one installed library.
+   */
+  sharedModsFolder?: string;
   packageIds?: string[];
   sourceModsFolder?: string;
   copySourceMods?: boolean;
@@ -182,6 +187,8 @@ export interface AppConfig {
   hideOlderVersionWarnings?: boolean;
   /** GitHub `owner/repo` of the shared modpack list, empty when unset. */
   sharedPacksRepo: string;
+  /** Backups to keep per mod when old ones are cleaned; 0 keeps every one. */
+  backupRetention?: number;
 }
 
 export interface ConfigUpdatePatch {
@@ -193,6 +200,8 @@ export interface ConfigUpdatePatch {
   githubToken?: string;
   clearGithubToken?: boolean;
   backupUpdatedMods?: boolean;
+  /** Backups kept per mod when old ones are cleaned; 0 keeps every one. */
+  backupRetention?: number;
   autoDownloadDependencies?: boolean;
   autoUpdateMods?: boolean;
   modUpdateCheckMinutes?: number;
@@ -322,6 +331,8 @@ export interface QueueItem {
   downloadedBytes?: number;
   /** Bytes SteamCMD reports as the item's download size. */
   totalBytes?: number;
+  /** When this item started downloading, for the remaining-time estimate. */
+  startedAtMs?: number;
 }
 
 export interface AboutDependency {
@@ -465,6 +476,31 @@ export interface SteamCmdDownloadProgressEvent {
   /** From SteamCMD's "progress: 34.5 (12MB / 35MB)" line, when present. */
   downloadedBytes?: number;
   totalBytes?: number;
+}
+
+/** One folder RIMU writes to outside Mods, and the space it takes. */
+export interface StorageAreaReport {
+  key: string;
+  path: string;
+  bytes: number;
+  /** Human size, e.g. "1.2 GB"; empty when the folder is missing or empty. */
+  label: string;
+}
+
+export interface StorageUsageReport {
+  areas: StorageAreaReport[];
+  totalBytes: number;
+}
+
+export interface StorageClearResult {
+  ok: boolean;
+  freedBytes: number;
+  error?: string;
+}
+
+export interface StoragePruneResult {
+  removed: number;
+  freedBytes: number;
 }
 
 export interface SteamCmdBatchRequestItem {

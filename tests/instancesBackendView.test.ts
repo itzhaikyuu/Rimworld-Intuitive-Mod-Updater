@@ -36,6 +36,35 @@ test('RIMU and RimPy list only instances in RIMU folders', () => {
   }
 });
 
+test('a shared instance is listed by the folder that holds its SaveData', () => {
+  const shared: GameInstance = {
+    id: 'id-shared',
+    name: 'Shared',
+    // The installed library: not inside the instances folder.
+    modsFolderPath: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\RimWorld\\Mods',
+    modsConfigPath: path.join(
+      rimuFolder,
+      'Shared',
+      'SaveData',
+      'Config',
+      'ModsConfig.xml'
+    ),
+    sharedMods: true,
+    description: '',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+  const list = pickBackendInstances({
+    own: [shared, rimuInstance],
+    folder: rimuFolder,
+    backend: 'standalone',
+  });
+  assert.deepEqual(
+    list.map((item) => item.name),
+    ['Shared', 'Colony']
+  );
+});
+
 test('RimSort lists its own folder and adopts RimSort instances RIMU has not seen', () => {
   const list = pickBackendInstances({
     own: [rimuInstance, rimSortInstance],

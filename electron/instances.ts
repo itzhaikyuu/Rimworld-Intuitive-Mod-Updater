@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { GameInstance } from '../src/types/mods';
 import {
   ensureDir,
+  getUserDataDir,
   readConfig,
   resolveRimWorldModsFolder,
   type StoredAppConfig,
@@ -12,16 +13,18 @@ import {
 import { remapLegacyPathIfUsable } from './legacyNames';
 import { pickBackendInstances } from './instancesView';
 import {
+  buildInstanceConfigXml,
+  planInstanceConfigRepair,
+} from './instanceConfigPath';
+import { readLoadOrderHistory } from './loadOrderHistory';
+import { readInstancesFile, writeInstancesFile } from './instancesFile';
+import {
   findRimSortExecutable,
   getRimSortDataDir,
   readRimSortInstancesSnapshot,
   resolveRimSortInstancesDir,
   removeInstanceFromRimSortSettings,
 } from './rimsort';
-
-interface InstancesFileShape {
-  instances: GameInstance[];
-}
 
 function getInstancesFilePath(instancesFolder: string): string {
   return path.join(instancesFolder, 'instances.json');
@@ -42,25 +45,12 @@ export async function loadInstancesFromFolder(
 ): Promise<GameInstance[]> {
   // Read-only: a folder is only created once the user actually makes an
   // instance, so a first launch in single-install mode leaves no RIMU folder
-  // behind in Documents.
+  // behind in Documents. A damaged list is recovered, never dropped.
   const filePath = getInstancesFilePath(instancesFolder);
   if (!fs.existsSync(filePath)) {
     return [];
   }
-  try {
-    const raw = await fsp.readFile(filePath, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<InstancesFileShape>;
-    if (!Array.isArray(parsed.instances)) return [];
-    return parsed.instances.filter(
-      (item): item is GameInstance =>
-        Boolean(item) &&
-        typeof item.id === 'string' &&
-        typeof item.name === 'string' &&
-        typeof item.modsFolderPath === 'string'
-    );
-  } catch {
-    return [];
-  }
+  return readInstancesFile(filePath);
 }
 
 export async function saveInstancesToFolder(
@@ -68,9 +58,8 @@ export async function saveInstancesToFolder(
   instances: GameInstance[]
 ): Promise<void> {
   await ensureDir(instancesFolder);
-  const filePath = getInstancesFilePath(instancesFolder);
-  const payload: InstancesFileShape = { instances };
-  await fsp.writeFile(filePath, JSON.stringify(payload, null, 2), 'utf-8');
+  // Queued, atomic, and the previous good list is kept as instances.json.bak.
+  await writeInstancesFile(getInstancesFilePath(instancesFolder), instances);
 }
 
 /**
@@ -157,6 +146,82 @@ export async function repairLegacyNamePaths(): Promise<{
   return { repairedPaths };
 }
 
+
+/**
+ * Builds the missing ModsConfig.xml for one repaired instance.
+ *
+ * The other instance's file is only a template for the surrounding XML. The
+ * enabled list comes from this instance's own newest load-order history, so a
+ * repaired instance never starts with another instance's mods switched on.
+ * With no history the list is left empty: the user turns mods on in RIMU.
+ */
+async function writeRepairedInstanceConfig(
+  instance: GameInstance,
+  targetPath: string,
+  templateFrom: string | null,
+  historyDir: string
+): Promise<void> {
+  if (fs.existsSync(targetPath) || !templateFrom) return;
+  const template = fs.readFileSync(templateFrom, 'utf-8');
+  // Newest entry first: this is the list this instance itself last had.
+  const history = await readLoadOrderHistory(historyDir, instance.id);
+  const ids = history[0]?.ids ?? [];
+  const xml = buildInstanceConfigXml(template, ids);
+  if (!xml) return;
+  fs.writeFileSync(targetPath, xml, 'utf-8');
+}
+
+/**
+ * Repairs every saved instance whose ModsConfig.xml sits in the wrong folder.
+ * Runs at startup so an affected user is fixed without touching anything.
+ */
+export async function repairInstanceConfigPaths(): Promise<{
+  repaired: number;
+}> {
+  const cfg = await readConfig();
+  const instances = await loadInstancesFromFolder(cfg.instancesFolder);
+  if (instances.length === 0) return { repaired: 0 };
+
+  const now = new Date().toISOString();
+  const historyDir = getUserDataDir();
+  let repaired = 0;
+  const nextInstances: GameInstance[] = [];
+
+  for (const instance of instances) {
+    const plan = planInstanceConfigRepair(instance, cfg.instancesFolder);
+    if (!plan) {
+      nextInstances.push(instance);
+      continue;
+    }
+    try {
+      fs.mkdirSync(path.dirname(plan.modsConfigPath), { recursive: true });
+      await writeRepairedInstanceConfig(
+        instance,
+        plan.modsConfigPath,
+        plan.templateFrom,
+        historyDir
+      );
+    } catch {
+      // A locked or read-only folder keeps the old value; the next run retries.
+      nextInstances.push(instance);
+      continue;
+    }
+    repaired += 1;
+    nextInstances.push({
+      ...instance,
+      modsConfigPath: plan.modsConfigPath,
+      updatedAt: now,
+    });
+  }
+
+  if (repaired > 0) {
+    await saveInstancesToFolder(cfg.instancesFolder, nextInstances);
+    console.log(
+      `[instances] Repaired the ModsConfig.xml path of ${repaired} instance(s)`
+    );
+  }
+  return { repaired };
+}
 
 /**
  * Where the instances of the selected manager live.

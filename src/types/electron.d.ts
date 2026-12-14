@@ -257,6 +257,9 @@ import type {
   SteamCmdDownloadResult,
   SteamCmdSetupEvent,
   SteamServiceStatus,
+  StorageClearResult,
+  StoragePruneResult,
+  StorageUsageReport,
   WorkshopDependencyResolution,
   WorkshopItemDetails,
 } from './mods';
@@ -583,6 +586,10 @@ export interface ElectronAPI {
       pageWorkshopId: string | null;
       canGoBack: boolean;
       canGoForward: boolean;
+      /** JPEG picture of the page, drawn under the menu while it is open. */
+      snapshot: string;
+      /** The page's rectangle in the window, in DIPs. */
+      pane: { x: number; y: number; width: number; height: number };
     }) => void
   ) => () => void;
   copyText: (text: string) => Promise<void>;
@@ -717,6 +724,10 @@ export interface ElectronAPI {
   }>;
   /** Copies RIMU kept before replacing a mod, newest first. */
   listModBackups: () => Promise<ModBackupRow[]>;
+  /** Disk held by the app's own folders, per folder and in total. */
+  readStorageUsage: () => Promise<StorageUsageReport>;
+  clearStorageArea: (key: string) => Promise<StorageClearResult>;
+  pruneModBackups: (keep: number) => Promise<StoragePruneResult>;
   restoreModBackup: (
     backupName: string
   ) => Promise<{ destDir: string; previousVersionBackup?: string }>;

@@ -52,8 +52,13 @@ export interface ProvisionInstanceInput {
   packageIds?: string[];
   sourceModsFolder?: string;
   copySourceMods?: boolean;
-  /** 'shared' points the instance at the game's Mods folder and copies nothing. */
+  /** 'shared' points the instance at a shared library and copies nothing. */
   modsMode?: 'isolated' | 'shared';
+  /**
+   * The installed library a shared instance points at, so several instances can
+   * sit on one Mods folder. Empty means the game's Mods folder from Settings.
+   */
+  sharedModsFolder?: string;
   backend?: 'auto' | InstanceBackend;
   setActive?: boolean;
   activateInstanceMode?: boolean;
@@ -261,6 +266,23 @@ export async function collectPackageIdsFromModsFolder(
   return packageIds;
 }
 
+/**
+ * Whether `child` is `parent` itself or sits below it. Windows paths ignore
+ * case, so the comparison does too, and both separators are accepted because
+ * a typed path can use either one.
+ */
+function isSameOrInside(parent: string, child: string): boolean {
+  const normalize = (value: string) =>
+    path
+      .resolve(value)
+      .replace(/[\\/]+$/, '')
+      .toLowerCase()
+      .replace(/\\/g, '/');
+  const parentPath = normalize(parent);
+  const childPath = normalize(child);
+  return childPath === parentPath || childPath.startsWith(`${parentPath}/`);
+}
+
 async function copyModsBetweenFolders(
   sourceDir: string,
   targetModsDir: string,
@@ -340,19 +362,45 @@ export async function provisionInstance(
   const safeFolder = sanitizeFolderSegment(name);
   const instanceRoot = path.join(instancesBaseDir, safeFolder);
 
-  // A shared instance keeps its own SaveData but points at the game's Mods
-  // folder, so nothing is copied and several instances can sit on one library.
-  // SaveData still derives from modsConfigPath, which stays inside the
+  // A shared instance keeps its own SaveData but points at an installed
+  // library, so nothing is copied and several instances can sit on one Mods
+  // folder. SaveData still derives from modsConfigPath, which stays inside the
   // instance, so the launch and backup paths need no special case.
   const sharedMods = input.modsMode === 'shared';
   const configuredModsFolder = cfg.modsFolderPath?.trim() ?? '';
-  if (sharedMods && !configuredModsFolder) {
+  const requestedLibrary = input.sharedModsFolder?.trim() ?? '';
+  if (sharedMods && !configuredModsFolder && !requestedLibrary) {
     throw new Error(
-      'Set your RimWorld Mods folder in Settings before creating a shared instance.'
+      'Set your RimWorld Mods folder in Settings, or choose a library folder, before creating a shared instance.'
     );
   }
+  if (requestedLibrary && !sharedMods) {
+    throw new Error(
+      'A library folder only applies to an instance that shares its mods.'
+    );
+  }
+  let libraryFolder = '';
+  if (requestedLibrary) {
+    if (!path.isAbsolute(requestedLibrary)) {
+      throw new Error('The library folder must be a full path, like D:\\RimWorld\\Mods.');
+    }
+    libraryFolder = path.resolve(requestedLibrary);
+    // The library is scanned by the game as a Mods folder, so the instance's
+    // own SaveData must never end up inside it, and the library must not be a
+    // folder above the instance either.
+    if (isSameOrInside(instanceRoot, libraryFolder)) {
+      throw new Error(
+        'Choose a library folder outside this instance\u2019s own folder.'
+      );
+    }
+    if (isSameOrInside(libraryFolder, instanceRoot)) {
+      throw new Error(
+        'The library folder cannot hold the instance folder itself. Pick the Mods folder to share.'
+      );
+    }
+  }
   const modsDir = sharedMods
-    ? path.resolve(configuredModsFolder)
+    ? libraryFolder || path.resolve(configuredModsFolder)
     : path.join(instanceRoot, 'Mods');
   const saveDataDir = path.join(instanceRoot, 'SaveData');
   const configDir = path.join(saveDataDir, 'Config');

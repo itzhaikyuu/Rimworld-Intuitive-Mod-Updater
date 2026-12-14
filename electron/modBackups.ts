@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { installModFolder } from './installMod';
+import { measurePathBytes } from './storageUsage';
 
 /**
  * Reading and restoring the copies RIMU makes before a mod is replaced.
@@ -74,6 +75,64 @@ export async function listModBackups(
     });
   }
   return backups.sort((a, b) => b.takenAt.localeCompare(a.takenAt));
+}
+
+/**
+ * Deletes all but the newest `keepPerMod` backups of each mod.
+ *
+ * Backups are the only undo an update has, so this never runs on its own: the
+ * user asks for it from Settings, where the size of the backups folder is also
+ * shown. `keepPerMod` of 0 or less means keep everything.
+ *
+ * Only folders that `listModBackups` would show are counted or deleted, so a
+ * folder the user put here by hand is left alone.
+ */
+export async function pruneOldBackups(
+  backupRoot: string,
+  keepPerMod: number
+): Promise<{ removed: number; freedBytes: number }> {
+  if (!Number.isFinite(keepPerMod) || keepPerMod <= 0) {
+    return { removed: 0, freedBytes: 0 };
+  }
+
+  let entries;
+  try {
+    entries = await fsp.readdir(backupRoot, { withFileTypes: true });
+  } catch {
+    return { removed: 0, freedBytes: 0 };
+  }
+
+  const byMod = new Map<string, { name: string; takenAt: string }[]>();
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const parsed = parseBackupFolderName(entry.name);
+    if (!parsed) continue;
+    const dir = path.join(backupRoot, entry.name);
+    if (!fs.existsSync(path.join(dir, 'About', 'About.xml'))) continue;
+    const list = byMod.get(parsed.modId) ?? [];
+    list.push({ name: entry.name, takenAt: parsed.takenAt });
+    byMod.set(parsed.modId, list);
+  }
+
+  let removed = 0;
+  let freedBytes = 0;
+  for (const list of byMod.values()) {
+    if (list.length <= keepPerMod) continue;
+    list.sort((a, b) => b.takenAt.localeCompare(a.takenAt));
+    for (const backup of list.slice(keepPerMod)) {
+      const dir = path.join(backupRoot, backup.name);
+      const bytes = await measurePathBytes(dir);
+      try {
+        await fsp.rm(dir, { recursive: true, force: true });
+        removed += 1;
+        freedBytes += bytes;
+      } catch {
+        // A folder held open by Windows stays; the next clean can take it.
+      }
+    }
+  }
+
+  return { removed, freedBytes };
 }
 
 /**

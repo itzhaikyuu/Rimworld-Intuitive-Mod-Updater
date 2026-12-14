@@ -15,12 +15,12 @@ export interface QueueState {
 export type QueueAction =
   | { type: 'ENQUEUE'; items: QueueItem[]; paused: boolean }
   | { type: 'START_NEXT'; paused: boolean }
-  | { type: 'START_ITEM'; id: string }
+  | { type: 'START_ITEM'; id: string; now?: number }
   /**
    * Marks the rest of a batched SteamCMD run as downloading. The active item
    * stays the batch's first entry, so completion still promotes the next job.
    */
-  | { type: 'START_BATCH'; ids: string[] }
+  | { type: 'START_BATCH'; ids: string[]; now?: number }
   | {
       type: 'UPDATE_PROGRESS';
       downloadedBytes?: number;
@@ -74,6 +74,8 @@ export function promoteNextQueued(
             progress: 5,
             speedMbps: 'Starting SteamCMD...',
             errorMessage: undefined,
+            // The remaining-time estimate measures from here.
+            startedAtMs: item.startedAtMs ?? Date.now(),
           }
         : item
     ),
@@ -120,6 +122,8 @@ export function queueReducer(
                 progress: 5,
                 speedMbps: 'Starting SteamCMD...',
                 errorMessage: undefined,
+                // The remaining-time estimate measures from here.
+                startedAtMs: item.startedAtMs ?? action.now ?? Date.now(),
               }
             : item
         ),
@@ -143,6 +147,8 @@ export function queueReducer(
                 progress: 5,
                 speedMbps: 'Starting SteamCMD...',
                 errorMessage: undefined,
+                // The remaining-time estimate measures from here.
+                startedAtMs: item.startedAtMs ?? action.now ?? Date.now(),
               }
             : item
         ),

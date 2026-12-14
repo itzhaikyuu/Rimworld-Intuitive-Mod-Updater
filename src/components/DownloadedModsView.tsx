@@ -42,6 +42,7 @@ import {
   sortModsByKey,
   sortModsForDisplay,
 } from '../utils/sortInstalledMods';
+import { activeModsRequiring } from '../utils/requiredBy';
 import { readUiPrefs, writeUiPrefs } from '../utils/uiPrefs';
 import { desktopApi } from '../utils/desktopApi';
 
@@ -128,6 +129,15 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
   const [bisectOpen, setBisectOpen] = useState(false);
   // Tags and notes, keyed by packageId; loaded once and updated optimistically.
   const [modMeta, setModMeta] = useState<ModMetaMap>({});
+  // What the right-clicked mod is holding up: the active mods whose About.xml
+  // names it. Computed from the list already on screen, so no extra read.
+  const contextRequiredBy = useMemo(() => {
+    const folder = contextMenu?.folder;
+    if (!folder) return [];
+    const target = mods.find((entry) => entry.folder === folder);
+    if (!target) return [];
+    return activeModsRequiring(target.packageId, mods);
+  }, [contextMenu, mods]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1488,6 +1498,7 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
 
       <ModContextMenu
         target={contextMenu}
+        requiredBy={contextRequiredBy}
         onClose={() => setContextMenu(null)}
         onOpenFolder={(folder) => void desktopApi.openModFolder(folder)}
         onOpenWorkshop={onOpenWorkshopInRimu}

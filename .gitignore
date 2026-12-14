@@ -29,6 +29,9 @@ desktop.ini
 .cloud-attachments/
 data/logs/
 
+# Local copies kept before a risky change, never committed.
+backups/
+
 # A template is worth committing; real env files never are.
 !.env.example
 

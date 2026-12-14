@@ -13,11 +13,14 @@ import { extractWorkshopIdFromUrl } from './workshop';
 import { steamLoadGate } from './steamLoadGate';
 import {
   buildRequiredDlcScript,
+  buildWorkshopStatusScript,
   INSTALL_STEAM_HIDE_CSS,
   REQUIRED_DLC_STATUS_CSS,
   SUBSCRIBE_CLICK_MESSAGE,
   SUBSCRIBE_HOOK_SOURCE,
+  WORKSHOP_STATUS_CSS,
   WORKSHOP_SUBSCRIBE_LABEL_CSS,
+  type WorkshopItemStatus,
 } from './steamPageScripts';
 
 /** Steam's Workshop pages keep their own cookies in this partition. */
@@ -58,6 +61,22 @@ let enabledDlcProvider: EnabledDlcProvider = async () => [];
 
 export function setEnabledDlcProvider(provider: EnabledDlcProvider): void {
   enabledDlcProvider = provider;
+}
+
+/**
+ * Whether one Workshop item is installed, and whether it is outdated. The main
+ * process owns the Mods folder and the config, so it answers; the page only
+ * ever sees the resulting mark.
+ */
+type WorkshopStatusProvider = (
+  workshopId: string
+) => Promise<WorkshopItemStatus | null>;
+let workshopStatusProvider: WorkshopStatusProvider = async () => null;
+
+export function setWorkshopItemStatusProvider(
+  provider: WorkshopStatusProvider
+): void {
+  workshopStatusProvider = provider;
 }
 
 const tabs = new Map<string, BrowserTabState>();
@@ -211,6 +230,22 @@ function wire(tabId: string, view: WebContentsView): void {
     contents
       .executeJavaScript(buildRequiredDlcScript(enabledDlc))
       .catch(() => {});
+    // "Installed" and "Update available", read for this item only. A page
+    // that is not an item (the browse list, a collection) has no id and gets
+    // nothing; the answer is asked for after the page is already readable, so
+    // a slow disk never holds the page up.
+    const pageUrl = contents.getURL();
+    const pageItemId = pageUrl ? extractWorkshopIdFromUrl(pageUrl) : null;
+    if (!pageItemId) return;
+    const itemStatus = await workshopStatusProvider(pageItemId).catch(
+      () => null
+    );
+    contents
+      .insertCSS(WORKSHOP_STATUS_CSS, { cssOrigin: 'user' })
+      .catch(() => {});
+    contents
+      .executeJavaScript(buildWorkshopStatusScript(itemStatus))
+      .catch(() => {});
   });
 
   contents.on(
@@ -235,11 +270,36 @@ function wire(tabId: string, view: WebContentsView): void {
 
   // The page's own right-click menu is replaced by RIMU's mod menu, positioned
   // in the window by adding the pane's offset to the page's coordinates.
-  contents.on('context-menu', (_event, params) => {
+  //
+  // The menu is renderer DOM and the page is a view drawn over that DOM, so the
+  // page has to leave the window before the menu can be seen: the renderer
+  // reports zero bounds while the menu is open. To keep the pane from going
+  // blank, a picture of the page is taken first and sent along, and the
+  // renderer draws it under the menu.
+  contents.on('context-menu', async (_event, params) => {
+    if (!owner || owner.isDestroyed()) return;
+    let snapshot = '';
+    try {
+      const image = await contents.capturePage();
+      if (!image.isEmpty()) {
+        snapshot = `data:image/jpeg;base64,${image
+          .toJPEG(80)
+          .toString('base64')}`;
+      }
+    } catch {
+      // A page that cannot be pictured still gets its menu, over a blank pane.
+    }
     if (!owner || owner.isDestroyed()) return;
     owner.webContents.send('workshop:context-menu', {
       x: Math.round(paneBounds.x + params.x),
       y: Math.round(paneBounds.y + params.y),
+      snapshot,
+      pane: {
+        x: Math.round(paneBounds.x),
+        y: Math.round(paneBounds.y),
+        width: Math.round(paneBounds.width),
+        height: Math.round(paneBounds.height),
+      },
       linkUrl: params.linkURL || '',
       pageUrl: params.pageURL || '',
       linkWorkshopId: params.linkURL

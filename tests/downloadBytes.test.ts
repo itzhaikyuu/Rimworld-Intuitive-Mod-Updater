@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  estimateRemainingSeconds,
   formatBytes,
   itemTotalBytes,
   summarizeDownloads,
@@ -88,4 +89,58 @@ test('downloaded bytes never exceed the item total', () => {
   ]);
   assert.equal(summary.downloadedBytes, 1 * MB);
   assert.equal(summary.percent, 100);
+});
+
+test('remaining time follows the average speed since the item started', () => {
+  const started = 1_000_000;
+  const seconds = estimateRemainingSeconds(
+    item({
+      status: 'Downloading',
+      sizeMb: 20,
+      downloadedBytes: 10 * MB,
+      startedAtMs: started,
+    }),
+    started + 10_000
+  );
+  // 10 MB in 10 s means the other 10 MB needs 10 s more.
+  assert.equal(seconds, 10);
+});
+
+test('no estimate without a start time, a size or some progress', () => {
+  const started = 1_000_000;
+  const now = started + 60_000;
+  assert.equal(
+    estimateRemainingSeconds(
+      item({ status: 'Queued', downloadedBytes: 1 * MB }),
+      now
+    ),
+    null
+  );
+  assert.equal(
+    estimateRemainingSeconds(item({ sizeMb: 0, startedAtMs: started }), now),
+    null
+  );
+  assert.equal(
+    estimateRemainingSeconds(item({ startedAtMs: started }), now),
+    null
+  );
+  // A finished item has nothing left to wait for.
+  assert.equal(
+    estimateRemainingSeconds(
+      item({ downloadedBytes: 1 * MB, sizeMb: 1, startedAtMs: started }),
+      now
+    ),
+    null
+  );
+});
+
+test('the first seconds of a download give no estimate', () => {
+  const started = 1_000_000;
+  assert.equal(
+    estimateRemainingSeconds(
+      item({ sizeMb: 20, downloadedBytes: MB, startedAtMs: started }),
+      started + 1_000
+    ),
+    null
+  );
 });

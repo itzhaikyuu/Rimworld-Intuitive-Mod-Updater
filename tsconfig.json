@@ -26,5 +26,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "dist-electron", "release"]
+  "exclude": ["dist", "dist-electron", "release", "backups"]
 }

@@ -1,12 +1,13 @@
 import AppearanceSettings from './AppearanceSettings';
 import { ReleaseNotes } from './PatchNotesPanel';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   ExternalLink,
   FileText,
   Folder,
   FolderSearch,
+  HardDrive,
   Info,
   KeyRound,
   Layers,
@@ -28,8 +29,11 @@ import {
   InstanceBackendMode,
   RimPyDetectionStatus,
   RimSortDetectionStatus,
+  StorageAreaReport,
+  StorageUsageReport,
   ThemeId,
 } from '../types/mods';
+import { formatBytes } from '../utils/downloadBytes';
 import { LanguageId, SUPPORTED_LANGUAGES, useTranslation } from '../i18n';
 import pkg from '../../package.json';
 import { desktopApi } from '../utils/desktopApi';
@@ -52,9 +56,40 @@ import {
 
 export type SteamCmdPhase = 'idle' | 'checking' | 'downloading' | 'extracting' | 'ready' | 'error';
 
+/** What each storage area is, in the order the panel lists them. */
+const STORAGE_AREA_TEXT: Record<
+  string,
+  { labelKey: string; label: string; hintKey: string; hint: string }
+> = {
+  backups: {
+    labelKey: 'settings.storageBackups',
+    label: 'Mod backups',
+    hintKey: 'settings.storageBackupsHint',
+    hint: 'A copy of every mod RIMU replaced, so an update can be undone.',
+  },
+  staging: {
+    labelKey: 'settings.storageStaging',
+    label: 'SteamCMD download cache',
+    hintKey: 'settings.storageStagingHint',
+    hint: 'Where each download unpacks before the mod moves into Mods.',
+  },
+  textureBackups: {
+    labelKey: 'settings.storageTextures',
+    label: 'Texture backups',
+    hintKey: 'settings.storageTexturesHint',
+    hint: 'The original PNGs kept by the texture optimizer.',
+  },
+};
+
+/** The shared size text, with "0 B" for an empty folder. */
+function formatStorageSize(bytes: number): string {
+  return formatBytes(bytes) || '0 B';
+}
+
 type SettingsSectionId =
   | 'general'
   | 'paths'
+  | 'storage'
   | 'instances'
   | 'appearance'
   | 'advanced'
@@ -73,6 +108,12 @@ const SETTINGS_SECTIONS: {
     icon: SlidersHorizontal,
   },
   { id: 'paths', label: 'Paths', labelKey: 'settings.sectionPaths', icon: Folder },
+  {
+    id: 'storage',
+    label: 'Storage',
+    labelKey: 'settings.sectionStorage',
+    icon: HardDrive,
+  },
   {
     id: 'instances',
     label: 'Instances',
@@ -323,6 +364,72 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     downloadUrl: string | null;
   } | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  // The three folders RIMU writes to outside Mods. Sizes are read when the
+  // section is opened, not on a timer: walking a few GB is real disk work.
+  const [storageUsage, setStorageUsage] = useState<StorageUsageReport | null>(
+    null
+  );
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [storageClearing, setStorageClearing] = useState<string | null>(null);
+  const [storageConfirm, setStorageConfirm] = useState<string | null>(null);
+  const [pruningBackups, setPruningBackups] = useState(false);
+
+  const loadStorageUsage = useCallback(async () => {
+    setStorageLoading(true);
+    try {
+      setStorageUsage(await desktopApi.readStorageUsage());
+    } catch {
+      setStorageUsage(null);
+    } finally {
+      setStorageLoading(false);
+    }
+  }, []);
+
+  const clearStorage = useCallback(
+    async (key: string) => {
+      setStorageConfirm(null);
+      setStorageClearing(key);
+      const result = await desktopApi.clearStorageArea(key).catch(() => null);
+      await loadStorageUsage();
+      setStorageClearing(null);
+      if (!result) {
+        setFeedback(
+          t(
+            'settings.storageClearFailed',
+            'That folder could not be emptied. Close SteamCMD or the game and try again.'
+          )
+        );
+        return;
+      }
+      setFeedback(
+        result.ok
+          ? `${t('settings.storageCleared', 'Deleted')} ${formatStorageSize(
+              result.freedBytes
+            )}`
+          : (result.error ??
+              t(
+                'settings.storageClearFailed',
+                'That folder could not be emptied. Close SteamCMD or the game and try again.'
+              ))
+      );
+    },
+    [loadStorageUsage, t]
+  );
+
+  const cleanOldBackups = useCallback(async () => {
+    setPruningBackups(true);
+    const keep = config.backupRetention ?? 0;
+    const result = await desktopApi.pruneModBackups(keep).catch(() => null);
+    await loadStorageUsage();
+    setPruningBackups(false);
+    setFeedback(
+      result
+        ? `${t('settings.storagePruned', 'Removed')} ${result.removed} · ${formatStorageSize(
+            result.freedBytes
+          )}`
+        : t('settings.storageClearFailed', 'That folder could not be emptied.')
+    );
+  }, [config, loadStorageUsage, t]);
 
   // Same stream the update banner uses, so this Install button is not silent.
   useEffect(() => {
@@ -343,6 +450,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     /** The notes describe a version newer than the one running. */
     updateAvailable: boolean;
   } | null>(null);
+
+  // Sizes are read when the section is first opened, and kept until Refresh or
+  // a clean changes them; the report already cost a disk walk.
+  useEffect(() => {
+    if (isOpen && activeSection === 'storage' && !storageUsage) {
+      void loadStorageUsage();
+    }
+  }, [isOpen, activeSection, storageUsage, loadStorageUsage]);
   const [releaseNotesLoading, setReleaseNotesLoading] = useState(false);
   const [releaseNotesError, setReleaseNotesError] = useState<string | null>(
     null
@@ -1185,6 +1300,158 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
               </>
             )}
+            {activeSection === 'storage' && (
+              <>
+          <p className="text-[12px] text-[var(--text-muted)]">
+            {t(
+              'settings.storageIntro',
+              'RIMU keeps a few copies outside your Mods folder. These are their sizes; nothing here is deleted unless you ask.'
+            )}
+          </p>
+
+          <section className="space-y-2.5 p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[13px] font-semibold text-[var(--text-heading)]">
+                {t('settings.storageTitle', 'Disk use')}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[12px] text-[var(--text-secondary)]">
+                  {storageUsage
+                    ? formatStorageSize(storageUsage.totalBytes)
+                    : t('settings.storageLoading', 'Reading…')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadStorageUsage()}
+                  disabled={storageLoading}
+                  className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2 py-1 text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${storageLoading ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  {t('settings.storageRefresh', 'Refresh')}
+                </button>
+              </div>
+            </div>
+
+            {(storageUsage?.areas ?? []).map((area) => {
+              const text = STORAGE_AREA_TEXT[area.key];
+              const busy = storageClearing === area.key;
+              const confirming = storageConfirm === area.key;
+              return (
+                <div
+                  key={area.key}
+                  className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                        {text ? t(text.labelKey, text.label) : area.key}
+                      </div>
+                      {text && (
+                        <div className="text-[11px] leading-snug text-[var(--text-muted)]">
+                          {t(text.hintKey, text.hint)}
+                        </div>
+                      )}
+                      <div className="truncate font-mono text-[10.5px] text-[var(--text-muted)]">
+                        {area.path}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="font-mono text-[12px] text-[var(--text-secondary)]">
+                        {area.bytes > 0
+                          ? area.label || formatStorageSize(area.bytes)
+                          : '0 B'}
+                      </span>
+                      {confirming ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void clearStorage(area.key)}
+                            className="rounded border border-[var(--status-danger,#dc2626)] bg-[var(--status-danger,#dc2626)] px-2 py-1 text-[11.5px] font-semibold text-white"
+                          >
+                            {t('settings.storageConfirm', 'Delete all?')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStorageConfirm(null)}
+                            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11.5px] text-[var(--text-secondary)]"
+                          >
+                            {t('settings.storageCancel', 'Cancel')}
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setStorageConfirm(area.key)}
+                          disabled={busy || area.bytes <= 0}
+                          className="inline-flex items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          {busy
+                            ? t('settings.storageClearing', 'Deleting…')
+                            : t('settings.storageClear', 'Delete')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+
+          <section className="space-y-2.5 p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]">
+            <div className="text-[13px] font-semibold text-[var(--text-heading)]">
+              {t('settings.storageBackupTitle', 'How many backups to keep')}
+            </div>
+            <label className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-[12px] text-[var(--text-secondary)]">
+                {t(
+                  'settings.storageBackupHint',
+                  'When a mod is updated again, older copies of that mod can be removed. Restoring any backup can bring the mod back.'
+                )}
+              </span>
+              <select
+                value={String(config.backupRetention ?? 0)}
+                onChange={(event) => {
+                  void onSaveConfig({
+                    backupRetention: Number(event.target.value),
+                  });
+                }}
+                className="rounded border border-[var(--border-strong)] bg-[var(--bg-inset)] px-2 py-1.5 text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              >
+                <option value="0">
+                  {t('settings.storageKeepAll', 'Keep every backup')}
+                </option>
+                <option value="2">
+                  {t('settings.storageKeep2', 'Keep the newest 2 per mod')}
+                </option>
+                <option value="3">
+                  {t('settings.storageKeep3', 'Keep the newest 3 per mod')}
+                </option>
+                <option value="5">
+                  {t('settings.storageKeep5', 'Keep the newest 5 per mod')}
+                </option>
+              </select>
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void cleanOldBackups()}
+                disabled={pruningBackups || (config.backupRetention ?? 0) <= 0}
+                className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+                {pruningBackups
+                  ? t('settings.storagePruning', 'Cleaning…')
+                  : t('settings.storagePrune', 'Clean old backups')}
+              </button>
+            </div>
+          </section>
+              </>
+            )}
+
             {activeSection === 'instances' && (
               <>
           {/* 1a. Install Mode (game folder vs instances) */}

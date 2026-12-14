@@ -379,6 +379,9 @@
     "ownCopyHint": "模组会复制到此实例，每个实例完全独立，但占用更多磁盘空间。",
     "sharedMods": "使用游戏的 Mods 文件夹",
     "sharedModsHint": "不复制任何文件。多个实例共用一份已安装的模组，只在加载顺序、存档和模组设置上不同。",
+    "libraryFolder": "库文件夹（可选）",
+    "libraryFolderPlaceholder": "留空则使用设置中的 Mods 文件夹",
+    "libraryFolderHint": "指向同一文件夹的实例共用一份已安装的模组库。在那里安装、更新或删除模组会影响所有实例；只有加载顺序、存档和模组设置各自独立。",
     "badgeShared": "共享模组",
     "badgeSharedHint": "使用游戏的 Mods 文件夹，而不是自己的副本",
     "namePlaceholder": "例如 Fallout Mojave 1.5、Medieval Run",
@@ -437,6 +440,7 @@
     "provisioning": "正在创建...",
     "provisionInstance": "创建实例",
     "statusAll": "全部",
+    "etaMinutes": "约剩 {{count}} 分钟",
     "statusQueued": "排队中",
     "statusDownloading": "下载中",
     "statusExtracted": "已解压",
@@ -717,6 +721,8 @@
   "contextMenu": {
     "downloadNow": "立即下载",
     "queueDownload": "加入下载队列",
+    "requiredBy": "被 {{count}} 个已启用模组依赖",
+    "requiredByMore": "另有 {{count}} 个",
     "openWorkshop": "在 RIMU 创意工坊中打开",
     "openFolder": "打开模组文件夹",
     "restoreBackup": "恢复上一个版本…"

@@ -21,9 +21,19 @@ export interface StoredAppConfig {
   modsConfigPath: string;
   rimWorldExePath: string;
   steamCmdPath: string;
+  /**
+   * Reuse one SteamCMD process for the session and keep its staging cache
+   * between downloads instead of starting over for every item.
+   *
+   * Off by default: it changes how downloads are fetched, so it ships behind a
+   * flag until it has been tried on a real queue.
+   */
+  steamCmdFastMode?: boolean;
   theme: ThemeId;
   githubToken: string;
   backupUpdatedMods: boolean;
+  /** Backups kept per mod when old ones are cleaned; 0 keeps every one. */
+  backupRetention?: number;
   autoDownloadDependencies: boolean;
   /** Check for mod updates at startup and queue them without asking. */
   autoUpdateMods: boolean;
@@ -60,6 +70,7 @@ export interface PublicAppConfig {
   steamCmdPath: string;
   theme: ThemeId;
   backupUpdatedMods: boolean;
+  backupRetention: number;
   autoDownloadDependencies: boolean;
   autoUpdateMods: boolean;
   modUpdateCheckMinutes: number;
@@ -178,9 +189,13 @@ export function getDefaultConfig(): StoredAppConfig {
     // Empty means "find or install it for me"; no machine-specific path is
     // baked into a fresh config.
     steamCmdPath: '',
+    steamCmdFastMode: false,
     theme: 'dark',
     githubToken: '',
     backupUpdatedMods: true,
+    // Keeping every backup is the safe default: nothing is deleted until the
+    // user asks for it in Settings.
+    backupRetention: 0,
     autoDownloadDependencies: true,
     // Updating mods without being asked is never the default.
     autoUpdateMods: false,
@@ -307,6 +322,7 @@ export function sanitizePublicConfig(cfg: StoredAppConfig): PublicAppConfig {
     steamCmdPath: cfg.steamCmdPath,
     theme: cfg.theme,
     backupUpdatedMods: cfg.backupUpdatedMods,
+    backupRetention: cfg.backupRetention ?? 0,
     autoDownloadDependencies: cfg.autoDownloadDependencies,
     autoUpdateMods: cfg.autoUpdateMods,
     modUpdateCheckMinutes: cfg.modUpdateCheckMinutes,

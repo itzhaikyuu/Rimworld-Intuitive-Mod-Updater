@@ -379,6 +379,9 @@
     "ownCopyHint": "Mods werden in diese Instanz kopiert, jede Instanz bleibt vollständig eigenständig. Braucht mehr Speicherplatz.",
     "sharedMods": "Mods-Ordner des Spiels nutzen",
     "sharedModsHint": "Es wird nichts kopiert. Instanzen teilen eine Sammlung und unterscheiden sich in Ladereihenfolge, Spielständen und Mod-Einstellungen.",
+    "libraryFolder": "Bibliotheksordner (optional)",
+    "libraryFolderPlaceholder": "Leer: der Mods-Ordner aus den Einstellungen",
+    "libraryFolderHint": "Instanzen mit demselben Ordner teilen eine Sammlung. Ein dort installierter, aktualisierter oder gelöschter Mod ändert sich für alle; nur Ladereihenfolge, Spielstände und Mod-Einstellungen bleiben getrennt.",
     "badgeShared": "Geteilte Mods",
     "badgeSharedHint": "Nutzt den Mods-Ordner des Spiels statt einer eigenen Kopie",
     "namePlaceholder": "z. B. Fallout Mojave 1.5, Mittelalter-Durchlauf",
@@ -437,6 +440,7 @@
     "provisioning": "Wird angelegt...",
     "provisionInstance": "Instanz anlegen",
     "statusAll": "Alle",
+    "etaMinutes": "noch etwa {{count}} Min.",
     "statusQueued": "Eingereiht",
     "statusDownloading": "Läuft",
     "statusExtracted": "Entpackt",
@@ -717,6 +721,8 @@
   "contextMenu": {
     "downloadNow": "Jetzt herunterladen",
     "queueDownload": "Download einreihen",
+    "requiredBy": "Wird von {{count}} aktiven Mods benötigt",
+    "requiredByMore": "+{{count}} weitere",
     "openWorkshop": "Im RIMU-Workshop öffnen",
     "openFolder": "Mod-Ordner öffnen",
     "restoreBackup": "Vorherige Version wiederherstellen…"

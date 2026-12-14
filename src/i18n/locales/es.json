@@ -379,6 +379,9 @@
     "ownCopyHint": "Los mods se copian a esta instancia, así cada una es totalmente independiente. Ocupa más disco.",
     "sharedMods": "Usar la carpeta Mods del juego",
     "sharedModsHint": "No se copia nada. Las instancias comparten una biblioteca instalada y difieren en orden de carga, partidas y ajustes de mods.",
+    "libraryFolder": "Carpeta de biblioteca (opcional)",
+    "libraryFolderPlaceholder": "Vacío: la carpeta Mods de los ajustes",
+    "libraryFolderHint": "Las instancias que usan la misma carpeta comparten una biblioteca instalada. Un mod instalado, actualizado o borrado allí cambia para todas; solo el orden de carga, las partidas y los ajustes de mods quedan separados.",
     "badgeShared": "Mods compartidos",
     "badgeSharedHint": "Usa la carpeta Mods del juego en lugar de una copia propia",
     "namePlaceholder": "p. ej. Fallout Mojave 1.5, Partida medieval",
@@ -437,6 +440,7 @@
     "provisioning": "Aprovisionando...",
     "provisionInstance": "Aprovisionar instancia",
     "statusAll": "Todos",
+    "etaMinutes": "quedan unos {{count}} min",
     "statusQueued": "En cola",
     "statusDownloading": "Descargando",
     "statusExtracted": "Extraídos",
@@ -717,6 +721,8 @@
   "contextMenu": {
     "downloadNow": "Descargar ahora",
     "queueDownload": "Encolar descarga",
+    "requiredBy": "Necesario para {{count}} mods activos",
+    "requiredByMore": "y {{count}} más",
     "openWorkshop": "Abrir en el Workshop de RIMU",
     "openFolder": "Abrir carpeta del mod",
     "restoreBackup": "Restaurar la versión anterior…"

@@ -1,7 +1,7 @@
 {
   "name": "rimu",
   "private": true,
-  "version": "2.4.0",
+  "version": "2.4.5",
   "description": "Desktop mod manager for RimWorld: browse the Steam Workshop in-app, keep Mods folders and load orders current through SteamCMD, and run separate instances side by side.",
   "author": "itzHaikyuu (https://github.com/itzhaikyuu)",
   "license": "AGPL-3.0-only",
@@ -28,6 +28,7 @@
   "scripts": {
     "dev": "concurrently -k \"vite\" \"wait-on http://localhost:5173 && node scripts/build-electron.mjs && node scripts/dev-electron.mjs\"",
     "dev:mock": "node scripts/dev-mock.mjs",
+    "dev:test": "node scripts/dev-test.mjs",
     "dev:sandbox": "node scripts/dev-sandbox.mjs",
     "build:electron": "node scripts/build-electron.mjs",
     "build": "vite build && node scripts/build-electron.mjs",

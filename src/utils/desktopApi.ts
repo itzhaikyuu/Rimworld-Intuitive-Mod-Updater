@@ -15,6 +15,9 @@ import type {
   SavedLoadOrder,
   LoadOrderHistoryEntry,
   SteamServiceStatus,
+  StorageClearResult,
+  StoragePruneResult,
+  StorageUsageReport,
   WorkshopDependencyResolution,
   WorkshopItemDetails,
 } from '../types/mods';
@@ -763,6 +766,28 @@ export const desktopApi = {
   async listModBackups() {
     if (!window.electronAPI) return [];
     return window.electronAPI.listModBackups();
+  },
+
+  /** Disk held by the app's own folders: backups, staging, textures. */
+  async readStorageUsage(): Promise<StorageUsageReport> {
+    if (!window.electronAPI?.readStorageUsage) {
+      return { areas: [], totalBytes: 0 };
+    }
+    return window.electronAPI.readStorageUsage();
+  },
+
+  async clearStorageArea(key: string): Promise<StorageClearResult> {
+    if (!window.electronAPI?.clearStorageArea) {
+      return { ok: false, freedBytes: 0, error: 'Desktop mode only.' };
+    }
+    return window.electronAPI.clearStorageArea(key);
+  },
+
+  async pruneModBackups(keep: number): Promise<StoragePruneResult> {
+    if (!window.electronAPI?.pruneModBackups) {
+      return { removed: 0, freedBytes: 0 };
+    }
+    return window.electronAPI.pruneModBackups(keep);
   },
 
   async restoreModBackup(backupName: string) {

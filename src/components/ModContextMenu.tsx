@@ -1,6 +1,14 @@
 import React, { useEffect } from 'react';
-import { Compass, Download, FolderOpen, ListPlus, RotateCcw } from 'lucide-react';
+import {
+  Compass,
+  Download,
+  FolderOpen,
+  ListPlus,
+  RotateCcw,
+  TriangleAlert,
+} from 'lucide-react';
 import { useTranslation } from '../i18n';
+import { summarizeRequiredBy } from '../utils/requiredBy';
 
 /**
  * Small right-click menu for a mod row.
@@ -32,11 +40,19 @@ interface ModContextMenuProps {
   onDownloadNow?: (workshopId: string) => void;
   /** Opens the backups RIMU kept for this mod, so an update can be undone. */
   onRestoreBackup?: (folder: string) => void;
+  /**
+   * Names of the active mods that declare this mod as a dependency, so
+   * switching it off is not a blind action. Empty or omitted when nothing
+   * depends on it.
+   */
+  requiredBy?: string[];
   onClose: () => void;
 }
 
 const ITEM_HEIGHT = 36;
 const HEADING_HEIGHT = 40;
+/** Two lines: the count and the names, plus the row's padding. */
+const REQUIRED_BY_HEIGHT = 48;
 
 export const ModContextMenu: React.FC<ModContextMenuProps> = ({
   target,
@@ -45,6 +61,7 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
   onQueueDownload,
   onDownloadNow,
   onRestoreBackup,
+  requiredBy = [],
   onClose,
 }) => {
   const { t } = useTranslation();
@@ -65,17 +82,23 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
   const showDownload = Boolean(workshopId && onDownloadNow);
   const showQueue = Boolean(workshopId && onQueueDownload);
 
+  const dependents = summarizeRequiredBy(requiredBy);
+  const showRequiredBy = requiredBy.length > 0;
+
   // Keep the menu inside the window when the row is near the right/bottom edge.
-  const width = 232;
+  const width = 248;
   const rows =
     1 +
     (showDownload ? 1 : 0) +
     (showQueue ? 1 : 0) +
     (showWorkshop ? 1 : 0) +
     (onRestoreBackup ? 1 : 0);
-  const height = HEADING_HEIGHT + rows * ITEM_HEIGHT;
-  const left = Math.min(target.x, window.innerWidth - width - 8);
-  const top = Math.min(target.y, window.innerHeight - height - 8);
+  const height =
+    HEADING_HEIGHT +
+    rows * ITEM_HEIGHT +
+    (showRequiredBy ? REQUIRED_BY_HEIGHT : 0);
+  const left = Math.max(8, Math.min(target.x, window.innerWidth - width - 8));
+  const top = Math.max(8, Math.min(target.y, window.innerHeight - height - 8));
 
   return (
     <>
@@ -96,6 +119,38 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
         <div className="truncate border-b border-[var(--border-subtle)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-muted)]">
           {target.label}
         </div>
+        {showRequiredBy && (
+          <div
+            role="note"
+            className="flex cursor-default gap-2 border-b border-[var(--border-subtle)] px-3 py-2"
+          >
+            <TriangleAlert
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-warn)]"
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <div className="text-[12px] text-[var(--text-primary)]">
+                {t('contextMenu.requiredBy', {
+                  count: requiredBy.length,
+                })}
+              </div>
+              <div
+                className="truncate text-[11px] text-[var(--text-muted)]"
+                title={requiredBy.join(', ')}
+              >
+                {dependents.names.join(', ')}
+                {dependents.more > 0 && (
+                  <>
+                    {' '}
+                    {t('contextMenu.requiredByMore', {
+                      count: dependents.more,
+                    })}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
         {showDownload && (
           <button
             type="button"

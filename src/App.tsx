@@ -68,6 +68,7 @@ import {
   collectInstalledWorkshopKeys,
   findMissingDependencyIds,
 } from './utils/dependencies';
+import { formatBytes } from './utils/downloadBytes';
 import { reduceWarmTabsForMemoryPressure } from './utils/browserPrefs';
 import { tryNativeDirectoryPicker } from './utils/folderPicker';
 import { initialQueueState, queueReducer } from './utils/queue';
@@ -193,6 +194,10 @@ export default function App() {
     pageUrl: string;
     linkWorkshopId: string | null;
     pageWorkshopId: string | null;
+    /** Picture of the Steam page, under the menu while the page is out. */
+    snapshot: string;
+    /** Where the page sat, so the picture covers exactly that area. */
+    pane: { x: number; y: number; width: number; height: number };
   } | null>(null);
 
   // Patch notes + extra mod sources
@@ -1233,6 +1238,7 @@ export default function App() {
     description?: string;
     setActive?: boolean;
     modsMode?: 'isolated' | 'shared';
+    sharedModsFolder?: string;
   }) => {
     if (!input.modsFolderPath?.trim()) {
       await handleProvisionInstance({
@@ -1240,6 +1246,7 @@ export default function App() {
         description: input.description,
         setActive: input.setActive,
         modsMode: input.modsMode,
+        sharedModsFolder: input.sharedModsFolder,
         backend: config.instanceBackend,
       });
       return;
@@ -2363,13 +2370,24 @@ export default function App() {
 
         const addedAt = nowTimeString();
         const members = new Set(plan.memberIds);
+        // Steam's own file sizes, so the queue shows what the whole collection
+        // costs before a single byte is downloaded.
+        const collectionSizes = await desktopApi
+          .checkWorkshopUpdates(wanted)
+          .catch(() => null);
+        const bytesFor = (id: string) =>
+          collectionSizes?.[id]?.fileSizeBytes ?? 0;
+        const collectionBytes = wanted.reduce(
+          (total, id) => total + bytesFor(id),
+          0
+        );
         const items: QueueItem[] = wanted.map((id) => ({
           id: `q-coll-${id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           workshopId: id,
           name: plan.names[id] ?? `Workshop mod ${id}`,
           source: 'Workshop',
-          sizeLabel: 'SteamCMD',
-          sizeMb: 0,
+          sizeLabel: bytesFor(id) > 0 ? formatBytes(bytesFor(id)) : 'SteamCMD',
+          sizeMb: bytesFor(id) / (1024 * 1024),
           progress: 0,
           status: 'Queued',
           targetFolder: effectiveModsFolderPath,
@@ -2395,7 +2413,9 @@ export default function App() {
         }
         const depCount = items.filter((item) => item.isDependency).length;
         const skipped = plan.orderedIds.length - items.length;
-        const msg = `Queued ${items.length} mod(s) from “${label}”${
+        const sizeText =
+          collectionBytes > 0 ? ` (${formatBytes(collectionBytes)})` : '';
+        const msg = `Queued ${items.length} mod(s) from “${label}”${sizeText}${
           depCount > 0 ? `, including ${depCount} dependency` : ''
         }`;
         appendQueueLog(
@@ -2550,9 +2570,16 @@ export default function App() {
         setStatusMessage(skipMsg);
         showToast(t('toasts.queuedAutoDependenciesOff', { title: rootDetails.title }));
       } else {
+        // The size is known before the download starts, so the queue entry is
+        // not a blank 'SteamCMD' label for the first seconds of a big mod.
+        const knownSize =
+          rootDetails.fileSizeLabel &&
+          rootDetails.fileSizeLabel !== 'SteamCMD'
+            ? ` · ${rootDetails.fileSizeLabel}`
+            : '';
         const baseMsg = startingNow
-          ? `Downloading ${rootDetails.title} (${workshopId})...`
-          : `Queued ${rootDetails.title} (${workshopId})`;
+          ? `Downloading ${rootDetails.title} (${workshopId})${knownSize}...`
+          : `Queued ${rootDetails.title} (${workshopId})${knownSize}`;
         appendQueueLog(
           'info',
           orderedDepIds.length > 0
@@ -2602,6 +2629,8 @@ export default function App() {
         pageUrl: payload.pageUrl,
         linkWorkshopId: payload.linkWorkshopId,
         pageWorkshopId: payload.pageWorkshopId,
+        snapshot: payload.snapshot,
+        pane: payload.pane,
       });
     });
   }, []);
@@ -3451,14 +3480,32 @@ export default function App() {
       {contextMenu && (
         <div
           className="fixed inset-0 z-50"
+          // Tells the browser pane to step aside: the page is a native view and
+          // would sit over this menu, so it leaves while the menu is open.
+          data-rimu-overlay="workshop-context-menu"
           onClick={() => setContextMenu(null)}
           onContextMenu={(e) => {
             e.preventDefault();
             setContextMenu(null);
           }}
         >
+          {contextMenu.snapshot && contextMenu.pane.width > 0 && (
+            <img
+              src={contextMenu.snapshot}
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute select-none"
+              style={{
+                left: contextMenu.pane.x,
+                top: contextMenu.pane.y,
+                width: contextMenu.pane.width,
+                height: contextMenu.pane.height,
+              }}
+            />
+          )}
           <div
             style={{ left: contextMenu.x, top: contextMenu.y }}
+            role="menu"
             onClick={(e) => e.stopPropagation()}
             className="fixed w-64 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] py-1.5 shadow-2xl text-[12.5px] text-[var(--text-primary)]"
           >

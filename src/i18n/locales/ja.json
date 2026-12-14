@@ -379,6 +379,9 @@
     "ownCopyHint": "MOD をこのインスタンスにコピーします。各インスタンスは完全に独立しますが、ディスクを多く使います。",
     "sharedMods": "ゲームの Mods フォルダを使う",
     "sharedModsHint": "何もコピーしません。インスタンスは1つのライブラリを共有し、ロードオーダー・セーブ・MOD 設定だけが異なります。",
+    "libraryFolder": "ライブラリフォルダ（任意）",
+    "libraryFolderPlaceholder": "空欄の場合は設定の Mods フォルダ",
+    "libraryFolderHint": "同じフォルダを指すインスタンスは1つのライブラリを共有します。そこで MOD をインストール・更新・削除するとすべてのインスタンスに反映され、ロードオーダー・セーブ・MOD 設定だけが別々になります。",
     "badgeShared": "共有 MOD",
     "badgeSharedHint": "独自のコピーではなくゲームの Mods フォルダを使用",
     "namePlaceholder": "例: Fallout Mojave 1.5、中世プレイ",
@@ -437,6 +440,7 @@
     "provisioning": "作成中...",
     "provisionInstance": "インスタンスを作成",
     "statusAll": "すべて",
+    "etaMinutes": "残り約 {{count}} 分",
     "statusQueued": "待機中",
     "statusDownloading": "ダウンロード中",
     "statusExtracted": "展開済み",
@@ -717,6 +721,8 @@
   "contextMenu": {
     "downloadNow": "今すぐダウンロード",
     "queueDownload": "ダウンロードをキューに追加",
+    "requiredBy": "{{count}} 個の有効な MOD が依存",
+    "requiredByMore": "他 {{count}} 個",
     "openWorkshop": "RIMU Workshop で開く",
     "openFolder": "MODフォルダを開く",
     "restoreBackup": "以前のバージョンに戻す…"

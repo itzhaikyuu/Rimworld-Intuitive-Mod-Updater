@@ -189,3 +189,57 @@ export const REQUIRED_DLC_STATUS_CSS =
   '.rimu-dlc-mark{display:inline-block;margin-right:14px}' +
   '.rimu-dlc-ok{color:#a4d007}' +
   '.rimu-dlc-missing{color:#ff8a80}';
+
+/**
+ * Whether one Workshop item is already in the active Mods folder, and whether
+ * Steam has a newer copy than the one on disk. Read in the main process; the
+ * page itself only ever receives the answer.
+ */
+export interface WorkshopItemStatus {
+  installed: boolean;
+  updateAvailable: boolean;
+}
+
+/**
+ * Marks a Workshop item page with "Installed" or "Update available", next to
+ * the item's title. Steam's page says nothing about the state on this PC, so a
+ * mod already downloaded, or one that has moved on since it was, looked the
+ * same as a fresh one and was queued a second time.
+ *
+ * The title is the one place both the item page (`#workshopItemTitle`) and the
+ * browse list (`.workshopItemTitle`) put the name, so the badge is appended to
+ * it and the CSS floats it beside the text.
+ *
+ * The badge is an element rather than CSS content because the page's own title
+ * text is replaced on every navigation: an existing badge is removed first, so
+ * a re-run never stacks two, and an item that is not installed shows nothing.
+ */
+export function buildWorkshopStatusScript(
+  status: WorkshopItemStatus | null
+): string {
+  return `(() => {
+  const status = ${JSON.stringify(status)};
+  const title = document.querySelector('#workshopItemTitle, .workshopItemTitle');
+  if (!title) return;
+  title.querySelectorAll('.rimu-workshop-mark').forEach((old) => old.remove());
+  window.__rimuStatusMark = true;
+  if (!status || !status.installed) return;
+  const mark = document.createElement('span');
+  mark.className =
+    'rimu-workshop-mark ' +
+    (status.updateAvailable ? 'rimu-mark-update' : 'rimu-mark-installed');
+  mark.textContent = status.updateAvailable ? 'Update available' : 'Installed';
+  title.appendChild(mark);
+})();`;
+}
+
+/**
+ * Styling for the badge above: a small pill beside the title, green for an
+ * installed copy and amber when Steam has a newer one.
+ */
+export const WORKSHOP_STATUS_CSS =
+  '.rimu-workshop-mark{display:inline-block;margin-left:8px;padding:1px 7px;' +
+  'border-radius:9px;font-size:12px;font-weight:600;line-height:16px;' +
+  'vertical-align:middle;white-space:nowrap;color:#1b2838}' +
+  '.rimu-mark-installed{background:#a4d007}' +
+  '.rimu-mark-update{background:#f0a53a}';

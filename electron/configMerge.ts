@@ -84,10 +84,21 @@ export function mergeStoredConfig(
     modsConfigPath: readTrimmedString(source, 'modsConfigPath') ?? '',
     rimWorldExePath: readTrimmedString(source, 'rimWorldExePath') ?? '',
     steamCmdPath: nonEmptyString('steamCmdPath', defaults.steamCmdPath),
+    steamCmdFastMode: boolean(
+      'steamCmdFastMode',
+      defaults.steamCmdFastMode ?? false
+    ),
     theme: isThemeId(theme) ? theme : defaults.theme,
     githubToken:
       typeof source.githubToken === 'string' ? source.githubToken : '',
     backupUpdatedMods: boolean('backupUpdatedMods', true),
+    // Only the counts Settings offers are accepted, so a hand-edited file
+    // cannot make the clean action delete more than the user chose.
+    backupRetention:
+      typeof source.backupRetention === 'number' &&
+      [0, 2, 3, 5].includes(source.backupRetention)
+        ? source.backupRetention
+        : (defaults.backupRetention ?? 0),
     autoDownloadDependencies: boolean('autoDownloadDependencies', true),
     autoUpdateMods: boolean('autoUpdateMods', false),
     modUpdateCheckMinutes,

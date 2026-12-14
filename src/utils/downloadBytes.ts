@@ -17,6 +17,27 @@ export function itemTotalBytes(item: QueueItem): number {
   return item.sizeMb > 0 ? item.sizeMb * MB : 0;
 }
 
+/**
+ * Seconds left for one item, from the bytes still to come and the average
+ * speed since it started. Null when there is nothing to base it on yet: a
+ * queued item, a size Steam has not reported, or the first seconds of a run.
+ */
+export function estimateRemainingSeconds(
+  item: QueueItem,
+  now = Date.now()
+): number | null {
+  const total = itemTotalBytes(item);
+  const done = item.downloadedBytes ?? 0;
+  if (!item.startedAtMs || total <= 0 || done <= 0 || done >= total) {
+    return null;
+  }
+  const elapsed = (now - item.startedAtMs) / 1000;
+  if (elapsed < 2) return null;
+  const bytesPerSecond = done / elapsed;
+  if (bytesPerSecond <= 0) return null;
+  return (total - done) / bytesPerSecond;
+}
+
 export interface DownloadSummary {
   /** Mods still to download (downloading + queued). */
   activeCount: number;

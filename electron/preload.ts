@@ -363,6 +363,11 @@ const electronAPI: ElectronAPI = {
 
   // Undo for a mod update, plus the mod list a colony save was played with.
   listModBackups: () => ipcRenderer.invoke('modBackups:list'),
+  // How much disk the app's own folders hold, and emptying one of them.
+  readStorageUsage: () => ipcRenderer.invoke('storage:read'),
+  clearStorageArea: (key: string) => ipcRenderer.invoke('storage:clear', key),
+  pruneModBackups: (keep: number) =>
+    ipcRenderer.invoke('storage:pruneBackups', keep),
   restoreModBackup: (backupName: string) =>
     ipcRenderer.invoke('modBackups:restore', backupName),
   listSaves: () => ipcRenderer.invoke('saves:list'),

@@ -141,3 +141,23 @@ test('RimPy sync follows the saved flag otherwise', () => {
     false
   );
 });
+
+test('backup retention only accepts the counts Settings offers', () => {
+  assert.equal(
+    mergeStoredConfig({ backupRetention: 3 }, makeDefaults()).backupRetention,
+    3
+  );
+  assert.equal(
+    mergeStoredConfig({ backupRetention: 0 }, makeDefaults()).backupRetention,
+    0
+  );
+  // A hand-edited file must not be able to delete more than was chosen.
+  assert.equal(
+    mergeStoredConfig({ backupRetention: 99 }, makeDefaults()).backupRetention,
+    0
+  );
+  assert.equal(
+    mergeStoredConfig({}, makeDefaults()).backupRetention,
+    0
+  );
+});

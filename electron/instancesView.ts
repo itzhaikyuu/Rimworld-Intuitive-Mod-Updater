@@ -24,6 +24,21 @@ export interface RimSortInstanceView {
 }
 
 /**
+ * True when an instance keeps its own files inside this manager's folder.
+ *
+ * An isolated instance keeps its Mods folder there. A shared instance points
+ * its Mods folder at one installed library, so its own folder is found from
+ * ModsConfig.xml, which always sits in <instancesFolder>/<name>/SaveData/Config.
+ * Without this check a shared instance loaded from disk never reaches the list.
+ */
+function livesInFolder(instance: GameInstance, folder: string): boolean {
+  if (isInsideFolder(instance.modsFolderPath, folder)) return true;
+  return Boolean(
+    instance.modsConfigPath && isInsideFolder(instance.modsConfigPath, folder)
+  );
+}
+
+/**
  * The instances a given manager tab should list, without touching disk.
  *
  * RimSort owns its own entries, so they are adopted as-is. Everything else
@@ -38,9 +53,7 @@ export function pickBackendInstances(params: {
   now?: string;
 }): GameInstance[] {
   const { own, folder, backend, rimSortEntries = [] } = params;
-  const inFolder = own.filter((instance) =>
-    isInsideFolder(instance.modsFolderPath, folder)
-  );
+  const inFolder = own.filter((instance) => livesInFolder(instance, folder));
   if (backend !== 'rimsort') return inFolder;
 
   const seen = new Set(own.map((instance) => instance.modsFolderPath.toLowerCase()));

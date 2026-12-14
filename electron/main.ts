@@ -44,13 +44,16 @@ import {
   deleteInstance,
   listInstances,
   loadInstancesFromFolder,
+  repairInstanceConfigPaths,
   repairLegacyNamePaths,
   resolveEffectivePaths,
   saveInstancesToFolder,
   setActiveInstance,
   updateInstance,
 } from './instances';
-import { listModBackups, restoreModBackup } from './modBackups';
+import { listModBackups, pruneOldBackups, restoreModBackup } from './modBackups';
+import { clearStorageArea, measureStorageAreas } from './storageUsage';
+import type { WorkshopItemStatus } from './steamPageScripts';
 import { compareSaveToActive, normalizePackageId, parseSaveModsFromFile } from './saveMods';
 import { checkLoadOrderFromDisk } from './loadOrderCheck';
 import { quarantineConfigFiles } from './orphanConfigs';
@@ -67,7 +70,11 @@ import {
   type ProvisionInstanceInput,
 } from './instanceProvisioner';
 import { checkSteamStatus } from './steamStatus';
-import { cancelWorkshopDownload } from './steamcmd';
+import {
+  cancelWorkshopDownload,
+  prewarmSteamCmd,
+  releaseSteamCmdProcess,
+} from './steamcmd';
 import {
   backupInstance,
   cloneInstance,
@@ -170,6 +177,7 @@ import {
   setBrowserPageScale,
   setBrowserPaneBounds,
   setEnabledDlcProvider,
+  setWorkshopItemStatusProvider,
   stopBrowserTab,
 } from './browserTabs';
 import {
@@ -235,7 +243,8 @@ let scenariosRestoredInfo: { instances: number; files: number } = {
 let legacyMigrationInfo: {
   migratedFolders: number;
   repairedPaths: number;
-} = { migratedFolders: 0, repairedPaths: 0 };
+  repairedInstanceConfigs: number;
+} = { migratedFolders: 0, repairedPaths: 0, repairedInstanceConfigs: 0 };
 
 // RIMU's user-data folder moved from "rimworld-mod-updater" to "RIMU".
 // Electron derives the folder from package.json, which differs between dev and
@@ -255,9 +264,25 @@ if (sandboxMode) {
   );
 }
 
+// Test run: settings, instances and the SteamCMD staging cache live in a
+// throwaway folder, so a click-through cannot change the real setup. Unlike the
+// sandbox, writes are allowed, because downloads and deletions have to work.
+// Dev only; `npm run dev:test` sets the folder and seeds its settings.
+const TEST_USER_DATA_DIR =
+  !app.isPackaged && typeof process.env.RIMU_TEST_USER_DATA === 'string'
+    ? process.env.RIMU_TEST_USER_DATA.trim()
+    : '';
+const testMode = TEST_USER_DATA_DIR !== '';
+if (testMode) {
+  fs.mkdirSync(TEST_USER_DATA_DIR, { recursive: true });
+  console.log(`[test] Test run: settings and instances live in ${TEST_USER_DATA_DIR}.`);
+}
+
 const USER_DATA_DIR = sandboxMode
   ? SANDBOX_USER_DATA_DIR
-  : path.join(APP_DATA_DIR, 'RIMU');
+  : testMode
+    ? TEST_USER_DATA_DIR
+    : path.join(APP_DATA_DIR, 'RIMU');
 // Outside both settings folders, so moving either one cannot lose the count.
 const migrationPromptStatePath = path.join(APP_DATA_DIR, 'rimu-migration-prompt.json');
 
@@ -302,6 +327,7 @@ const settingsConflictMock =
 // sandbox starts on an empty folder, so there is nothing to reconcile.
 const userDataConflict =
   !sandboxMode &&
+  !testMode &&
   (settingsConflictMock ||
     (fs.existsSync(path.join(LEGACY_USER_DATA_DIR, 'config.json')) &&
       fs.existsSync(path.join(USER_DATA_DIR, 'config.json'))));
@@ -332,7 +358,7 @@ if (settingsConflictMock) {
 // is resolved through the in-app prompt below.
 // In the sandbox the target is a fresh temp folder, so running the move would
 // pull the real legacy folder into it.
-const userDataMigration = (sandboxMode
+const userDataMigration = (sandboxMode || testMode
   ? Promise.resolve({
       status: 'no-source' as const,
       from: LEGACY_USER_DATA_DIR,
@@ -545,6 +571,63 @@ function createMainWindow(): BrowserWindow {
     return ids;
   });
 
+  // A Workshop item page says whether its item is already installed and whether
+  // Steam has a newer copy than the one on disk. The answer is per item and
+  // changes slowly, so it is cached; both facts come from the same reads the
+  // rest of the app uses.
+  const PAGE_STATUS_CACHE_MS = 60_000;
+  const pageStatusCache = new Map<
+    string,
+    { at: number; value: WorkshopItemStatus | null }
+  >();
+
+  setWorkshopItemStatusProvider(async (workshopId) => {
+    const cached = pageStatusCache.get(workshopId);
+    if (cached && Date.now() - cached.at < PAGE_STATUS_CACHE_MS) {
+      return cached.value;
+    }
+
+    let value: WorkshopItemStatus | null = null;
+    try {
+      const cfg = await readConfig();
+      const effective = await resolveEffectivePaths(cfg, { createDirs: false });
+      const mods = await scanModsFolder(
+        effective.modsFolderPath,
+        effective.modsConfigPath
+      );
+      const installed = mods.find(
+        (mod) => (mod.workshopId ?? '').trim() === workshopId
+      );
+      if (!installed) {
+        value = { installed: false, updateAvailable: false };
+      } else {
+        let updateAvailable = false;
+        const updates = await checkWorkshopModUpdates([workshopId]).catch(
+          () => null
+        );
+        const steamMs = (updates?.[workshopId]?.timeUpdated ?? 0) * 1000;
+        if (steamMs > 0) {
+          const aboutPath = path.join(
+            effective.modsFolderPath,
+            installed.folder,
+            'About',
+            'About.xml'
+          );
+          const stat = await fs.promises.stat(aboutPath).catch(() => null);
+          // A minute of slack: copying a mod in rewrites the file's time.
+          updateAvailable = stat ? steamMs > stat.mtimeMs + 60_000 : false;
+        }
+        value = { installed: true, updateAvailable };
+      }
+    } catch {
+      // A page with no answer simply gets no mark.
+      value = null;
+    }
+
+    pageStatusCache.set(workshopId, { at: Date.now(), value });
+    return value;
+  });
+
   win.on('closed', () => {
     if (mainWindow === win) {
       mainWindow = null;
@@ -552,6 +635,28 @@ function createMainWindow(): BrowserWindow {
   });
 
   return win;
+}
+
+/**
+ * The closest folder that exists on disk, walking up from a path.
+ *
+ * A file dialog needs a folder that exists, and an instance's SaveData/Config
+ * folder may not be created yet, so the picker starts at the nearest parent
+ * instead of jumping to an unrelated folder.
+ */
+function nearestExistingDir(target: string): string {
+  let current = target ? path.resolve(target) : '';
+  while (current) {
+    try {
+      if (fs.statSync(current).isDirectory()) return current;
+    } catch {
+      // Missing path: try the parent.
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return '';
+    current = parent;
+  }
+  return '';
 }
 
 /**
@@ -829,6 +934,14 @@ function registerIpcHandlers(): void {
         typeof patch.hideOlderVersionWarnings === 'boolean'
           ? patch.hideOlderVersionWarnings
           : (current.hideOlderVersionWarnings ?? false),
+      backupRetention:
+        typeof patch.backupRetention === 'number' &&
+        [0, 2, 3, 5].includes(patch.backupRetention)
+          ? patch.backupRetention
+          : (current.backupRetention ?? 0),
+      // A settings save has to keep the download flag: it is not in the form,
+      // so leaving it out here would switch it off on every save.
+      steamCmdFastMode: current.steamCmdFastMode === true,
     };
 
     await writeConfig(updated);
@@ -892,18 +1005,18 @@ function registerIpcHandlers(): void {
     const cfg = await readConfig();
     const requested =
       typeof requestedPath === 'string' ? requestedPath.trim() : '';
-    const resolved = requested
-      ? requested
-      : resolveModsConfigPath(cfg.modsConfigPath);
-    const defaultCandidate = fs.existsSync(resolved)
-      ? resolved
-      : getDefaultRimWorldModsConfigPath();
-    const defaultDir = fs.existsSync(path.dirname(defaultCandidate))
-      ? path.dirname(defaultCandidate)
-      : undefined;
+    // A path that belongs to an instance decides where the dialog opens, even
+    // when the file does not exist yet. Falling back to the game's own config
+    // folder made the picker open in LocalLow and hid the instance's SaveData
+    // folder, which is the one the user is trying to set.
+    const startPoint = requested || resolveModsConfigPath(cfg.modsConfigPath);
+    const startDir =
+      fs.existsSync(startPoint) && fs.statSync(startPoint).isDirectory()
+        ? startPoint
+        : nearestExistingDir(path.dirname(startPoint));
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: 'Select RimWorld ModsConfig.xml',
-      defaultPath: fs.existsSync(defaultCandidate) ? defaultCandidate : defaultDir,
+      defaultPath: startDir || undefined,
       filters: [
         { name: 'ModsConfig.xml', extensions: ['xml'] },
         { name: 'All Files', extensions: ['*'] },
@@ -2139,6 +2252,34 @@ function registerIpcHandlers(): void {
 
   ipcHandle('modBackups:list', async () => listModBackups(modBackupsRoot()));
 
+  // ---------------------------------------------------------------------
+  // Disk the app itself holds. Every folder RIMU writes to outside Mods is
+  // measured and can be emptied here, so these copies never grow unseen.
+  // ---------------------------------------------------------------------
+  const storageAreas = () => [
+    { key: 'backups', path: modBackupsRoot() },
+    { key: 'staging', path: path.join(getUserDataDir(), 'steamcmd-staging') },
+    {
+      key: 'textureBackups',
+      path: path.join(getUserDataDir(), 'texture-backups'),
+    },
+  ];
+
+  ipcHandle('storage:read', async () => measureStorageAreas(storageAreas()));
+
+  ipcHandle('storage:clear', async (_event, key: unknown) => {
+    if (typeof key !== 'string' || !key.trim()) {
+      throw new Error('No storage folder was chosen.');
+    }
+    return clearStorageArea(storageAreas(), key.trim());
+  });
+
+  ipcHandle('storage:pruneBackups', async (_event, keep: unknown) => {
+    const keepPerMod =
+      typeof keep === 'number' && Number.isFinite(keep) ? keep : 0;
+    return pruneOldBackups(modBackupsRoot(), keepPerMod);
+  });
+
   ipcHandle('modBackups:restore', async (_event, backupName: unknown) => {
     if (typeof backupName !== 'string' || !backupName.trim()) {
       throw new Error('No backup was chosen.');
@@ -2767,9 +2908,17 @@ app.whenReady().then(async () => {
   const legacyNamePaths = await repairLegacyNamePaths().catch(() => ({
     repairedPaths: 0,
   }));
+  // A folder moved by hand, or an instance edited after another, can leave the
+  // enabled-mod list of one instance on another instance's mods folder. RIMU
+  // then switches mods on in a list the game never reads. Put each instance
+  // back on its own SaveData config.
+  const instanceConfigRepair = await repairInstanceConfigPaths().catch(() => ({
+    repaired: 0,
+  }));
   legacyMigrationInfo = {
     migratedFolders: legacyFolders.renamed.length + legacyFolders.merged.length,
     repairedPaths: legacyNamePaths.repairedPaths,
+    repairedInstanceConfigs: instanceConfigRepair.repaired,
   };
 
   await importAndSyncFromRimSort().catch(() => {});
@@ -2796,6 +2945,10 @@ app.whenReady().then(async () => {
   registerIpcHandlers();
   mainWindow = createMainWindow();
 
+  // Warm SteamCMD once in the background so its self-update is already done
+  // when the first download starts. Best effort: no install, no prompt.
+  void prewarmSteamCmd().catch(() => {});
+
   // Watches total system memory (never the user's files) and tells the
   // renderer when RAM is constrained so it can unload background tabs.
   const stopMemoryWatch = startMemoryWatch((event) => {
@@ -2820,6 +2973,8 @@ app.whenReady().then(async () => {
   app.on('will-quit', () => {
     stopWatchingRimSort();
     stopMemoryWatch();
+    // A warm SteamCMD belongs to this run only; never leave it behind.
+    releaseSteamCmdProcess();
   });
 
   app.on('activate', () => {

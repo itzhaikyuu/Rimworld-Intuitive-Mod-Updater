@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { QueueItem, QueueLogEntry, QueueStatus } from '../types/mods';
 import {
+  estimateRemainingSeconds,
   formatBytes,
   itemTotalBytes,
   summarizeDownloads,
@@ -68,6 +69,15 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
 }) => {
   const { t } = useTranslation();
   const [statusFilter, setStatusFilter] = useState<'All' | QueueStatus>('All');
+
+  /**
+   * Minutes left for one row, rounded up so the label does not flicker between
+   * two values on every progress event. 0 means there is nothing to show yet.
+   */
+  const etaMinutes = (item: QueueItem): number => {
+    const seconds = estimateRemainingSeconds(item);
+    return seconds === null ? 0 : Math.max(1, Math.round(seconds / 60));
+  };
   const [instanceNameDraft, setInstanceNameDraft] = useState('');
   const [provisioning, setProvisioning] = useState(false);
 
@@ -359,6 +369,17 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                             <span>
                               {formatBytes(item.downloadedBytes ?? 0)} /{' '}
                               {formatBytes(itemTotalBytes(item))}
+                            </span>
+                          </>
+                        )}
+                      {item.status === 'Downloading' &&
+                        etaMinutes(item) > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {t('queue.etaMinutes', {
+                                count: etaMinutes(item),
+                              })}
                             </span>
                           </>
                         )}

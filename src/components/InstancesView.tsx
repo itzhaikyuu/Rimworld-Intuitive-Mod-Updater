@@ -53,6 +53,8 @@ interface InstancesViewProps {
     description?: string;
     setActive?: boolean;
     modsMode?: 'isolated' | 'shared';
+    /** Installed library a shared instance points at; blank = Settings folder. */
+    sharedModsFolder?: string;
   }) => Promise<void>;
   onUpdateInstance: (input: {
     id: string;
@@ -92,8 +94,23 @@ interface InstanceFormState {
   description: string;
   modsFolderPath: string;
   modsConfigPath: string;
-  /** False keeps its own copy of the mods; true uses the game's folder. */
+  /** False keeps its own copy of the mods; true shares an installed library. */
   sharedMods: boolean;
+  /** Library folder for a shared instance. Blank uses the Settings folder. */
+  sharedModsFolder: string;
+}
+
+/**
+ * The ModsConfig.xml an isolated instance is expected to use, derived from its
+ * mods folder. Gives the file picker a useful starting folder before any
+ * config path is saved.
+ */
+function suggestedModsConfigPath(modsFolderPath: string): string {
+  const trimmed = modsFolderPath.trim().replace(/[\\/]+$/, '');
+  if (!/[\\/]mods$/i.test(trimmed)) return '';
+  const root = trimmed.replace(/[\\/]mods$/i, '');
+  const sep = root.includes('\\') ? '\\' : '/';
+  return [root, 'SaveData', 'Config', 'ModsConfig.xml'].join(sep);
 }
 
 const EMPTY_FORM: InstanceFormState = {
@@ -102,6 +119,7 @@ const EMPTY_FORM: InstanceFormState = {
   modsFolderPath: '',
   modsConfigPath: '',
   sharedMods: false,
+  sharedModsFolder: '',
 };
 
 export const InstancesView: React.FC<InstancesViewProps> = ({
@@ -302,6 +320,9 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
       modsFolderPath: inst.modsFolderPath,
       modsConfigPath: inst.modsConfigPath,
       sharedMods: Boolean(inst.sharedMods),
+      // Editing never changes where the mods live, so the library field is not
+      // offered there; the instance already knows its folder.
+      sharedModsFolder: '',
     });
     setErrorMsg(null);
     setFormOpen(true);
@@ -365,6 +386,9 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           modsConfigPath: form.modsConfigPath.trim() || undefined,
           setActive: true,
           modsMode: form.sharedMods ? 'shared' : 'isolated',
+          sharedModsFolder: form.sharedMods
+            ? form.sharedModsFolder.trim() || undefined
+            : undefined,
         });
       }
       setFormOpen(false);
@@ -747,7 +771,9 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                   type="button"
                   onClick={async () => {
                     const picked = await pickModsConfigFile(
-                      form.modsConfigPath.trim() || undefined
+                      form.modsConfigPath.trim() ||
+                        suggestedModsConfigPath(form.modsFolderPath) ||
+                        undefined
                     );
                     if (picked) {
                       setForm((prev) => ({ ...prev, modsConfigPath: picked }));
@@ -808,6 +834,53 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                   </span>
                 </button>
               </div>
+              {form.sharedMods && !editingId && (
+                <div className="mt-2">
+                  <label className="block text-[12px] font-medium text-[var(--text-primary)] mb-1">
+                    {t('instances.libraryFolder', 'Library folder (optional)')}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={form.sharedModsFolder}
+                      onChange={(e) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          sharedModsFolder: e.target.value,
+                        }))
+                      }
+                      placeholder={t(
+                        'instances.libraryFolderPlaceholder',
+                        'Blank: the Mods folder from Settings'
+                      )}
+                      className="flex-1 px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-strong)] font-mono text-[12px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const picked = await pickDirectory(
+                          form.sharedModsFolder.trim() || undefined
+                        );
+                        if (picked) {
+                          setForm((prev) => ({
+                            ...prev,
+                            sharedModsFolder: picked,
+                          }));
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-[12px] text-[var(--text-primary)]"
+                    >
+                      {t('instances.browse', 'Browse')}
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
+                    {t(
+                      'instances.libraryFolderHint',
+                      'Instances that point at the same folder share one installed library. A mod installed, updated or removed there changes for all of them; only the load order, saves and mod settings stay separate.'
+                    )}
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 
