@@ -657,6 +657,7 @@
     "sharedPacksRepoHint": "GitHub owner/repo of a list made from the registry template. Empty uses RIMU's list.",
     "sharedPacksRepoBad": "Use the form owner/repo, or paste the repository URL.",
     "sharedPacksSaved": "Shared list saved.",
+    "tokenCreate": "Create a token",
     "sectionStorage": "Storage",
     "storageIntro": "RIMU keeps a few copies outside your Mods folder. These are their sizes; nothing here is deleted unless you ask.",
     "storageTitle": "Disk use",
@@ -682,8 +683,7 @@
     "storageKeep5": "Keep the newest 5 per mod",
     "storagePrune": "Clean old backups",
     "storagePruning": "Cleaning…",
-    "storagePruned": "Removed",
-    "tokenCreate": "Create a token"
+    "storagePruned": "Removed"
   },
   "firstRun": {
     "showCollabHint": "Adds a Git tab holding the Fallout and Elder Scrolls collaboration projects. It only lists mods; nothing is installed until you ask for it.",
