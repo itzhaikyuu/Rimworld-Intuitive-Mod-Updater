@@ -1,0 +1,46 @@
+app-id: com.rimworld.modupdater
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '25.08'
+command: rimu
+separate-locales: false
+finish-args:
+  # Window, audio, GPU and network.
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --share=network
+  # The game, Steam, the mod folders and Documents/RIMU all live in the home
+  # folder. Steam libraries on other drives sit in /run/media, /media or /mnt.
+  - --filesystem=home
+  - --filesystem=/run/media
+  - --filesystem=/media
+  - --filesystem=/mnt
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+modules:
+  - name: rimu
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/rimu
+      - cp -r . /app/rimu
+      - install -Dm755 rimu-wrapper.sh /app/bin/rimu
+      - install -Dm644 com.rimworld.modupdater.desktop /app/share/applications/com.rimworld.modupdater.desktop
+      - install -Dm644 com.rimworld.modupdater.metainfo.xml /app/share/metainfo/com.rimworld.modupdater.metainfo.xml
+      - install -Dm644 icon.png /app/share/icons/hicolor/512x512/apps/com.rimworld.modupdater.png
+    sources:
+      - type: dir
+        path: ../release/linux-unpacked
+      - type: file
+        path: rimu-wrapper.sh
+      - type: file
+        path: com.rimworld.modupdater.desktop
+      - type: file
+        path: com.rimworld.modupdater.metainfo.xml
+      - type: file
+        path: ../build/icon.png
+        dest-filename: icon.png

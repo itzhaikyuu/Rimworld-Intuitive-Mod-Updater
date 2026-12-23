@@ -306,10 +306,12 @@ export const DownloadQueueDrawer: React.FC<DownloadQueueDrawerProps> = ({
                 {activeItem
                   ? t('queue.downloadingName', { name: activeItem.name })
                   : t('queue.waitingToStart')}
-                <span className="text-[var(--text-muted)] font-normal">
-                  {' '}
-                  {t('queue.batchCount', { count: batch.activeCount })}
-                </span>
+                {batch.activeCount > 1 && (
+                  <span className="text-[var(--text-muted)] font-normal">
+                    {' '}
+                    {t('queue.batchCount', { count: batch.activeCount })}
+                  </span>
+                )}
               </span>
               <span className="font-mono tabular-nums text-[var(--text-secondary)]">
                 {formatBytes(batch.downloadedBytes)} /{' '}

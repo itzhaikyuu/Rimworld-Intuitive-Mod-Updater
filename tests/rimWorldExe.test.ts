@@ -30,6 +30,15 @@ test('finds the executable in a 1.7 install', async () => {
   assert.equal(findRimWorldExe(dir), path.join(dir, 'RimWorld.exe'));
 });
 
+test('finds the native Linux executable on Linux and macOS', async () => {
+  const dir = await gameFolder('RimWorldLinux');
+  assert.equal(
+    findRimWorldExe(dir, 'linux'),
+    path.join(dir, 'RimWorldLinux')
+  );
+  assert.equal(findRimWorldExe(dir, 'win32'), '');
+});
+
 test('returns empty when the folder has no executable', async () => {
   const dir = await gameFolder();
   assert.equal(findRimWorldExe(dir), '');

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=RIMU
+Comment=RimWorld mod manager
+Exec=rimu %U
+Icon=com.rimworld.modupdater
+Terminal=false
+Type=Application
+Categories=Game;Utility;
+StartupWMClass=RIMU

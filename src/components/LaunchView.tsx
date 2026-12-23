@@ -6,6 +6,7 @@ import {
   toggleLaunchOption,
 } from '../utils/launchOptions';
 import { readLaunchPrefs, writeLaunchPrefs } from '../utils/launchPrefs';
+import { rimWorldExeFileName } from '../utils/platformInfo';
 import { desktopApi } from '../utils/desktopApi';
 import { useTranslation } from '../i18n';
 
@@ -274,7 +275,7 @@ export const LaunchView: React.FC<LaunchViewProps> = ({
             {t('launchView.commandPreview', 'Command preview')}
           </div>
           <code className="mt-1.5 block break-all font-mono text-[12px] text-[var(--text-secondary)]">
-            {canLaunch ? exePath : 'RimWorld.exe'}
+            {canLaunch ? exePath : rimWorldExeFileName()}
             {args.length > 0 ? ` ${args.join(' ')}` : ''}
           </code>
         </section>

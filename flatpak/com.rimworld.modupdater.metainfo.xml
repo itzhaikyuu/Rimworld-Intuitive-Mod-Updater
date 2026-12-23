@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.rimworld.modupdater</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <name>RIMU</name>
+  <summary>RimWorld mod manager</summary>
+  <description>
+    <p>
+      RIMU (RimWorld Intuitive Mod Updater) is a desktop mod manager for RimWorld.
+      It browses the Steam Workshop in-app, keeps the Mods folder and load order
+      up to date through SteamCMD, and runs separate instances side by side.
+    </p>
+  </description>
+  <launchable type="desktop-id">com.rimworld.modupdater.desktop</launchable>
+  <url type="homepage">https://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater</url>
+  <developer id="com.rimworld">
+    <name>itzHaikyuu</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="2.5.0" date="2026-12-23">
+      <description>
+        <p>Linux support (AppImage and Flatpak), Proton and Wine game runtime, one warm SteamCMD session, translation finder, replacements and modpack compare tools.</p>
+      </description>
+    </release>
+  </releases>
+</component>

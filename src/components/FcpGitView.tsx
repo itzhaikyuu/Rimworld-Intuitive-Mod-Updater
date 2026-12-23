@@ -270,13 +270,19 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
             disabled={
               Boolean(runningJob) ||
               isCheckingAny ||
-              updatesPendingCount === 0
+              gitInstalledCount === 0
             }
             onClick={() => handleStartGitAction('update-all')}
+            title={t(
+              'fcp.updateAllTitle',
+              'Fetch origin and update every installed Git repository to its latest commit'
+            )}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:bg-[var(--bg-surface-elevated)] disabled:text-[var(--text-muted)] disabled:border disabled:border-[var(--border-subtle)] disabled:opacity-60 disabled:cursor-not-allowed text-[12px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            {t('fcp.updateAll', { count: updatesPendingCount })}
+            {updatesPendingCount > 0
+              ? t('fcp.updateAll', { count: updatesPendingCount })
+              : t('fcp.updateAllPlain', 'Update All')}
           </button>
         </div>
       </div>
@@ -381,8 +387,7 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                 const isCheckingRepo = checkingSet.has(mod.name);
                 const hasRemoteUpdates =
                   typeof mod.behind === 'number' && mod.behind > 0;
-                const updateDisabled =
-                  Boolean(runningJob) || isCheckingRepo || !hasRemoteUpdates;
+                const updateDisabled = Boolean(runningJob) || isCheckingRepo;
 
                 return (
                   <div
@@ -512,7 +517,10 @@ export const FcpGitView: React.FC<FcpGitViewProps> = ({
                                 ? t('fcp.checkingRepoTitle')
                                 : hasRemoteUpdates
                                   ? t('fcp.pullCommits', { count: mod.behind })
-                                  : t('fcp.repoUpToDateTitle')
+                                  : t(
+                                      'fcp.updateLatestTitle',
+                                      'Fetch origin and update this repository to its latest commit'
+                                    )
                             }
                             onClick={() =>
                               handleStartGitAction('update', mod.name)

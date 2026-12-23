@@ -30,6 +30,8 @@ export interface LoadOrderViolation {
   packageId: string;
   name: string;
   detail: string;
+  /** For dependency findings: the dependency's package id. */
+  relatedPackageId?: string;
 }
 
 export interface LoadOrderCheckMod {
@@ -119,6 +121,7 @@ export function checkLoadOrder(input: LoadOrderCheckInput): LoadOrderViolation[]
           packageId: id,
           name: mod.name || mod.folder,
           detail: `Requires ${depId}, which is not installed.`,
+          relatedPackageId: depId,
         });
       } else if (!activeIds.has(depId)) {
         violations.push({
@@ -127,6 +130,7 @@ export function checkLoadOrder(input: LoadOrderCheckInput): LoadOrderViolation[]
           packageId: id,
           name: mod.name || mod.folder,
           detail: `Requires ${installed.name || depId} (${depId}), which is installed but switched off.`,
+          relatedPackageId: depId,
         });
       }
     }

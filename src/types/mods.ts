@@ -185,10 +185,20 @@ export interface AppConfig {
   /** packageId (lowercase) -> pinned version; pinned mods are never updated. */
   modVersionLocks?: Record<string, string>;
   hideOlderVersionWarnings?: boolean;
+  /** Hide the Installed Mods bar that reports errors from the last log. */
+  hideLogErrorBanner?: boolean;
   /** GitHub `owner/repo` of the shared modpack list, empty when unset. */
   sharedPacksRepo: string;
   /** Backups to keep per mod when old ones are cleaned; 0 keeps every one. */
   backupRetention?: number;
+  /** Linux only: 'native' runs the Linux game, 'proton'/'wine' the Windows game. */
+  linuxRuntime?: 'native' | 'proton' | 'wine';
+  /** Proton prefix folder; blank = auto-detect from the Steam libraries. */
+  linuxProtonPrefix?: string;
+  /** Wine prefix folder; blank = ~/.wine. */
+  linuxWinePrefix?: string;
+  /** Proton/Wine program; blank = find Proton in Steam, or use wine. */
+  linuxRuntimeCommand?: string;
 }
 
 export interface ConfigUpdatePatch {
@@ -218,8 +228,14 @@ export interface ConfigUpdatePatch {
   language?: 'en' | 'zh' | 'ru' | 'es' | 'de' | 'ja';
   modVersionLocks?: Record<string, string>;
   hideOlderVersionWarnings?: boolean;
+  hideLogErrorBanner?: boolean;
   /** GitHub `owner/repo` of the shared modpack list; empty clears it. */
   sharedPacksRepo?: string;
+  /** Linux only: how the game runs (native game, or Windows game via Proton/Wine). */
+  linuxRuntime?: 'native' | 'proton' | 'wine';
+  linuxProtonPrefix?: string;
+  linuxWinePrefix?: string;
+  linuxRuntimeCommand?: string;
 }
 
 export interface QueueLogEntry {
@@ -501,13 +517,6 @@ export interface StorageClearResult {
 export interface StoragePruneResult {
   removed: number;
   freedBytes: number;
-}
-
-export interface SteamCmdBatchRequestItem {
-  queueItemId: string;
-  workshopId: string;
-  /** Skip the download when this mod is already installed on disk. */
-  skipIfInstalled?: boolean;
 }
 
 export interface SteamCmdDownloadResult {

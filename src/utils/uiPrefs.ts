@@ -39,6 +39,8 @@ export interface UiPrefs {
   installedSplitView: boolean;
   /** Add downloads to the queue without starting them (off by default). */
   queueWithoutStarting: boolean;
+  /** Log banner totals the user closed with the X; a new log shows it again. */
+  dismissedLogBanner: string;
   /** Installed/Available sub-tab, remembered per collaboration project. */
   collabSubTabs: Record<string, FcpSubTab>;
   appearanceStyle: AppearanceStyle;
@@ -95,6 +97,7 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
   installedSortAsc: true,
   installedSplitView: false,
   queueWithoutStarting: false,
+  dismissedLogBanner: '',
   collabSubTabs: {},
   appearanceStyle: 'classic',
   appearanceCorners: 'soft',
@@ -196,6 +199,10 @@ export function sanitizeUiPrefs(raw: unknown): UiPrefs {
       DEFAULT_UI_PREFS.installedSplitView
     ),
     queueWithoutStarting: pickBool(record.queueWithoutStarting, false),
+    dismissedLogBanner:
+      typeof record.dismissedLogBanner === 'string'
+        ? record.dismissedLogBanner
+        : '',
     collabSubTabs: sanitizeCollabSubTabs(record.collabSubTabs),
     appearanceStyle: pick(
       record.appearanceStyle,

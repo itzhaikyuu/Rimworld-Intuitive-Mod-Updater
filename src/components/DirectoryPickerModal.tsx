@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUp, Check, Folder, Info, X } from 'lucide-react';
 import { desktopApi } from '../utils/desktopApi';
+import { rimWorldExeNames } from '../utils/platformInfo';
 import { useTranslation } from '../i18n';
 
 interface DirectoryEntry {
@@ -158,8 +159,7 @@ export const DirectoryPickerModal: React.FC<DirectoryPickerModalProps> = ({
             <div className="flex items-center gap-2 px-3 py-2 rounded bg-[var(--bg-selected)] border border-[var(--accent)]/40 text-[12px] text-[var(--text-primary)]">
               <Info className="w-4 h-4 text-[var(--accent)] shrink-0" />
               <span>
-                <strong className="font-semibold">RimWorld.exe</strong> or{' '}
-                <strong className="font-semibold">RimWorldWin64.exe</strong>{' '}
+                <strong className="font-semibold">{rimWorldExeNames()}</strong>{' '}
                 {t(
                   'directoryPicker.exeDetected',
                   'detected here. Selecting this folder will resolve to'

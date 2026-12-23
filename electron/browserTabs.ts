@@ -12,8 +12,10 @@ import {
 import { extractWorkshopIdFromUrl } from './workshop';
 import { steamLoadGate } from './steamLoadGate';
 import {
+  buildDownloadCollectionScript,
   buildRequiredDlcScript,
   buildWorkshopStatusScript,
+  DOWNLOAD_COLLECTION_CSS,
   INSTALL_STEAM_HIDE_CSS,
   REQUIRED_DLC_STATUS_CSS,
   SUBSCRIBE_CLICK_MESSAGE,
@@ -219,6 +221,9 @@ function wire(tabId: string, view: WebContentsView): void {
     contents
       .insertCSS(WORKSHOP_SUBSCRIBE_LABEL_CSS, { cssOrigin: 'user' })
       .catch(() => {});
+    contents
+      .insertCSS(DOWNLOAD_COLLECTION_CSS, { cssOrigin: 'user' })
+      .catch(() => {});
     send({ tabId, kind: 'ready' });
     // Reading the config, the game folder and ModsConfig.xml is a moment slower
     // than the page, so the DLC marks arrive once it is done rather than
@@ -237,6 +242,11 @@ function wire(tabId: string, view: WebContentsView): void {
     const pageUrl = contents.getURL();
     const pageItemId = pageUrl ? extractWorkshopIdFromUrl(pageUrl) : null;
     if (!pageItemId) return;
+    // A collection page gets RIMU's own Download collection button; the script
+    // checks for collection members, so an item page is left as it is.
+    contents
+      .executeJavaScript(buildDownloadCollectionScript(pageItemId))
+      .catch(() => {});
     const itemStatus = await workshopStatusProvider(pageItemId).catch(
       () => null
     );
@@ -264,7 +274,11 @@ function wire(tabId: string, view: WebContentsView): void {
     const message = (event as unknown as { message?: string }).message ?? '';
     if (!message.includes(SUBSCRIBE_CLICK_MESSAGE)) return;
     const url = contents.getURL();
-    const workshopId = url ? extractWorkshopIdFromUrl(url) : null;
+    // A clicked member control names its own item; without one (the item page,
+    // or RIMU's own Download collection button) the page URL's id is used.
+    const idMatch = message.match(/RIMU_SUBSCRIBE_CLICK:(\d{5,12})/);
+    const workshopId =
+      idMatch?.[1] || (url ? extractWorkshopIdFromUrl(url) : null);
     if (workshopId) send({ tabId, kind: 'subscribe', workshopId, url });
   });
 

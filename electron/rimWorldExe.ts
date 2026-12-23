@@ -12,6 +12,12 @@ export const RIMWORLD_EXE_NAMES = [
   'RimWorldWin.exe',
 ];
 
+/** The native Linux build ships a single launcher named `RimWorldLinux`. */
+export const RIMWORLD_LINUX_EXE_NAMES = [
+  'RimWorldLinux',
+  'RimWorldLinux.x86_64',
+];
+
 const EXE_NAMES_LOWER = new Set(
   RIMWORLD_EXE_NAMES.map((name) => name.toLowerCase())
 );
@@ -20,11 +26,30 @@ export function isRimWorldExeName(name: string): boolean {
   return EXE_NAMES_LOWER.has(name.trim().toLowerCase());
 }
 
-/** The executable inside a game folder, or '' when neither name is there. */
-export function findRimWorldExe(dir: string): string {
+/** True for the native Linux launcher name. */
+export function isRimWorldLinuxExeName(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return RIMWORLD_LINUX_EXE_NAMES.some((entry) => entry.toLowerCase() === lower);
+}
+
+/**
+ * The executable inside a game folder, or '' when none is there.
+ *
+ * On Linux and macOS the native launcher counts as well, so choosing the game
+ * folder works the same on every platform. Pass a platform to keep a test
+ * independent of the machine it runs on.
+ */
+export function findRimWorldExe(
+  dir: string,
+  platform: NodeJS.Platform = process.platform
+): string {
   if (!dir) return '';
+  const names =
+    platform === 'win32'
+      ? RIMWORLD_EXE_NAMES
+      : [...RIMWORLD_EXE_NAMES, ...RIMWORLD_LINUX_EXE_NAMES];
   return (
-    RIMWORLD_EXE_NAMES.map((name) => path.join(dir, name)).find((candidate) => {
+    names.map((name) => path.join(dir, name)).find((candidate) => {
       try {
         return fs.statSync(candidate).isFile();
       } catch {

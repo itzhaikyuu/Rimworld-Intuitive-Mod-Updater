@@ -9,6 +9,12 @@
  * Kept free of Electron imports so the format can be tested with plain Node.
  */
 
+import {
+  compareModpacks as comparePacks,
+  mergeModpacks as mergePacks,
+  normalizeModpackSettings,
+} from '../src/utils/modpackCompare';
+
 export const MODPACK_SCHEMA = 'rimu.modpack/1';
 export const MODPACK_EXTENSION = '.rimu-modpack';
 
@@ -19,6 +25,10 @@ const MAX_DESCRIPTION = 8000;
 const MAX_VERSION = 32;
 /** A picture travels inside the document, so it stays small. */
 const MAX_THUMBNAIL = 300_000;
+/** Mod settings travel as small XML files, capped so a pack stays a list. */
+const MAX_SETTINGS_FILES = 300;
+const MAX_SETTING_BYTES = 512_000;
+const MAX_SETTINGS_TOTAL = 4_000_000;
 
 const PACKAGE_ID_PATTERN = /^[a-z0-9._-]+$/i;
 const WORKSHOP_ID_PATTERN = /^\d{5,12}$/;
@@ -28,6 +38,12 @@ export interface ModpackMod {
   workshopId: string;
   packageId: string;
   name: string;
+}
+
+/** One mod's settings XML (`Config/<name>.xml`) carried inside the pack. */
+export interface ModpackSetting {
+  name: string;
+  content: string;
 }
 
 export interface Modpack {
@@ -47,6 +63,8 @@ export interface Modpack {
   updatedAt: string;
   /** Small `data:image/...` picture the author chose; absent when none. */
   thumbnail?: string;
+  /** Mod settings XML files the author chose to carry with the list. */
+  settings?: ModpackSetting[];
 }
 
 export interface BuildModpackInput {
@@ -59,6 +77,8 @@ export interface BuildModpackInput {
   loadOrder: string[];
   /** `data:image/...` URL; dropped when it is not one. */
   thumbnail?: string;
+  /** Mod settings XML files to carry with the list. */
+  settings?: ModpackSetting[];
   now?: Date;
 }
 
@@ -114,6 +134,7 @@ export function buildModpack(input: BuildModpackInput): Modpack {
 
   const name = input.name.trim().slice(0, MAX_NAME) || 'Modpack';
   const thumbnail = dataUrlOrEmpty(input.thumbnail);
+  const settings = normalizeSettings(input.settings);
   return {
     schema: MODPACK_SCHEMA,
     id: name
@@ -129,9 +150,18 @@ export function buildModpack(input: BuildModpackInput): Modpack {
     mods,
     loadOrder: normalizeLoadOrder(input.loadOrder),
     ...(thumbnail ? { thumbnail } : {}),
+    ...(settings.length > 0 ? { settings } : {}),
     createdAt: stamp,
     updatedAt: stamp,
   };
+}
+
+/**
+ * Keeps only plain XML settings files with bounded size. A name with a path
+ * separator is refused so a pack can never write outside the Config folder.
+ */
+export function normalizeSettings(input: unknown): ModpackSetting[] {
+  return normalizeModpackSettings(input);
 }
 
 export function serializeModpack(pack: Modpack): string {
@@ -222,7 +252,22 @@ export function parseModpack(text: string): Modpack {
     ...(dataUrlOrEmpty(doc.thumbnail)
       ? { thumbnail: dataUrlOrEmpty(doc.thumbnail) }
       : {}),
+    ...(normalizeSettings(doc.settings).length > 0
+      ? { settings: normalizeSettings(doc.settings) }
+      : {}),
   };
+}
+
+export type ModpackComparison = import('../src/utils/modpackCompare').ModpackComparison;
+
+/** Compares two packs by package id. Read-only. */
+export function compareModpacks(base: Modpack, other: Modpack): ModpackComparison {
+  return comparePacks(base, other);
+}
+
+/** Merges two packs, keeping the base's identity and order. */
+export function mergeModpacks(base: Modpack, other: Modpack): Modpack {
+  return mergePacks(base, other);
 }
 
 /**

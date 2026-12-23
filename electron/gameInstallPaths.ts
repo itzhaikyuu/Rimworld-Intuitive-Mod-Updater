@@ -77,7 +77,7 @@ async function gogInstallLocations(): Promise<string[]> {
     .filter(Boolean);
 }
 
-let cached: string[] | null = null;
+const cachedByPlatform = new Map<string, string[]>();
 
 /** Non-Steam install candidates for this machine. Cached for the session. */
 export async function getNonSteamRimWorldCandidates(
@@ -85,13 +85,8 @@ export async function getNonSteamRimWorldCandidates(
   env: NodeJS.ProcessEnv = process.env,
   home: string = os.homedir()
 ): Promise<string[]> {
-  if (platform !== 'win32') return [];
+  const cached = cachedByPlatform.get(platform);
   if (cached) return cached;
-
-  const [steam, gog] = await Promise.all([
-    steamUninstallLocations(),
-    gogInstallLocations(),
-  ]);
 
   const candidates: string[] = [];
   const push = (candidate: string) => {
@@ -99,6 +94,25 @@ export async function getNonSteamRimWorldCandidates(
     const normalized = path.normalize(candidate);
     if (!candidates.includes(normalized)) candidates.push(normalized);
   };
+
+  if (platform === 'darwin') {
+    cachedByPlatform.set(platform, candidates);
+    return candidates;
+  }
+  if (platform !== 'win32') {
+    // Linux: GOG's default install folder, plus the usual /opt locations.
+    push(path.join(home, 'GOG Games', 'RimWorld'));
+    push('/opt/RimWorld');
+    push('/opt/gog-games/RimWorld');
+    push('/usr/local/games/RimWorld');
+    cachedByPlatform.set(platform, candidates);
+    return candidates;
+  }
+
+  const [steam, gog] = await Promise.all([
+    steamUninstallLocations(),
+    gogInstallLocations(),
+  ]);
 
   [...steam, ...gog].forEach(push);
 
@@ -109,6 +123,6 @@ export async function getNonSteamRimWorldCandidates(
   push(path.join(`${env.SystemDrive || 'C:'}${path.sep}`, 'GOG Games', 'RimWorld'));
   push(path.join(home, 'GOG Games', 'RimWorld'));
 
-  cached = candidates;
+  cachedByPlatform.set(platform, candidates);
   return candidates;
 }

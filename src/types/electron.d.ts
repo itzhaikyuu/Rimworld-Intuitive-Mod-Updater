@@ -107,12 +107,15 @@ export interface ModpackSummary {
   loadOrder: string[];
   createdAt: string;
   updatedAt: string;
+  /** Mod settings XML files carried inside the pack. */
+  settings?: { name: string; content: string }[];
 }
 
 export interface ModpackExportResult {
   ok: boolean;
   path?: string;
   mods?: number;
+  settings?: number;
   canceled?: boolean;
   error?: string;
 }
@@ -156,6 +159,8 @@ export interface ModpackInstallResult {
   copied?: number;
   /** Copies held back because they are too old for the pack's game line. */
   outOfDate?: ModpackOutOfDateMod[];
+  /** Mod settings XML files written into the new instance. */
+  settings?: number;
   failed?: { name: string; error: string }[];
   cancelled?: boolean;
   warning?: string;
@@ -320,10 +325,48 @@ export interface LoadOrderViolationRow {
   packageId: string;
   name: string;
   detail: string;
+  /** For dependency findings: the dependency's package id. */
+  relatedPackageId?: string;
+}
+
+/** One installed mod that the community replacement list marks as replaced. */
+export interface ReplacementSuggestionRow {
+  installedFolder: string;
+  installedName: string;
+  installedPackageId: string;
+  installedWorkshopId: string;
+  enabled: boolean;
+  replacementName: string;
+  replacementAuthor: string;
+  replacementPackageId: string;
+  replacementWorkshopId: string;
+  replacementVersions: string[];
+  /** The replacement's folder is already in the Mods folder. */
+  alreadyInstalled: boolean;
+}
+
+/** One installed mod's translation folders for the chosen language. */
+export interface TranslationCoverageRow {
+  folder: string;
+  name: string;
+  packageId: string;
+  enabled: boolean;
+  /** Language folders the mod ships, e.g. `English`, `Russian`. */
+  languages: string[];
+  hasLanguage: boolean;
+}
+
+export interface TranslationCoverage {
+  language: string;
+  total: number;
+  translated: number;
+  rows: TranslationCoverageRow[];
 }
 
 export interface ElectronAPI {
   isElectron: boolean;
+  /** `process.platform` of the desktop app, used for OS-specific path text. */
+  platform?: 'win32' | 'darwin' | 'linux' | string;
   getConfig: () => Promise<AppConfig>;
   saveConfig: (patch: ConfigUpdatePatch) => Promise<AppConfig & {
     autoResolvedFromExe?: boolean;
@@ -553,12 +596,6 @@ export interface ElectronAPI {
     targetFolder?: string;
     backupUpdatedMods?: boolean;
   }) => Promise<SteamCmdDownloadResult>;
-  /** One SteamCMD run for a group of items: one login for the whole batch. */
-  downloadWorkshopBatch: (params: {
-    items: SteamCmdBatchRequestItem[];
-    targetFolder?: string;
-    backupUpdatedMods?: boolean;
-  }) => Promise<SteamCmdDownloadResult[]>;
   onSteamCmdDownloadProgress: (
     cb: (event: SteamCmdDownloadProgressEvent) => void
   ) => () => void;
@@ -740,6 +777,9 @@ export interface ElectronAPI {
     packageIds: string[]
   ) => Promise<{ applied: string[]; skipped: string[] }>;
   checkLoadOrder: () => Promise<LoadOrderViolationRow[]>;
+  isGameRunning: () => Promise<{ running: boolean }>;
+  findReplacements: () => Promise<ReplacementSuggestionRow[]>;
+  getTranslationCoverage: (language: string) => Promise<TranslationCoverage>;
   quarantineOrphanConfigs: (input: {
     configDir: string;
     files: string[];
@@ -762,6 +802,7 @@ export interface ElectronAPI {
   getLegacyMigrationInfo: () => Promise<{
     migratedFolders: number;
     repairedPaths: number;
+    importedWindowsPaths?: number;
   }>;
   detectSorterImport: () => Promise<SorterImportDetection>;
   countModsInFolder: (
@@ -796,6 +837,13 @@ export interface ElectronAPI {
   exportInstanceModpack: (instanceId: string) => Promise<ModpackExportResult>;
   /** Opens a modpack file and reads it without installing anything yet. */
   pickModpackFile: () => Promise<ModpackPreview>;
+  /** Saves a merged modpack built from two files in the compare dialog. */
+  saveMergedModpack: (pack: unknown) => Promise<{
+    ok: boolean;
+    path?: string;
+    canceled?: boolean;
+    error?: string;
+  }>;
   /** The published shared list; reads the configured registry repository. */
   listSharedModpacks: () => Promise<{
     ok: boolean;

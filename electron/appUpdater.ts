@@ -1,7 +1,12 @@
 import { app, BrowserWindow } from 'electron';
 import { spawn } from 'node:child_process';
 import { getInstallerArgs } from './installerArgs';
-import { pickReleaseAsset, type InstallKind } from './releaseAssets';
+import {
+  pickLinuxReleaseAsset,
+  pickReleaseAsset,
+  type InstallKind,
+} from './releaseAssets';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -70,6 +75,12 @@ function installKind(): InstallKind {
   return isPortableBuild() ? 'portable' : 'setup';
 }
 
+/** Running inside a Flatpak sandbox: the host package manager owns updates. */
+function isFlatpakBuild(): boolean {
+  if (process.env.FLATPAK_ID) return true;
+  return process.platform === 'linux' && fs.existsSync('/.flatpak-info');
+}
+
 async function fetchLatestRelease(): Promise<GithubReleaseJson | null> {
   try {
     const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
@@ -119,7 +130,10 @@ export async function checkAppUpdate(): Promise<AppUpdateCheckResult> {
   const latestVersion = (json.tag_name || json.name || '').trim();
   if (!latestVersion) return fallback;
 
-  const asset = pickReleaseAsset(json.assets ?? [], installKind());
+  const asset =
+    process.platform === 'linux'
+      ? pickLinuxReleaseAsset(json.assets ?? [])
+      : pickReleaseAsset(json.assets ?? [], installKind());
 
   return {
     updateAvailable: isNewerVersion(latestVersion, currentVersion),
@@ -281,6 +295,95 @@ async function launchPortableReplace(newExePath: string): Promise<boolean> {
   return true;
 }
 
+/**
+ * Linux self-update for an AppImage: download the new image, then swap it in
+ * once this process has exited. A Flatpak or an unpacked install cannot be
+ * replaced this way and gets a clear message instead.
+ */
+async function downloadAndInstallLinuxAppImage(
+  downloadUrl: string
+): Promise<{ ok: boolean; error?: string }> {
+  const release = await fetchLatestRelease();
+  const asset = pickLinuxReleaseAsset(release?.assets ?? []);
+  if (!asset?.browser_download_url || asset.browser_download_url !== downloadUrl) {
+    return {
+      ok: false,
+      error:
+        'The download URL does not match the latest release AppImage; refusing to run it.',
+    };
+  }
+  const target = (process.env.APPIMAGE || '').trim();
+  if (!target) {
+    return {
+      ok: false,
+      error:
+        'This copy of RIMU is not an AppImage, so it cannot update itself. Download the new AppImage from the release page.',
+    };
+  }
+
+  const res = await fetch(downloadUrl, {
+    headers: { 'User-Agent': 'RIMU-App-Updater' },
+    signal: AbortSignal.timeout(180000),
+  });
+  if (!res.ok) return { ok: false, error: `Download failed (${res.status})` };
+
+  const totalBytes = Number(res.headers.get('content-length') ?? '') || 0;
+  const chunks: Buffer[] = [];
+  let receivedBytes = 0;
+  if (res.body) {
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      receivedBytes += value.byteLength;
+      if (receivedBytes > MAX_UPDATE_BYTES) {
+        return { ok: false, error: 'Update download exceeded the size limit; aborted.' };
+      }
+      chunks.push(Buffer.from(value));
+      sendUpdateProgress({
+        phase: 'download',
+        percent:
+          totalBytes > 0
+            ? Math.min(99, Math.round((receivedBytes / totalBytes) * 100))
+            : 0,
+        receivedBytes,
+        totalBytes: totalBytes || undefined,
+      });
+    }
+  }
+
+  const updateDir = path.join(app.getPath('temp'), 'rimu-update');
+  await fsp.mkdir(updateDir, { recursive: true });
+  const downloadedPath = path.join(updateDir, 'RIMU-Update.AppImage');
+  await fsp.rm(downloadedPath, { force: true });
+  await fsp.writeFile(downloadedPath, Buffer.concat(chunks));
+  await fsp.chmod(downloadedPath, 0o755).catch(() => {});
+
+  const scriptPath = path.join(updateDir, 'rimu-appimage-update.sh');
+  const pid = process.pid;
+  const script = [
+    '#!/bin/sh',
+    `pid=${pid}`,
+    'while kill -0 "$pid" 2>/dev/null; do sleep 0.5; done',
+    `cp "${downloadedPath.replace(/"/g, '\\"')}" "${target.replace(/"/g, '\\"')}" || exit 1`,
+    `chmod +x "${target.replace(/"/g, '\\"')}"`,
+    `rm -f "${downloadedPath.replace(/"/g, '\\"')}" "$0"`,
+    `"${target.replace(/"/g, '\\"')}" >/dev/null 2>&1 &`,
+  ].join('\n');
+  await fsp.writeFile(scriptPath, script, 'utf-8');
+  await fsp.chmod(scriptPath, 0o755).catch(() => {});
+
+  sendUpdateProgress({ phase: 'launch', percent: 100 });
+  const child = spawn('/bin/sh', [scriptPath], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+  setTimeout(() => app.quit(), 500);
+  return { ok: true };
+}
+
 export async function downloadAndInstallAppUpdate(
   downloadUrl: string
 ): Promise<{ ok: boolean; error?: string }> {
@@ -291,6 +394,17 @@ export async function downloadAndInstallAppUpdate(
         error:
           'Refusing to install an update from an untrusted URL (only HTTPS GitHub release assets are allowed).',
       };
+    }
+    if (isFlatpakBuild()) {
+      return {
+        ok: false,
+        error:
+          'RIMU is installed as a Flatpak. Update it with `flatpak update` or from your software center.',
+      };
+    }
+
+    if (process.platform === 'linux') {
+      return downloadAndInstallLinuxAppImage(downloadUrl);
     }
 
     const latestYml = await fetchLatestYml();

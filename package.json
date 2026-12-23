@@ -1,8 +1,9 @@
 {
   "name": "rimu",
   "private": true,
-  "version": "2.4.5",
+  "version": "2.5.0",
   "description": "Desktop mod manager for RimWorld: browse the Steam Workshop in-app, keep Mods folders and load orders current through SteamCMD, and run separate instances side by side.",
+  "desktopName": "com.rimworld.modupdater.desktop",
   "author": "itzHaikyuu (https://github.com/itzhaikyuu)",
   "license": "AGPL-3.0-only",
   "homepage": "https://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater#readme",
@@ -34,6 +35,8 @@
     "build": "vite build && node scripts/build-electron.mjs",
     "dist": "npm run build && electron-builder --win",
     "dist:win": "npm run build && electron-builder --win",
+    "dist:linux": "npm run build && electron-builder --linux --publish never",
+    "flatpak": "bash scripts/build-flatpak.sh",
     "release:win": "tsx scripts/release.ts",
     "release:minor": "tsx scripts/release.ts --bump minor",
     "release:major": "tsx scripts/release.ts --bump major",
@@ -89,6 +92,32 @@
     },
     "portable": {
       "artifactName": "RIMU Portable.${ext}"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "executableName": "rimu",
+      "category": "Game",
+      "synopsis": "RimWorld mod manager",
+      "description": "Desktop mod manager for RimWorld: browse the Steam Workshop in-app, keep Mods folders and load orders current through SteamCMD, and run separate instances side by side.",
+      "desktop": {
+        "entry": {
+          "Name": "RIMU",
+          "Comment": "RimWorld mod manager",
+          "Categories": "Game;Utility;",
+          "StartupWMClass": "RIMU",
+          "Terminal": "false"
+        }
+      },
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "RIMU-${version}-x86_64.${ext}",
+      "syncDesktopName": true
     }
   },
   "dependencies": {

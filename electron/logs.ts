@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { getActiveGameDataDir } from './linuxRuntime';
 
 /**
  * Reads RimWorld's own Player.log for the log viewer.
@@ -45,13 +46,8 @@ function playerLogBase(): string {
       'RimWorld by Ludeon Studios'
     );
   }
-  return path.join(
-    home,
-    '.config',
-    'unity3d',
-    'Ludeon Studios',
-    'RimWorld by Ludeon Studios'
-  );
+  // Follows Proton/Wine: the Windows game keeps its log in the prefix.
+  return getActiveGameDataDir('linux', home);
 }
 
 /** RimWorld 1.6+ writes `Logs/Player.log`; older builds wrote it next to Config. */

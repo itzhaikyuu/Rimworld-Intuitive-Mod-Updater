@@ -35,6 +35,8 @@ import type {
   ModpackPreview,
   SorterDeleteResult,
   SorterImportResult,
+  ReplacementSuggestionRow,
+  TranslationCoverage,
   UnusedModsRemoval,
   UnusedModsScan,
 } from '../types/electron';
@@ -821,6 +823,32 @@ export const desktopApi = {
     return window.electronAPI.checkLoadOrder();
   },
 
+  async findReplacements(): Promise<ReplacementSuggestionRow[]> {
+    if (!window.electronAPI?.findReplacements) return [];
+    return window.electronAPI.findReplacements();
+  },
+
+  /** True while RimWorld is open; false when the check is unavailable. */
+  async isGameRunning(): Promise<boolean> {
+    try {
+      const result = await window.electronAPI?.isGameRunning?.();
+      return Boolean(result?.running);
+    } catch {
+      return false;
+    }
+  },
+
+  async getTranslationCoverage(language: string): Promise<TranslationCoverage> {
+    const empty: TranslationCoverage = {
+      language,
+      total: 0,
+      translated: 0,
+      rows: [],
+    };
+    if (!window.electronAPI?.getTranslationCoverage) return empty;
+    return window.electronAPI.getTranslationCoverage(language);
+  },
+
   async quarantineOrphanConfigs(input: { configDir: string; files: string[] }) {
     if (!window.electronAPI) {
       return { moved: [], error: 'Moving settings files requires desktop mode.' };
@@ -942,11 +970,12 @@ export const desktopApi = {
   async getLegacyMigrationInfo(): Promise<{
     migratedFolders: number;
     repairedPaths: number;
+    importedWindowsPaths?: number;
   }> {
     if (window.electronAPI?.getLegacyMigrationInfo) {
       return window.electronAPI.getLegacyMigrationInfo();
     }
-    return { migratedFolders: 0, repairedPaths: 0 };
+    return { migratedFolders: 0, repairedPaths: 0, importedWindowsPaths: 0 };
   },
 
   /** RimSort/RimPy setups that could be copied into a RIMU instance. */
@@ -1055,6 +1084,19 @@ export const desktopApi = {
       return { ok: false, error: 'Only the desktop app can import modpacks.' };
     }
     return window.electronAPI.pickModpackFile();
+  },
+
+  /** Saves a merged modpack built in the compare dialog. */
+  async saveMergedModpack(pack: unknown): Promise<{
+    ok: boolean;
+    path?: string;
+    canceled?: boolean;
+    error?: string;
+  }> {
+    if (!window.electronAPI?.saveMergedModpack) {
+      return { ok: false, error: 'Only the desktop app can save modpacks.' };
+    }
+    return window.electronAPI.saveMergedModpack(pack);
   },
 
   /** The shared list published by the configured registry repository. */

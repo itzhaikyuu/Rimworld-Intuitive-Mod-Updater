@@ -364,6 +364,67 @@ export async function checkCollabUpdates(
   return { results };
 }
 
+/**
+ * Brings one repository to the latest commit on its origin branch.
+ *
+ * `git pull` stops when the working tree has local edits, when the local branch
+ * is ahead of or diverged from origin (a local commit), or when the branch has
+ * no upstream set. A mod updater should replace the installed files with the
+ * upstream ones, so this fetches and resets hard to origin/<branch> instead.
+ * Untracked files stay where they are.
+ */
+async function updateGitRepo(
+  target: string,
+  spawnAndStream: (commandArgs: string[], cwd: string) => Promise<number>,
+  sendLog: (line: string) => void
+): Promise<number> {
+  const fetchCode = await spawnAndStream(['fetch', 'origin', '--prune'], target);
+  if (fetchCode !== 0) return fetchCode;
+
+  let branch = '';
+  try {
+    branch = (
+      await runGit(target, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    ).stdout.trim();
+  } catch {
+    branch = '';
+  }
+  if (!branch || branch === 'HEAD') {
+    // Detached HEAD: fall back to the branch origin points at.
+    try {
+      const { stdout } = await runGit(target, [
+        'symbolic-ref',
+        '--short',
+        'refs/remotes/origin/HEAD',
+      ]);
+      branch = stdout.trim().replace(/^origin\//, '');
+    } catch {
+      branch = '';
+    }
+  }
+  if (!branch || !/^[A-Za-z0-9._/-]+$/.test(branch) || branch.startsWith('-')) {
+    sendLog('Could not find the origin branch to update from.');
+    return 1;
+  }
+
+  const resetCode = await spawnAndStream(
+    ['reset', '--hard', `origin/${branch}`],
+    target
+  );
+  if (resetCode !== 0) return resetCode;
+  const submoduleCode = await spawnAndStream(
+    ['submodule', 'update', '--init', '--recursive'],
+    target
+  );
+  if (submoduleCode !== 0) {
+    sendLog(
+      'The repository was updated, but a submodule could not be updated.'
+    );
+    return submoduleCode;
+  }
+  return 0;
+}
+
 export async function runCollabGitAction(
   spec: CollabProjectSpec,
   action: 'install' | 'update' | 'update-all' | 'migrate',
@@ -491,12 +552,12 @@ export async function runCollabGitAction(
         sendDone(false, 'Not a Git repository');
         return;
       }
-      const code = await spawnAndStream(['pull', '--progress'], target);
+      const code = await updateGitRepo(target, spawnAndStream, sendLog);
       sendDone(
         code === 0,
         code === 0
           ? `Updated ${repoName}`
-          : `git pull exited with code ${code}`
+          : `git update exited with code ${code}`
       );
       return;
     }
@@ -524,7 +585,7 @@ export async function runCollabGitAction(
       for (const name of gitRepos) {
         sendLog(`--- Updating ${name} ---`);
         const target = path.join(modsFolderPath, name);
-        const code = await spawnAndStream(['pull', '--progress'], target);
+        const code = await updateGitRepo(target, spawnAndStream, sendLog);
         if (code !== 0) failures += 1;
       }
       sendDone(

@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import { getRimWorldGameCandidates } from './steamPaths';
 import { resolveInstanceBackend, type InstanceBackend } from './instanceBackend';
 import { findRimWorldExe } from './rimWorldExe';
+import { getActiveGameDataDir } from './linuxRuntime';
+import { detectInstalledGameVersionSync } from './gameVersion';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -83,6 +85,11 @@ export interface ProvisionInstanceResult {
 
 const DEFAULT_RIMWORLD_VERSION = '1.5.4297';
 
+/** The real version the game has installed, never a guessed older line. */
+function fallbackGameVersion(): string {
+  return detectInstalledGameVersionSync() || DEFAULT_RIMWORLD_VERSION;
+}
+
 const KNOWN_EXPANSION_IDS = new Set([
   'ludeon.rimworld.royalty',
   'ludeon.rimworld.ideology',
@@ -152,7 +159,7 @@ export async function detectRimWorldPaths(hints?: {
   gameCandidates.push(...getStandardRimWorldGameCandidates());
 
   let gameFolder = '';
-  let version = DEFAULT_RIMWORLD_VERSION;
+  let version = fallbackGameVersion();
 
   for (const candidate of gameCandidates) {
     if (!candidate) continue;
@@ -162,7 +169,7 @@ export async function detectRimWorldPaths(hints?: {
         gameFolder = candidate;
         const rawVer = (await fsp.readFile(versionFile, 'utf-8')).trim();
         if (rawVer) {
-          version = rawVer.split(/\r?\n/)[0].trim() || DEFAULT_RIMWORLD_VERSION;
+          version = rawVer.split(/\r?\n/)[0].trim() || fallbackGameVersion();
         }
         break;
       }
@@ -197,7 +204,7 @@ export function buildModsConfigXml(params: {
   packageIds: string[];
   knownExpansions?: string[];
 }): string {
-  const version = params.version.trim() || DEFAULT_RIMWORLD_VERSION;
+  const version = params.version.trim() || fallbackGameVersion();
   const seen = new Set<string>(['ludeon.rimworld']);
   const activeMods: string[] = ['ludeon.rimworld'];
 
@@ -667,13 +674,8 @@ export function getDefaultRimWorldSaveDataDir(
   if (platform === 'darwin') {
     return path.join(os.homedir(), 'Library', 'Application Support', 'RimWorld');
   }
-  return path.join(
-    os.homedir(),
-    '.config',
-    'unity3d',
-    'Ludeon Studios',
-    'RimWorld by Ludeon Studios'
-  );
+  // Follows Proton/Wine: the Windows game keeps Saves in its prefix.
+  return getActiveGameDataDir('linux', os.homedir());
 }
 
 /** Description written by `migrateSingleInstallToInstance`; used to find past migrations. */

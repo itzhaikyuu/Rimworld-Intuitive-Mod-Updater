@@ -124,12 +124,23 @@ export function mergeStoredConfig(
       'hideOlderVersionWarnings',
       defaults.hideOlderVersionWarnings ?? false
     ),
+    hideLogErrorBanner: boolean(
+      'hideLogErrorBanner',
+      defaults.hideLogErrorBanner ?? false
+    ),
     // A usable slug or the built-in list: an invalid entry would only fail on
     // every read, so it falls back rather than breaking Shared modpacks.
     sharedPacksRepo:
       normalizeRepoSlug(readTrimmedString(source, 'sharedPacksRepo')) ??
       normalizeRepoSlug(defaults.sharedPacksRepo) ??
       DEFAULT_REGISTRY_REPO,
-
+    // Linux runtime settings; other platforms ignore them.
+    linuxRuntime:
+      source.linuxRuntime === 'proton' || source.linuxRuntime === 'wine'
+        ? source.linuxRuntime
+        : 'native',
+    linuxProtonPrefix: readTrimmedString(source, 'linuxProtonPrefix') ?? '',
+    linuxWinePrefix: readTrimmedString(source, 'linuxWinePrefix') ?? '',
+    linuxRuntimeCommand: readTrimmedString(source, 'linuxRuntimeCommand') ?? '',
   };
 }

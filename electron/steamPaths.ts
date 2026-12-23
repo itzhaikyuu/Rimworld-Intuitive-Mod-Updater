@@ -26,10 +26,12 @@ export function getSteamRootCandidates(
   };
 
   if (platform === 'win32') {
-    push(env['ProgramFiles(x86)'] && path.join(env['ProgramFiles(x86)'], 'Steam'));
-    push(env.ProgramFiles && path.join(env.ProgramFiles, 'Steam'));
+    // path.join would use this machine's separator; Windows paths keep `\`.
+    const winJoin = path.win32.join;
+    push(env['ProgramFiles(x86)'] && winJoin(env['ProgramFiles(x86)'], 'Steam'));
+    push(env.ProgramFiles && winJoin(env.ProgramFiles, 'Steam'));
     push(
-      env.ProgramW6432 && path.join(env.ProgramW6432, 'Steam')
+      env.ProgramW6432 && winJoin(env.ProgramW6432, 'Steam')
     );
   } else if (platform === 'darwin') {
     push(path.join(home, 'Library', 'Application Support', 'Steam'));
@@ -37,6 +39,32 @@ export function getSteamRootCandidates(
     push(path.join(home, '.local', 'share', 'Steam'));
     push(path.join(home, '.steam', 'steam'));
     push(path.join(home, '.steam', 'root'));
+    // Steam installed as a Flatpak (the usual Linux desktop package).
+    push(
+      path.join(
+        home,
+        '.var',
+        'app',
+        'com.valvesoftware.Steam',
+        '.local',
+        'share',
+        'Steam'
+      )
+    );
+    push(
+      path.join(
+        home,
+        '.var',
+        'app',
+        'com.valvesoftware.Steam',
+        '.steam',
+        'steam'
+      )
+    );
+    // Steam from the Snap store.
+    push(
+      path.join(home, 'snap', 'steam', 'common', '.local', 'share', 'Steam')
+    );
   }
   return roots;
 }

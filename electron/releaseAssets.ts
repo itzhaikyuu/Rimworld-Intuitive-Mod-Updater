@@ -39,3 +39,18 @@ export function pickReleaseAsset(
     null
   );
 }
+
+/**
+ * The Linux release asset is the AppImage. `.zsync` side files are skipped:
+ * they describe an AppImage, they are not one.
+ */
+export function pickLinuxReleaseAsset(assets: ReleaseAsset[]): ReleaseAsset | null {
+  const images = assets.filter(
+    (asset) =>
+      asset.browser_download_url &&
+      /\.appimage$/i.test(asset.name ?? '')
+  );
+  return (
+    images.find((asset) => /rimu/i.test(asset.name ?? '')) ?? images[0] ?? null
+  );
+}

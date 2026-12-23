@@ -36,6 +36,39 @@ export const SUBSCRIBE_HOOK_SOURCE = `(() => {
     if (ticks >= 20) clearInterval(timer);
   }, 500);
 
+  // Which item the click is for: Steam's collection page puts one Subscribe
+  // control on every member, so the page URL alone would name the collection
+  // and queue all of it. The control's own item id wins when it has one.
+  const itemIdFor = (control, target) => {
+    for (const el of [control, target]) {
+      if (!el || !el.closest) continue;
+      const withClick =
+        el.getAttribute && el.getAttribute('onclick')
+          ? el
+          : el.closest('[onclick]');
+      if (withClick) {
+        const onclick = withClick.getAttribute('onclick') || '';
+        const match = onclick.match(/SubscribeItem\\s*\\(\\s*['"]?(\\d{5,12})/);
+        if (match) return match[1];
+      }
+      const own =
+        (el.getAttribute &&
+          (el.getAttribute('data-publishedfileid') || el.getAttribute('data-id'))) ||
+        '';
+      if (/^\\d{5,12}$/.test(own)) return own;
+    }
+    const block =
+      (control.closest &&
+        control.closest('.collectionItem, .collectionItemDetails')) ||
+      (target.closest &&
+        target.closest('.collectionItem, .collectionItemDetails'));
+    if (!block) return '';
+    const link = block.querySelector('a[href*="?id="]');
+    const href = link ? link.getAttribute('href') || '' : '';
+    const match = href.match(/[?&]id=(\\d{5,12})/);
+    return match ? match[1] : '';
+  };
+
   document.addEventListener('click', (event) => {
     const target = event.target;
     if (!target || !target.closest) return;
@@ -54,7 +87,8 @@ export const SUBSCRIBE_HOOK_SOURCE = `(() => {
     if (!wrapped && !isSubscribeHref && !isSubscribeLabel) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    console.log('${SUBSCRIBE_CLICK_MESSAGE}');
+    const itemId = itemIdFor(control, target);
+    console.log('${SUBSCRIBE_CLICK_MESSAGE}' + (itemId ? ':' + itemId : ''));
   }, true);
 })();`;
 
@@ -115,6 +149,45 @@ export const WORKSHOP_SUBSCRIBE_LABEL_CSS =
  * in Steam's own navigation are deliberately left alone, so its "About" menu
  * entries stay where they are.
  */
+/**
+ * A "Download collection" button for Workshop collection pages. Steam's own
+ * control subscribes every item inside Steam; RIMU's button reports the
+ * collection id to the app, which queues the whole collection with SteamCMD.
+ * The script only adds it when the page shows collection members, so item
+ * pages are left alone.
+ */
+export function buildDownloadCollectionScript(collectionId: string): string {
+  return `(() => {
+  const id = ${JSON.stringify(collectionId)};
+  if (!id) return;
+  if (document.getElementById('rimu-download-collection')) return;
+  if (!document.querySelector('.collectionItem, .collectionItemDetails')) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'rimu-download-collection';
+  btn.className = 'rimu-download-collection';
+  btn.textContent = 'Download collection';
+  btn.title = 'Download every mod in this collection with RIMU';
+  btn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    console.log('${SUBSCRIBE_CLICK_MESSAGE}:' + id);
+  }, true);
+  const header = document.querySelector('.collectionHeader');
+  const children = document.querySelector('.collectionChildren');
+  if (header) header.appendChild(btn);
+  else if (children && children.parentNode) children.parentNode.insertBefore(btn, children);
+  else document.body.insertBefore(btn, document.body.firstChild);
+})();`;
+}
+
+/** Styling for the Download collection button above. */
+export const DOWNLOAD_COLLECTION_CSS =
+  '.rimu-download-collection{display:inline-flex;align-items:center;margin:8px 0;' +
+  'padding:7px 14px;border:0;border-radius:3px;background:#a4d007;color:#1b2838;' +
+  'font-size:14px;font-weight:600;cursor:pointer}' +
+  '.rimu-download-collection:hover{background:#b6e611}';
+
 export const INSTALL_STEAM_HIDE_CSS =
   '.header_installsteam_btn, #header_installsteam_btn, #installSteamButton, ' +
   'a[href="https://store.steampowered.com/about/"], ' +

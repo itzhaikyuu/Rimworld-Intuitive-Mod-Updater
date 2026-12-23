@@ -16,11 +16,14 @@ import {
   buildModpack,
   gameLineOf,
   modpackFileName,
+  normalizeSettings,
   orderForInstalled,
   parseModpack,
   serializeModpack,
   type Modpack,
+  type ModpackSetting,
 } from './modpack';
+import { selectModSettingsFiles } from './orphanConfigs';
 import {
   findModFolderByPackageId,
   readModAboutXml,
@@ -47,8 +50,42 @@ export interface ModpackExportResult {
   ok: boolean;
   path?: string;
   mods?: number;
+  /** Mod settings XML files carried inside the pack. */
+  settings?: number;
   canceled?: boolean;
   error?: string;
+}
+
+/** Reads mod settings XML files from a Config folder for packaging. */
+async function readModSettingsForPack(
+  configDir: string,
+  packageIds: string[],
+  modNames: string[]
+): Promise<ModpackSetting[]> {
+  let files: string[] = [];
+  try {
+    const entries = await fsp.readdir(configDir, { withFileTypes: true });
+    files = entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+  const matched = selectModSettingsFiles(files, packageIds, modNames);
+  const settings: ModpackSetting[] = [];
+  let total = 0;
+  for (const name of matched) {
+    try {
+      const filePath = path.join(configDir, name);
+      const stat = await fsp.stat(filePath);
+      if (!stat.isFile() || stat.size === 0 || stat.size > 512_000) continue;
+      if (total + stat.size > 4_000_000) break;
+      const content = await fsp.readFile(filePath, 'utf-8');
+      total += stat.size;
+      settings.push({ name, content });
+    } catch {
+      // One unreadable settings file must not stop the export.
+    }
+  }
+  return normalizeSettings(settings);
 }
 
 export async function exportInstanceModpack(
@@ -113,6 +150,19 @@ export async function exportInstanceModpack(
     loadOrder = scanned.filter((mod) => mod.enabled).map((mod) => mod.packageId);
   }
 
+  // Mod settings sit next to ModsConfig.xml; only files that match an
+  // exported mod travel, so unrelated mods' settings stay on this PC.
+  const configDir = instance.modsConfigPath
+    ? path.dirname(instance.modsConfigPath)
+    : '';
+  const settings = configDir
+    ? await readModSettingsForPack(
+        configDir,
+        mods.map((mod) => mod.packageId),
+        mods.map((mod) => mod.name)
+      )
+    : [];
+
   const pack = buildModpack({
     name: instance.name,
     gameVersion,
@@ -120,6 +170,7 @@ export async function exportInstanceModpack(
     thumbnail: options?.thumbnail,
     mods,
     loadOrder,
+    settings,
   });
 
   // The e2e harness passes a path so the round trip can run without a dialog.
@@ -147,7 +198,12 @@ export async function exportInstanceModpack(
   } catch (err) {
     return { ok: false, error: (err as Error).message };
   }
-  return { ok: true, path: filePath, mods: pack.mods.length };
+  return {
+    ok: true,
+    path: filePath,
+    mods: pack.mods.length,
+    settings: pack.settings?.length ?? 0,
+  };
 }
 
 /** `base`, or "base 2", "base 3"… — whichever is not already an instance. */
@@ -191,6 +247,42 @@ export async function pickModpackFile(): Promise<ModpackPreview> {
   } catch (err) {
     return { ok: false, error: (err as Error).message };
   }
+}
+
+/**
+ * Saves a merged pack the user built from the compare dialog. The document is
+ * parsed again before writing, so only a valid modpack reaches the disk.
+ */
+export async function saveMergedModpack(packInput: unknown): Promise<{
+  ok: boolean;
+  path?: string;
+  canceled?: boolean;
+  error?: string;
+}> {
+  let pack: Modpack;
+  try {
+    pack = parseModpack(JSON.stringify(packInput));
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+  const target = await dialog.showSaveDialog({
+    title: 'Save merged modpack',
+    defaultPath: path.join(
+      app.getPath('documents'),
+      modpackFileName(`${pack.name} merged`, pack.version)
+    ),
+    filters: [
+      { name: 'RIMU modpack', extensions: [MODPACK_EXTENSION.slice(1)] },
+      { name: 'JSON', extensions: ['json'] },
+    ],
+  });
+  if (target.canceled || !target.filePath) return { ok: false, canceled: true };
+  try {
+    await fsp.writeFile(target.filePath, serializeModpack(pack), 'utf-8');
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+  return { ok: true, path: target.filePath };
 }
 
 export interface ModpackInstallProgress {
@@ -296,6 +388,8 @@ export interface ModpackInstallResult {
     packageId: string;
     declared: string;
   }[];
+  /** Mod settings files written into the new instance's Config folder. */
+  settings?: number;
   failed?: { name: string; error: string }[];
   cancelled?: boolean;
   /** Something worth mentioning (e.g. the old setup could not be kept). */
@@ -595,6 +689,25 @@ export async function installModpack(params: {
     };
   }
 
+  // Settings travel as plain XML and are only written when the new instance
+  // has no file of that name, so an import can never overwrite a newer file.
+  let settingsWritten = 0;
+  const settings = normalizeSettings(pack.settings);
+  if (settings.length > 0) {
+    const configDir = path.dirname(provisioned.modsConfigPath);
+    await fsp.mkdir(configDir, { recursive: true }).catch(() => {});
+    for (const setting of settings) {
+      const target = path.join(configDir, setting.name);
+      if (fs.existsSync(target)) continue;
+      try {
+        await fsp.writeFile(target, setting.content, 'utf-8');
+        settingsWritten += 1;
+      } catch {
+        // A settings file that cannot be written does not fail the import.
+      }
+    }
+  }
+
   return {
     ok: true,
     instanceId: provisioned.instance.id,
@@ -604,6 +717,7 @@ export async function installModpack(params: {
     copied,
     outOfDate,
     notOnWorkshop,
+    settings: settingsWritten,
     failed,
     cancelled,
     warning,

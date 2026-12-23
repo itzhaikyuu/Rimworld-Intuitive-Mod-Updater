@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { replaceActiveModsInXml } from './loadOrder';
+import { detectInstalledGameVersionSync } from './gameVersion';
 
 /**
  * ModsConfig.xml editing lives here (no Electron imports) so the enable/disable
@@ -146,7 +147,7 @@ export async function pruneModsConfigToAvailable(
   }
 
   const tempPath = `${modsConfigPath}.rimu.tmp`;
-  await fsp.writeFile(tempPath, result.xml, 'utf-8');
+  await fsp.writeFile(tempPath, ensureModsConfigVersion(result.xml), 'utf-8');
   await fsp.rename(tempPath, modsConfigPath);
   return { removed: result.removed, backedUp };
 }
@@ -264,9 +265,44 @@ export async function moveModInModsConfig(
     return { path: modsConfigPath, order: result.order, changed: false };
   }
   const tempPath = `${modsConfigPath}.rimu-move.tmp`;
-  await fsp.writeFile(tempPath, replaceActiveModsInXml(xml, result.order), 'utf-8');
+  await fsp.writeFile(
+    tempPath,
+    ensureModsConfigVersion(replaceActiveModsInXml(xml, result.order)),
+    'utf-8'
+  );
   await fsp.rename(tempPath, modsConfigPath);
   return { path: modsConfigPath, order: result.order, changed: true };
+}
+
+/**
+ * Makes sure a ModsConfig.xml about to be written says which game version it
+ * belongs to.
+ *
+ * RimWorld 1.7 resets the enabled list when `<version>` is missing or empty.
+ * An existing version is kept as it is; a missing one is filled from the
+ * installed game, and nothing is changed when no version is known at all.
+ */
+export function ensureModsConfigVersion(
+  xml: string,
+  version?: string
+): string {
+  const wanted = (version ?? detectInstalledGameVersionSync()).trim();
+  if (!wanted) return xml;
+
+  const current = xml.match(/<version>([\s\S]*?)<\/version>/i);
+  if (current && current[1].trim()) return xml;
+  if (current) {
+    return xml.replace(current[0], () => `<version>${wanted}</version>`);
+  }
+  // A self-closing or empty element in either spelling also counts as missing.
+  const emptyTag = xml.match(/<version\s*\/>/i);
+  if (emptyTag) {
+    return xml.replace(emptyTag[0], () => `<version>${wanted}</version>`);
+  }
+  const root = xml.match(/<ModsConfigData([^>]*)>/i);
+  if (!root) return xml;
+  const newline = xml.includes('\r\n') ? '\r\n' : '\n';
+  return xml.replace(root[0], () => `${root[0]}${newline}  <version>${wanted}</version>`);
 }
 
 /**
@@ -285,7 +321,11 @@ export async function writeModActiveToModsConfig(
   const result = setActiveModInXml(xml, packageId, enabled);
   if (result.changed) {
     const tempPath = `${modsConfigPath}.rimu.tmp`;
-    await fsp.writeFile(tempPath, result.xml, 'utf-8');
+    await fsp.writeFile(
+      tempPath,
+      ensureModsConfigVersion(result.xml),
+      'utf-8'
+    );
     await fsp.rename(tempPath, modsConfigPath);
   }
   return { path: modsConfigPath, changed: result.changed };

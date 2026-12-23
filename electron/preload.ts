@@ -10,6 +10,7 @@ import type { ContextDownloadPayload, ElectronAPI } from '../src/types/electron'
 
 const electronAPI: ElectronAPI = {
   isElectron: true,
+  platform: process.platform,
 
   getConfig: () => ipcRenderer.invoke('config:get'),
   saveConfig: (patch: ConfigUpdatePatch) =>
@@ -212,8 +213,6 @@ const electronAPI: ElectronAPI = {
 
   downloadWorkshopMod: (params) =>
     ipcRenderer.invoke('steamcmd:downloadMod', params),
-  downloadWorkshopBatch: (params) =>
-    ipcRenderer.invoke('steamcmd:downloadBatch', params),
   onSteamCmdDownloadProgress: (
     cb: (event: SteamCmdDownloadProgressEvent) => void
   ) => {
@@ -376,6 +375,10 @@ const electronAPI: ElectronAPI = {
   applySaveModList: (packageIds: string[]) =>
     ipcRenderer.invoke('saves:applyList', packageIds),
   checkLoadOrder: () => ipcRenderer.invoke('mods:checkLoadOrder'),
+  isGameRunning: () => ipcRenderer.invoke('app:isGameRunning'),
+  findReplacements: () => ipcRenderer.invoke('mods:useThisInstead'),
+  getTranslationCoverage: (language: string) =>
+    ipcRenderer.invoke('mods:translations', language),
   quarantineOrphanConfigs: (input: { configDir: string; files: string[] }) =>
     ipcRenderer.invoke('configs:quarantineOrphans', input),
   detectRimSort: () => ipcRenderer.invoke('rimsort:detect'),
@@ -398,6 +401,8 @@ const electronAPI: ElectronAPI = {
   exportInstanceModpack: (instanceId: string) =>
     ipcRenderer.invoke('modpacks:exportInstance', instanceId),
   pickModpackFile: () => ipcRenderer.invoke('modpacks:pickFile'),
+  saveMergedModpack: (pack: unknown) =>
+    ipcRenderer.invoke('modpacks:saveMerged', pack),
   shareModpack: (instanceId: string, force?: boolean) =>
     ipcRenderer.invoke('modpacks:shareInstance', instanceId, force),
   readModpackExtra: (instanceId: string) =>

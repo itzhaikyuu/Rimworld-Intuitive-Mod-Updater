@@ -48,6 +48,29 @@ test('no steam roots are returned when the environment has none', () => {
   );
 });
 
+test('Linux Steam roots cover native, Flatpak and Snap Steam', () => {
+  const roots = getSteamRootCandidates('linux', {}, '/home/someone');
+  assert.ok(roots.includes(path.join('/home/someone', '.local', 'share', 'Steam')));
+  assert.ok(
+    roots.includes(
+      path.join(
+        '/home/someone',
+        '.var',
+        'app',
+        'com.valvesoftware.Steam',
+        '.local',
+        'share',
+        'Steam'
+      )
+    )
+  );
+  assert.ok(
+    roots.includes(
+      path.join('/home/someone', 'snap', 'steam', 'common', '.local', 'share', 'Steam')
+    )
+  );
+});
+
 test('Linux game candidates use the user home directory', () => {
   const candidates = getRimWorldGameCandidates(
     'linux',

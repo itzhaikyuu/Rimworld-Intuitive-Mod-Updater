@@ -69,6 +69,12 @@ import {
   findMissingDependencyIds,
 } from './utils/dependencies';
 import { formatBytes } from './utils/downloadBytes';
+import { analyzeLog } from './utils/logAnalysis';
+import {
+  emptyLogErrorSummary,
+  summarizeLogByMod,
+  type LogErrorSummary,
+} from './utils/logModErrors';
 import { reduceWarmTabsForMemoryPressure } from './utils/browserPrefs';
 import { tryNativeDirectoryPicker } from './utils/folderPicker';
 import { initialQueueState, queueReducer } from './utils/queue';
@@ -104,18 +110,15 @@ function nowTimeString(): string {
 
 const APP_LAYOUT_INITIAL = readUiPrefs().appearanceLayout;
 
-/**
- * Mods per SteamCMD run. A run logs in once, and Steam rate-limits login
- * attempts, so batching keeps a large queue from being throttled or spending a
- * login (and a retry window) on every single mod.
- */
-const DOWNLOAD_BATCH_SIZE = 5;
-
 export default function App() {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<MainTab>('updater');
   // The Git tab holds both collaboration projects, one shown at a time.
   const [collabPane, setCollabPane] = useState<'fcp' | 'escp'>('fcp');
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const collabPaneRef = useRef(collabPane);
+  collabPaneRef.current = collabPane;
   // The remembered tab is applied once the config is loaded, so a saved
   // "Instances" tab is not restored while instance mode is still unknown.
   const uiPrefsRestoredRef = useRef(false);
@@ -292,10 +295,18 @@ export default function App() {
   queueRef.current = queue;
 
   const runningDownloadIdRef = useRef<string | null>(null);
-  // Auto-update only runs when it was already on at launch, so switching it on
-  // in Settings does not start downloading the moment the checkbox is ticked.
-  const autoUpdateAtStartupRef = useRef(false);
-  const autoUpdateRanRef = useRef(false);
+  // Set once while auto-update is waiting for RimWorld to close, so the queue
+  // log gets one note instead of one per update check.
+  const autoUpdatePausedByGameRef = useRef(false);
+  // Game-log analysis: refreshed at launch and again once RimWorld closes, so
+  // the Installed Mods list can badge the mods the log points at.
+  const [logErrorSummary, setLogErrorSummary] = useState<LogErrorSummary>(
+    emptyLogErrorSummary
+  );
+  const logModsRef = useRef<DownloadedMod[]>([]);
+  const gameSessionStartedRef = useRef(false);
+  const gameWasRunningRef = useRef(false);
+  const gameLaunchedAtRef = useRef(0);
   const workshopBatchIdsRef = useRef<Set<string>>(new Set());
   const downloadWasActiveRef = useRef(false);
   const lastWorkshopRootTitleRef = useRef<string>('');
@@ -322,6 +333,48 @@ export default function App() {
   // Updater & Downloaded Mods state driven by modsFolderPath scan
   const [updaterMods, setUpdaterMods] = useState<UpdaterMod[]>([]);
   const [downloadedMods, setDownloadedMods] = useState<DownloadedMod[]>([]);
+  useEffect(() => {
+    logModsRef.current = downloadedMods;
+  }, [downloadedMods]);
+
+  const analyzeGameLog = useCallback(async () => {
+    try {
+      const log = await desktopApi.readGameLog();
+      if (!log?.exists || !Array.isArray(log.lines) || log.lines.length === 0) {
+        return;
+      }
+      const modRefs = logModsRef.current.map((mod) => ({
+        packageId: mod.packageId,
+        folder: mod.folder,
+        name: mod.name,
+      }));
+      const report = analyzeLog(log.lines, modRefs);
+      setLogErrorSummary(summarizeLogByMod(report));
+    } catch {
+      // A missing or unreadable log just leaves the badges hidden.
+    }
+  }, []);
+
+  // Once at startup, and then while a game session started from RIMU runs, poll
+  // for the game process and analyze the log right after it closes.
+  useEffect(() => {
+    void analyzeGameLog();
+    const timer = window.setInterval(async () => {
+      if (!gameSessionStartedRef.current) return;
+      const running = await desktopApi.isGameRunning();
+      if (running) {
+        gameWasRunningRef.current = true;
+        return;
+      }
+      const waited = Date.now() - gameLaunchedAtRef.current > 8000;
+      if (gameWasRunningRef.current || waited) {
+        gameSessionStartedRef.current = false;
+        gameWasRunningRef.current = false;
+        void analyzeGameLog();
+      }
+    }, 12000);
+    return () => window.clearInterval(timer);
+  }, [analyzeGameLog]);
   // Read from RimWorld's Version.txt during the scan; '' when unknown.
   const [gameVersion, setGameVersion] = useState('');
   const [activeModOrder, setActiveModOrder] = useState<string[]>([]);
@@ -627,6 +680,9 @@ export default function App() {
         setUpdaterCheckDone(true);
         return;
       }
+      // Flipped for the length of every check, so the auto-update pass runs
+      // again each time new metadata arrives (launch, timer, or rescan).
+      setUpdaterCheckDone(false);
       try {
         applyWorkshopInfo(await desktopApi.checkWorkshopUpdates(workshopIds));
       } catch {
@@ -988,13 +1044,39 @@ export default function App() {
 
   // A mod installed or removed by Steam, RimSort or Explorer shows up without
   // the user pressing Refresh: the main process watches the active Mods folder
-  // and tells us when it settles.
+  // and tells us when it settles. When the Git tab is open, its list is read
+  // again too, so a deleted FCP or ESCP folder disappears from it at once.
   useEffect(() => {
     return desktopApi.onModsFolderChanged(() => {
       void scanModsFolder().catch(() => {});
       void refreshActiveModIds().catch(() => {});
+      if (activeTabRef.current !== 'git') return;
+      if (collabPaneRef.current === 'fcp') {
+        void fcpProject.loadReposAndCheck(false);
+      } else {
+        void escpProject.loadReposAndCheck(false);
+      }
     });
-  }, [scanModsFolder, refreshActiveModIds]);
+  }, [
+    scanModsFolder,
+    refreshActiveModIds,
+    fcpProject.loadReposAndCheck,
+    escpProject.loadReposAndCheck,
+  ]);
+
+  // The Git tab keeps its own installed list. Refresh it from disk whenever the
+  // tab or its pane is opened, so the list never relies on startup state.
+  useEffect(() => {
+    if (activeTab !== 'git' || !config.showCollabProjects) return;
+    if (collabPane === 'fcp') void fcpProject.loadReposAndCheck(false);
+    else void escpProject.loadReposAndCheck(false);
+  }, [
+    activeTab,
+    collabPane,
+    config.showCollabProjects,
+    fcpProject.loadReposAndCheck,
+    escpProject.loadReposAndCheck,
+  ]);
 
   // Ctrl+K (Cmd+K) opens the palette from anywhere; Ctrl+K again closes it.
   useEffect(() => {
@@ -1042,7 +1124,6 @@ export default function App() {
         setActiveTab(tab);
         uiPrefsRestoredRef.current = true;
         setConfig(loaded);
-        autoUpdateAtStartupRef.current = loaded.autoUpdateMods === true;
         setInstances(instState.instances);
         setActiveInstanceId(instState.activeInstanceId);
         setRimSortStatus(rsStatus);
@@ -1582,7 +1663,7 @@ export default function App() {
         .catch(() => ({ instances: 0, files: 0 })),
       desktopApi
         .getLegacyMigrationInfo()
-        .catch(() => ({ migratedFolders: 0, repairedPaths: 0 })),
+        .catch(() => ({ migratedFolders: 0, repairedPaths: 0, importedWindowsPaths: 0 })),
     ]).then(([info, legacy]) => {
       if (cancelled) return;
       const parts: string[] = [];
@@ -1597,6 +1678,11 @@ export default function App() {
       if (legacy.repairedPaths > 0) {
         parts.push(
           `Updated ${legacy.repairedPaths} saved path(s) to the new RIMU folder name.`
+        );
+      }
+      if ((legacy.importedWindowsPaths ?? 0) > 0) {
+        parts.push(
+          `Updated ${legacy.importedWindowsPaths} saved path(s) from your Windows install to this PC.`
         );
       }
       if (parts.length === 0) return;
@@ -1722,28 +1808,9 @@ export default function App() {
 
     runningDownloadIdRef.current = activeItem.id;
 
-    // One SteamCMD run carries a batch: the active item plus the next queued
-    // items for the same Mods folder.
-    const folderFor = (item: QueueItem) =>
-      item.targetFolder || effectiveModsFolderPath;
-    const targetFolder = folderFor(activeItem);
-    const batchItems = [
-      activeItem,
-      ...queue.filter(
-        (item) =>
-          item.id !== activeItem.id &&
-          item.status === 'Queued' &&
-          folderFor(item) === targetFolder
-      ),
-    ].slice(0, DOWNLOAD_BATCH_SIZE);
+    const targetFolder = activeItem.targetFolder || effectiveModsFolderPath;
 
     (async () => {
-      if (batchItems.length > 1) {
-        dispatchQueue({
-          type: 'START_BATCH',
-          ids: batchItems.slice(1).map((item) => item.id),
-        });
-      }
       try {
         if (!window.electronAPI) {
           throw new Error(
@@ -1751,101 +1818,87 @@ export default function App() {
           );
         }
 
-        const results = await window.electronAPI.downloadWorkshopBatch({
-          items: batchItems.map((item) => ({
-            queueItemId: item.id,
-            workshopId: item.workshopId,
-            skipIfInstalled: Boolean(item.isDependency),
-          })),
+        // One item per call, one after the other. The main process keeps one
+        // SteamCMD process open for the whole queue, so each mod reuses the
+        // same login instead of starting a new process for every download.
+        const result = await window.electronAPI.downloadWorkshopMod({
+          queueItemId: activeItem.id,
+          workshopId: activeItem.workshopId,
+          skipIfInstalled: Boolean(activeItem.isDependency),
           targetFolder,
           backupUpdatedMods: config.backupUpdatedMods,
         });
 
-        // Complete the batch's first item last: its completion is what promotes
-        // the next queued job, and promoting mid-batch would start a second
-        // SteamCMD run beside this one.
-        const completionOrder = [
-          ...batchItems.map((_item, index) => index).slice(1),
-          0,
-        ];
-        for (const index of completionOrder) {
-          const item = batchItems[index];
-          const result = results[index];
-          if (!item) continue;
-          const stillQueued = queueRef.current.some(
-            (queued) => queued.id === item.id
+        const stillQueued = queueRef.current.some(
+          (queued) => queued.id === activeItem.id
+        );
+
+        if (result?.cancelled) {
+          appendQueueLog(
+            'info',
+            `Cancelled ${activeItem.name} (${activeItem.workshopId}).`
           );
-
-          if (result?.cancelled) {
-            // The user removed this item while it was downloading, or another
-            // cancel in the same batch stopped the run. The batch leaves
-            // nothing behind for it.
-            appendQueueLog(
-              'info',
-              `Cancelled ${item.name} (${item.workshopId}).`
-            );
-            setStatusMessage(`Cancelled ${item.name}.`);
-            if (stillQueued) {
-              dispatchQueue({
-                type: 'FAIL_ITEM',
-                id: item.id,
-                errorMessage: 'Cancelled.',
-                paused: queuePausedRef.current,
-              });
-            }
-            continue;
+          setStatusMessage(`Cancelled ${activeItem.name}.`);
+          if (stillQueued) {
+            dispatchQueue({
+              type: 'FAIL_ITEM',
+              id: activeItem.id,
+              errorMessage: 'Cancelled.',
+              paused: queuePausedRef.current,
+            });
           }
-
-          if (!result || !result.ok) {
-            const errMsg = result?.error || 'SteamCMD download failed.';
-            appendQueueLog('warn', `[${item.workshopId}] ${errMsg}`);
-            if (stillQueued) {
-              dispatchQueue({
-                type: 'FAIL_ITEM',
-                id: item.id,
-                errorMessage: errMsg,
-                paused: queuePausedRef.current,
-              });
-            }
-            setStatusMessage(`Error downloading ${item.name}: ${errMsg}`);
-            showToast(t('toasts.failed', { name: item.name }));
-            continue;
+        } else if (!result || !result.ok) {
+          const errMsg = result?.error || 'SteamCMD download failed.';
+          appendQueueLog('warn', `[${activeItem.workshopId}] ${errMsg}`);
+          if (stillQueued) {
+            dispatchQueue({
+              type: 'FAIL_ITEM',
+              id: activeItem.id,
+              errorMessage: errMsg,
+              paused: queuePausedRef.current,
+            });
           }
-
+          setStatusMessage(
+            `Error downloading ${activeItem.name}: ${errMsg}`
+          );
+          showToast(t('toasts.failed', { name: activeItem.name }));
+        } else {
           // The folder rescan happens once the whole queue drains (see the
           // effect below): rescanning every mod after every item re-read the
           // entire Mods folder once per download.
           dispatchQueue({
             type: 'COMPLETE_ITEM',
-            id: item.id,
+            id: activeItem.id,
             modName: result.modName,
             paused: queuePausedRef.current,
           });
-          const label = result.modName || item.name;
+          const label = result.modName || activeItem.name;
           if (result.skipped) {
-            const skipMsg = `${label} (${item.workshopId}) is already installed - skipped download.`;
+            const skipMsg = `${label} (${activeItem.workshopId}) is already installed - skipped download.`;
             appendQueueLog('info', skipMsg);
             setStatusMessage(`Dependency ${label} already installed.`);
             showToast(t('toasts.skippedAlreadyInstalled', { label: label }));
           } else {
             setStatusMessage(`Downloaded & installed ${label}.`);
-            showToast(t('toasts.installed', { label: label, workshopId: item.workshopId }));
+            showToast(
+              t('toasts.installed', {
+                label: label,
+                workshopId: activeItem.workshopId,
+              })
+            );
           }
         }
 
-        // A batch whose head was removed has nothing left that would promote
-        // the next queued job, so start it here instead of leaving it waiting.
+        // If the active item was removed mid-download, nothing else promotes
+        // the next queued item, so start it here.
         dispatchQueue({ type: 'START_NEXT', paused: queuePausedRef.current });
       } catch (err) {
         const errMsg = (err as Error).message;
-        for (const item of batchItems) {
-          if (!queueRef.current.some((queued) => queued.id === item.id)) {
-            continue;
-          }
-          appendQueueLog('warn', `[${item.workshopId}] ${errMsg}`);
+        if (queueRef.current.some((queued) => queued.id === activeItem.id)) {
+          appendQueueLog('warn', `[${activeItem.workshopId}] ${errMsg}`);
           dispatchQueue({
             type: 'FAIL_ITEM',
-            id: item.id,
+            id: activeItem.id,
             errorMessage: errMsg,
             paused: queuePausedRef.current,
           });
@@ -1862,7 +1915,6 @@ export default function App() {
     queue,
     effectiveModsFolderPath,
     config.backupUpdatedMods,
-    scanModsFolder,
     appendQueueLog,
     showToast,
     t,
@@ -2179,32 +2231,70 @@ export default function App() {
     showToast(t('toasts.queuedModSForSteamcmdUpdate', { length: queued }));
   };
 
-  // Auto-update: the scan already asks Steam which installed mods are behind,
-  // so this queues those updates once, at startup. Queue-only mode leaves them
-  // waiting for the user instead of starting SteamCMD.
+  // Auto-update: runs after every Workshop update check, not only at launch.
+  // It adds the mods that are behind to the queue and does nothing while
+  // RimWorld is open, so files are never swapped under a running colony.
+  // Queue-only mode leaves the updates waiting for the user instead of
+  // starting SteamCMD.
   useEffect(() => {
-    if (!autoUpdateAtStartupRef.current) return;
+    if (!config.autoUpdateMods) return;
     if (!updaterCheckDone) return;
-    if (autoUpdateRanRef.current) return;
-    autoUpdateRanRef.current = true;
 
-    const versionLocks = config.modVersionLocks ?? {};
-    const targets = updaterMods.filter(
-      (mod) =>
-        mod.needsUpdate && !versionLocks[mod.packageId.trim().toLowerCase()]
-    );
-    if (targets.length === 0) return;
+    let cancelled = false;
+    const run = async () => {
+      const versionLocks = config.modVersionLocks ?? {};
+      // A mod that is already queued, downloading, or sitting in the queue as
+      // an error is left alone: re-adding it on every check would bury the
+      // error and retry a broken download forever. Retries stay manual.
+      const inQueue = new Set(
+        queueRef.current.map((item) => item.workshopId)
+      );
+      const workshopIdOf = (mod: UpdaterMod) =>
+        mod.workshopId && /^\d{5,12}$/.test(mod.workshopId)
+          ? mod.workshopId
+          : /^\d{5,12}$/.test(mod.folder)
+            ? mod.folder
+            : '';
+      const targets = updaterMods.filter(
+        (mod) =>
+          mod.needsUpdate &&
+          !versionLocks[mod.packageId.trim().toLowerCase()] &&
+          !inQueue.has(workshopIdOf(mod))
+      );
+      if (targets.length === 0) {
+        autoUpdatePausedByGameRef.current = false;
+        return;
+      }
 
-    const queued = enqueueUpdateRows(targets);
-    if (queued === 0) return;
+      const running = await desktopApi.isGameRunning();
+      if (cancelled) return;
+      if (running) {
+        if (!autoUpdatePausedByGameRef.current) {
+          autoUpdatePausedByGameRef.current = true;
+          const waiting = `Auto-update: RimWorld is open, so ${targets.length} mod update(s) are paused until it closes.`;
+          appendQueueLog('info', waiting);
+          setStatusMessage(waiting);
+        }
+        return;
+      }
+      autoUpdatePausedByGameRef.current = false;
 
-    const message = queueOnlyRef.current
-      ? `Auto-update: queued ${queued} mod update(s). They wait in the queue until you start them.`
-      : `Auto-update: downloading ${queued} mod update(s).`;
-    appendQueueLog('info', message);
-    setStatusMessage(message);
-    showToast(message);
+      const queued = enqueueUpdateRows(targets);
+      if (queued === 0) return;
+
+      const message = queueOnlyRef.current
+        ? `Auto-update: queued ${queued} mod update(s). They wait in the queue until you start them.`
+        : `Auto-update: downloading ${queued} mod update(s).`;
+      appendQueueLog('info', message);
+      setStatusMessage(message);
+      showToast(message);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
   }, [
+    config.autoUpdateMods,
     updaterCheckDone,
     updaterMods,
     config.modVersionLocks,
@@ -2290,6 +2380,15 @@ export default function App() {
       );
     },
     [t, browserTabs, handleNewBrowserTab, showToast]
+  );
+
+  // Opens an arbitrary Workshop page (a search, for example) in a new RIMU tab.
+  const handleOpenWorkshopSearch = useCallback(
+    (url: string) => {
+      setActiveTab('downloader');
+      handleNewBrowserTab(url, true);
+    },
+    [handleNewBrowserTab]
   );
 
   const handleCloseBrowserTab = (id: string) => {
@@ -2819,6 +2918,9 @@ export default function App() {
     try {
       const result = await desktopApi.launchGame(args);
       setLaunchOpen(false);
+      gameSessionStartedRef.current = true;
+      gameWasRunningRef.current = false;
+      gameLaunchedAtRef.current = Date.now();
       const notes: string[] = [];
       if (result.modsCopied) {
         notes.push(`copied ${result.modsCopied} mod(s) into the game folder`);
@@ -2852,6 +2954,8 @@ export default function App() {
     } catch {
       // deletion succeeded; a failed rescan should not hide that
     }
+    void fcpProject.loadReposAndCheck(false);
+    void escpProject.loadReposAndCheck(false);
     showToast(t('toasts.deletedFromDiskAndRemovedItFromTheLoadOrder', { name: target.name, folder: target.folder }));
   };
 
@@ -2870,6 +2974,8 @@ export default function App() {
     } catch {
       // deletion succeeded; a failed rescan should not hide that
     }
+    void fcpProject.loadReposAndCheck(false);
+    void escpProject.loadReposAndCheck(false);
     showToast(t('toasts.deletedFrom', { modName: mod.modName, effectiveModsFolderPath: effectiveModsFolderPath }));
   };
 
@@ -3185,10 +3291,18 @@ export default function App() {
             versionLocks={config.modVersionLocks ?? {}}
             hideOlderWarnings={Boolean(config.hideOlderVersionWarnings)}
             onToggleHideOlderWarnings={handleToggleHideOlderWarnings}
+            hideLogErrorBanner={Boolean(config.hideLogErrorBanner)}
             onSetVersionLock={handleSetVersionLock}
             onOpenWorkshopInRimu={handleOpenWorkshopInRimu}
             onQueueWorkshopDownload={handleQueueWorkshopDownload}
             onDownloadWorkshopNow={handleDownloadWorkshopNow}
+            onOpenWorkshopSearch={handleOpenWorkshopSearch}
+            appLanguage={config.language ?? 'en'}
+            logErrors={logErrorSummary.byPackageId}
+            logIssueTotals={{
+              errors: logErrorSummary.totalErrors,
+              warnings: logErrorSummary.totalWarnings,
+            }}
             onOpenInstall={(tab) => {
               setInstallTab(tab);
               setInstallOpen(true);

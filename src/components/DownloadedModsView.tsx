@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
+  ArrowLeftRight,
+  Bug,
   CheckCircle2,
+  Languages,
   ChevronDown,
   ChevronUp,
   FileArchive,
@@ -24,9 +27,22 @@ import {
   Trash2,
   TriangleAlert,
   Undo2,
+  X,
 } from 'lucide-react';
 import { DownloadedMod, ModMetaMap } from '../types/mods';
 import { LoadOrderCheckModal } from './LoadOrderCheckModal';
+import { WhyHereModal } from './WhyHereModal';
+import { LogViewerModal } from './LogViewerModal';
+import { ReplacementsModal } from './ReplacementsModal';
+import { TranslationsModal } from './TranslationsModal';
+import {
+  SAVED_TAG,
+  categorizeMod,
+  isSavedMod,
+  type ModCategoryId,
+} from '../utils/modCategories';
+import { findDuplicateCopies } from '../utils/duplicateCopies';
+import { gameLanguageForAppLanguage } from '../utils/gameLanguage';
 import { ModSearchModal } from './ModSearchModal';
 import { LoadOrdersModal } from './LoadOrdersModal';
 import { BisectModal } from './BisectModal';
@@ -74,6 +90,8 @@ interface DownloadedModsViewProps {
   versionLocks: Record<string, string>;
   hideOlderWarnings: boolean;
   onToggleHideOlderWarnings: (hide: boolean) => void;
+  /** Setting: never show the RimWorld log error bar. */
+  hideLogErrorBanner?: boolean;
   onSetVersionLock: (packageId: string, version: string) => void | Promise<void>;
   /** Right-click action: open the mod's Workshop page inside RIMU. */
   onOpenWorkshopInRimu?: (workshopId: string) => void;
@@ -81,6 +99,14 @@ interface DownloadedModsViewProps {
   onQueueWorkshopDownload?: (workshopId: string) => void;
   /** Right-click action: download the mod right now, queue or not. */
   onDownloadWorkshopNow?: (workshopId: string) => void;
+  /** Opens a Steam Workshop page (for example a search) in a RIMU tab. */
+  onOpenWorkshopSearch?: (url: string) => void;
+  /** The app's own language, so the translation finder starts on it. */
+  appLanguage?: string;
+  /** Per-mod problem counts from the last analyzed RimWorld log. */
+  logErrors?: Record<string, { errors: number; warnings: number }>;
+  /** Totals for the log banner. */
+  logIssueTotals?: { errors: number; warnings: number };
 }
 
 export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
@@ -100,10 +126,15 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
   versionLocks,
   hideOlderWarnings,
   onToggleHideOlderWarnings,
+  hideLogErrorBanner = false,
   onSetVersionLock,
   onOpenWorkshopInRimu,
   onQueueWorkshopDownload,
   onDownloadWorkshopNow,
+  onOpenWorkshopSearch,
+  appLanguage,
+  logErrors,
+  logIssueTotals,
 }) => {
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
@@ -124,9 +155,40 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ModContextTarget | null>(null);
   const [loadOrderOpen, setLoadOrderOpen] = useState(false);
+  const [replacementsOpen, setReplacementsOpen] = useState(false);
+  const [translationsOpen, setTranslationsOpen] = useState(false);
+  // Count of installed mods with a newer replacement, for the banner. Fetched
+  // quietly whenever the list changes; a failed check only hides the banner.
+  const [replacementCount, setReplacementCount] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    desktopApi
+      .findReplacements()
+      .then((result) => {
+        if (!cancelled && Array.isArray(result)) setReplacementCount(result.length);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [mods]);
   const [modSearchOpen, setModSearchOpen] = useState(false);
   const [loadOrdersOpen, setLoadOrdersOpen] = useState(false);
   const [bisectOpen, setBisectOpen] = useState(false);
+  const [logViewerOpen, setLogViewerOpen] = useState(false);
+  // The X closes the log bar for the log totals it currently shows. A newer
+  // log with different totals brings it back, unless the setting turns it off.
+  const [dismissedLogBanner, setDismissedLogBanner] = useState(
+    () => readUiPrefs().dismissedLogBanner ?? ''
+  );
+  const logBannerKey = `${logIssueTotals?.errors ?? 0}:${logIssueTotals?.warnings ?? 0}`;
+  const [whyHereTarget, setWhyHereTarget] = useState<{
+    packageId: string;
+    name: string;
+  } | null>(null);
+  const [categoryFilter, setCategoryFilter] = useState<'all' | ModCategoryId>('all');
+  const [savedOnly, setSavedOnly] = useState(false);
+  const [workingVersionOnly, setWorkingVersionOnly] = useState(false);
   // Tags and notes, keyed by packageId; loaded once and updated optimistically.
   const [modMeta, setModMeta] = useState<ModMetaMap>({});
   // What the right-clicked mod is holding up: the active mods whose About.xml
@@ -229,6 +291,66 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
   };
   const warnedCount = orderedMods.filter(isWarned).length;
   const brokenCount = orderedMods.filter((mod) => mod.brokenReason).length;
+
+  // Auto categories are derived from each mod's name and description and only
+  // feed the filter. A saved mod carries the reserved "saved" tag.
+  const categoryByModId = useMemo(() => {
+    const map = new Map<string, ModCategoryId>();
+    for (const mod of mods) {
+      map.set(mod.id, categorizeMod(mod));
+    }
+    return map;
+  }, [mods]);
+  const savedCount = useMemo(
+    () =>
+      orderedMods.filter((mod) =>
+        isSavedMod(modMeta[mod.packageId.trim().toLowerCase()])
+      ).length,
+    [orderedMods, modMeta]
+  );
+
+  // The same packageId in two folders (a local copy next to a Workshop copy).
+  const duplicateGroups = useMemo(() => findDuplicateCopies(mods), [mods]);
+  const duplicateByModId = useMemo(() => {
+    const map = new Map<string, (typeof duplicateGroups)[number]>();
+    for (const group of duplicateGroups) {
+      for (const id of group.modIds) map.set(id, group);
+    }
+    return map;
+  }, [duplicateGroups]);
+
+  // The load-order check runs on its own whenever the list or the active order
+  // changes, so incompatible pairs and broken dependencies show up without
+  // opening the Check list window. Broken folders and version mismatches have
+  // their own banners above, so only the load-blocking kinds are shown here.
+  const [loadOrderIssues, setLoadOrderIssues] = useState<
+    Array<{
+      kind: string;
+      severity: 'error' | 'warning';
+      packageId: string;
+      name: string;
+      detail: string;
+    }>
+  >([]);
+  useEffect(() => {
+    let cancelled = false;
+    desktopApi
+      .checkLoadOrder()
+      .then((result) => {
+        if (cancelled || !Array.isArray(result)) return;
+        setLoadOrderIssues(
+          result.filter((issue) =>
+            ['incompatible', 'missing-dependency', 'inactive-dependency'].includes(
+              issue.kind
+            )
+          )
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [mods, activeOrder]);
   const hasOlderMods = orderedMods.some(
     (mod) => compatByModId.get(mod.id)?.level === 'behind'
   );
@@ -239,6 +361,26 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
       if (filterMode === 'enabled' && !mod.enabled) return false;
       if (filterMode === 'disabled' && mod.enabled) return false;
       if (filterMode === 'warnings' && !isWarned(mod)) return false;
+      if (
+        categoryFilter !== 'all' &&
+        categoryByModId.get(mod.id) !== categoryFilter
+      ) {
+        return false;
+      }
+      if (
+        savedOnly &&
+        !isSavedMod(modMeta[mod.packageId.trim().toLowerCase()])
+      ) {
+        return false;
+      }
+      if (
+        workingVersionOnly &&
+        !mod.isCore &&
+        !mod.isDlc &&
+        compatByModId.get(mod.id)?.level !== 'current'
+      ) {
+        return false;
+      }
       if (!q) return true;
       const meta = modMeta[mod.packageId.trim().toLowerCase()];
       return (
@@ -250,7 +392,18 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
         (meta ? meta.note.toLowerCase().includes(q) : false)
       );
     });
-  }, [orderedMods, search, filterMode, hideOlderWarnings, compatByModId, modMeta]);
+  }, [
+    orderedMods,
+    search,
+    filterMode,
+    hideOlderWarnings,
+    compatByModId,
+    modMeta,
+    categoryFilter,
+    categoryByModId,
+    savedOnly,
+    workingVersionOnly,
+  ]);
 
   const visibleMods = useMemo(
     () => sortModsByKey(filteredMods, sortKey, sortAsc),
@@ -272,7 +425,13 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
   // Reordering only makes sense while the list shows the real load order: when
   // it is sorted by name, the row above is not the mod above in the order.
   const canReorder =
-    sortKey === 'loadOrder' && sortAsc && !search.trim() && filterMode === 'all';
+    sortKey === 'loadOrder' &&
+    sortAsc &&
+    !search.trim() &&
+    filterMode === 'all' &&
+    categoryFilter === 'all' &&
+    !savedOnly &&
+    !workingVersionOnly;
 
   // Undo/redo only needs the previous active lists: every hand edit (a drag, an
   // arrow) snapshots the order first, and undoing writes the snapshot back.
@@ -516,6 +675,82 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
             )}
           </div>
 
+          <select
+            value={categoryFilter}
+            onChange={(e) =>
+              setCategoryFilter(e.target.value as 'all' | ModCategoryId)
+            }
+            aria-label={t('downloaded.categoryFilterAria', 'Filter by category')}
+            title={t(
+              'downloaded.categoryFilterTitle',
+              'Show only mods in one automatic category'
+            )}
+            className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1 text-[12px] text-[var(--text-secondary)] focus:border-[var(--accent)] focus:outline-none"
+          >
+            <option value="all">
+              {t('downloaded.categoryAll', 'All categories')}
+            </option>
+            {(
+              [
+                ['framework', t('downloaded.categoryFramework', 'Frameworks')],
+                ['translations', t('downloaded.categoryTranslations', 'Translations')],
+                ['textures', t('downloaded.categoryTextures', 'Textures and art')],
+                ['patches', t('downloaded.categoryPatches', 'Patches and fixes')],
+                ['factions', t('downloaded.categoryFactions', 'Factions, races and gear')],
+                ['world', t('downloaded.categoryWorld', 'World and farming')],
+                ['ui', t('downloaded.categoryUi', 'Interface')],
+                ['gameplay', t('downloaded.categoryGameplay', 'Gameplay')],
+                ['other', t('downloaded.categoryOther', 'Other')],
+              ] as const
+            ).map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => setSavedOnly((v) => !v)}
+            aria-pressed={savedOnly}
+            title={t(
+              'downloaded.savedFilterTitle',
+              'Show only mods you saved from the right-click menu'
+            )}
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+              savedOnly
+                ? 'border-[var(--accent)]/50 bg-[var(--bg-selected)] text-[var(--accent)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Bookmark
+              className={`h-3.5 w-3.5 ${savedOnly ? 'fill-current' : ''}`}
+              aria-hidden="true"
+            />
+            {t('downloaded.savedFilter', {
+              count: savedCount,
+            })}
+          </button>
+
+          {Boolean(gameLine) && (
+            <button
+              type="button"
+              onClick={() => setWorkingVersionOnly((v) => !v)}
+              aria-pressed={workingVersionOnly}
+              title={t('downloaded.workingFilterTitle', { version: gameLine }
+              )}
+              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                workingVersionOnly
+                  ? 'border-[var(--accent)]/50 bg-[var(--bg-selected)] text-[var(--accent)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {t('downloaded.workingFilter', {
+                version: gameLine,
+              })}
+            </button>
+          )}
+
           <div className="relative">
             <button
               type="button"
@@ -714,6 +949,26 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
               run: () => setLoadOrderOpen(true),
             },
             {
+              id: 'replacements',
+              icon: ArrowLeftRight,
+              label: t('replacements.button', 'Replacements'),
+              hint: t(
+                'replacements.buttonTitle',
+                'Installed mods that have a newer replacement'
+              ),
+              run: () => setReplacementsOpen(true),
+            },
+            {
+              id: 'translations',
+              icon: Languages,
+              label: t('translations.button', 'Translations'),
+              hint: t(
+                'translations.buttonTitle',
+                'See which mods include your language and find missing translations'
+              ),
+              run: () => setTranslationsOpen(true),
+            },
+            {
               id: 'bisect',
               icon: Split,
               label: t('downloaded.bisect', 'Find a problem mod'),
@@ -861,6 +1116,92 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
             })}
           </span>
         </div>
+      )}
+      {replacementCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setReplacementsOpen(true)}
+          className="flex w-full items-start gap-2 border-b border-[var(--border-subtle)] bg-[var(--status-info)]/8 px-4 lg:px-6 py-2 text-left text-[11.5px] leading-snug text-[var(--text-secondary)] transition-colors hover:bg-[var(--status-info)]/15"
+        >
+          <ArrowLeftRight
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-info)]"
+            aria-hidden="true"
+          />
+          <span>
+            {t('replacements.banner', { count: replacementCount })}
+          </span>
+        </button>
+      )}
+      {duplicateGroups.length > 0 && (
+        <div className="flex items-start gap-2 border-b border-[var(--border-subtle)] bg-[var(--status-warn)]/8 px-4 lg:px-6 py-2 text-[11.5px] leading-snug text-[var(--text-secondary)]">
+          <TriangleAlert
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-warn)]"
+            aria-hidden="true"
+          />
+          <span>
+            {t('downloaded.duplicateBanner', {
+              count: duplicateGroups.length,
+            })}
+          </span>
+        </div>
+      )}
+      {!hideLogErrorBanner &&
+        logIssueTotals &&
+        logIssueTotals.errors + logIssueTotals.warnings > 0 &&
+        dismissedLogBanner !== logBannerKey && (
+          <div className="flex items-stretch border-b border-[var(--border-subtle)] bg-[var(--status-err)]/8">
+            <button
+              type="button"
+              onClick={() => setLogViewerOpen(true)}
+              className="flex min-w-0 flex-1 items-start gap-2 px-4 lg:px-6 py-2 text-left text-[11.5px] leading-snug text-[var(--text-secondary)] transition-colors hover:bg-[var(--status-err)]/15"
+            >
+              <Bug
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-err)]"
+                aria-hidden="true"
+              />
+              <span>
+                {t('downloaded.logBanner', {
+                  errors: logIssueTotals.errors,
+                  warnings: logIssueTotals.warnings,
+                })}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                writeUiPrefs({ dismissedLogBanner: logBannerKey });
+                setDismissedLogBanner(logBannerKey);
+              }}
+              aria-label={t(
+                'downloaded.dismissLogBanner',
+                'Dismiss log error banner'
+              )}
+              title={t(
+                'downloaded.dismissLogBanner',
+                'Dismiss log error banner'
+              )}
+              className="shrink-0 px-3 text-[var(--text-muted)] transition-colors hover:bg-[var(--status-err)]/15 hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      {loadOrderIssues.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setLoadOrderOpen(true)}
+          className="flex w-full items-start gap-2 border-b border-[var(--border-subtle)] bg-[var(--status-err)]/8 px-4 lg:px-6 py-2 text-left text-[11.5px] leading-snug text-[var(--text-secondary)] transition-colors hover:bg-[var(--status-err)]/15"
+        >
+          <TriangleAlert
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-err)]"
+            aria-hidden="true"
+          />
+          <span>
+            {t('downloaded.loadOrderBanner', {
+              count: loadOrderIssues.length,
+            })}
+          </span>
+        </button>
       )}
 
       {/* Main Split View */}
@@ -1096,6 +1437,46 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
                             {t('downloaded.badgeDlc', 'DLC')}
                           </span>
                         )}
+                        {duplicateByModId.get(mod.id) && (
+                          <span
+                            title={t('downloaded.badgeDuplicateTitle', {
+                                folders: duplicateByModId
+                                  .get(mod.id)!
+                                  .folders.join(', '),
+                              }
+                            )}
+                            className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--status-warn)]/50 bg-[var(--status-warn)]/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--status-warn)]"
+                          >
+                            <TriangleAlert className="w-3 h-3" aria-hidden="true" />
+                            {t('downloaded.badgeDuplicate', 'Installed twice')}
+                          </span>
+                        )}
+                        {(() => {
+                          const logCount = logErrors?.[packageId];
+                          if (!logCount || logCount.errors + logCount.warnings === 0) {
+                            return null;
+                          }
+                          const hasError = logCount.errors > 0;
+                          return (
+                            <span
+                              title={t('downloaded.badgeLogTitle', {
+                                  errors: logCount.errors,
+                                  warnings: logCount.warnings,
+                                }
+                              )}
+                              className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                hasError
+                                  ? 'border-[var(--status-err)]/50 bg-[var(--status-err)]/10 text-[var(--status-err)]'
+                                  : 'border-[var(--status-warn)]/50 bg-[var(--status-warn)]/10 text-[var(--status-warn)]'
+                              }`}
+                            >
+                              <Bug className="w-3 h-3" aria-hidden="true" />
+                              {t('downloaded.badgeLogErrors', {
+                                count: logCount.errors + logCount.warnings,
+                              })}
+                            </span>
+                          );
+                        })()}
                         {mod.version.trim() ? (
                           <span className="text-[12px] text-[var(--text-muted)] font-mono tabular-nums">
                             v{mod.version}
@@ -1256,7 +1637,7 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => void desktopApi.openModFolder(mod.folder)}
-                        title={t('downloaded.openInExplorerTitle', {
+                        title={t('downloaded.openFolderTitle', {
                           folder: mod.folder,
                         })}
                         aria-label={t('downloaded.openFolderAria', {
@@ -1508,11 +1889,89 @@ export const DownloadedModsView: React.FC<DownloadedModsViewProps> = ({
           const mod = mods.find((entry) => entry.folder === folder);
           setRestoreTarget({ folder, name: mod?.name ?? folder });
         }}
+        onWhyHere={(folder) => {
+          const mod = mods.find((entry) => entry.folder === folder);
+          if (!mod) return;
+          setWhyHereTarget({ packageId: mod.packageId, name: mod.name });
+        }}
+        saved={
+          contextMenu
+            ? isSavedMod(
+                modMeta[
+                  (
+                    mods.find((entry) => entry.folder === contextMenu.folder)
+                      ?.packageId ?? ''
+                  )
+                    .trim()
+                    .toLowerCase()
+                ]
+              )
+            : false
+        }
+        onToggleSaved={(folder) => {
+          const mod = mods.find((entry) => entry.folder === folder);
+          if (!mod) return;
+          const packageId = mod.packageId.trim().toLowerCase();
+          const current = modMeta[packageId];
+          const tags = current?.tags ?? [];
+          const already = isSavedMod(current);
+          const nextTags = already
+            ? tags.filter((tag) => tag.trim().toLowerCase() !== SAVED_TAG)
+            : [...tags, SAVED_TAG];
+          saveModMeta(mod.packageId, { tags: nextTags });
+        }}
       />
 
       <LoadOrderCheckModal
         isOpen={loadOrderOpen}
         onClose={() => setLoadOrderOpen(false)}
+        onEnablePackage={async (relatedPackageId) => {
+          const mod = mods.find(
+            (entry) =>
+              entry.packageId.trim().toLowerCase() ===
+              relatedPackageId.trim().toLowerCase()
+          );
+          if (mod) await onToggleEnabled(mod.id);
+        }}
+        onOpenWorkshopSearch={onOpenWorkshopSearch}
+        onWhyHere={(whyPackageId, whyName) => {
+          setLoadOrderOpen(false);
+          setWhyHereTarget({ packageId: whyPackageId, name: whyName });
+        }}
+      />
+
+      <WhyHereModal
+        isOpen={whyHereTarget !== null}
+        packageId={whyHereTarget?.packageId ?? ''}
+        modName={whyHereTarget?.name ?? ''}
+        activeOrder={activeOrder}
+        mods={mods.map((mod) => ({
+          packageId: mod.packageId,
+          name: mod.name,
+          folder: mod.folder,
+          enabled: mod.enabled,
+          dependencies: mod.dependencies,
+        }))}
+        onClose={() => setWhyHereTarget(null)}
+      />
+
+      <LogViewerModal
+        isOpen={logViewerOpen}
+        onClose={() => setLogViewerOpen(false)}
+      />
+
+      <ReplacementsModal
+        isOpen={replacementsOpen}
+        onClose={() => setReplacementsOpen(false)}
+        onOpenWorkshop={onOpenWorkshopInRimu}
+        onDownload={onDownloadWorkshopNow}
+      />
+
+      <TranslationsModal
+        isOpen={translationsOpen}
+        onClose={() => setTranslationsOpen(false)}
+        initialLanguage={gameLanguageForAppLanguage(appLanguage)}
+        onOpenWorkshopSearch={onOpenWorkshopSearch}
       />
 
       <ModSearchModal

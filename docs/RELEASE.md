@@ -58,11 +58,15 @@ Check the versions agree:
 
 ```bash
 npm run release:win -- --version X.Y.Z
+npm run dist:linux
+npm run flatpak
 ```
 
-That bumps the two version fields, runs the checks, builds, and writes the
-installers into `release/`. It never commits, tags, pushes or publishes.
-`release/` stays out of git.
+The Windows command bumps the two version fields, runs the checks, builds, and
+writes the Windows installers into `release/`. The Linux commands build the
+AppImage (also in `release/`) and `RIMU-X.Y.Z-x86_64.flatpak` in the project
+root. None of them commit, tag, push or publish. `release/` and the Linux
+packages stay out of git.
 
 ## 5. Commit and push the source
 
@@ -91,8 +95,8 @@ version was not bumped.
 Regenerate it for the release. Rules:
 
 - Plain language, written for someone who has never heard of the project.
-- What it is, what it does, what it needs (Windows, RimWorld, Git for FCP/ESCP
-  mods), how to install, where the config lives, how to uninstall.
+- What it is, what it does, what it needs (Windows or Linux, RimWorld, Git for
+  FCP/ESCP mods), how to install, where the config lives, how to uninstall.
 - Real screenshots from this version, in `docs/screenshots/<version>/`.
 - No marketing filler, no "revolutionary", no bullet soup, no badges that lie.
 - Every feature listed must exist in the build being released. Delete anything
@@ -100,8 +104,11 @@ Regenerate it for the release. Rules:
 
 ## 8. Publish
 
-Upload the installers and `release.yml` from `release/` to the GitHub release
-for the tag. Then:
+Upload the installers, `latest.yml`, `latest-linux.yml` and the Linux packages
+(AppImage and Flatpak) to the GitHub release for the tag. Name the Windows
+assets `RIMU-Setup.exe` and `RIMU-Portable.exe` so they match `latest.yml`, or
+the Windows auto-update cannot fetch them. The release page text comes from
+`CHANGELOG.md`. Then:
 
 - Download the published installer and install it.
 - Check the version in the app matches the tag.

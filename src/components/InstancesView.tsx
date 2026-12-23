@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Archive,
+  ArrowLeftRight,
   CheckCircle2,
   Copy,
   FileClock,
@@ -33,6 +34,7 @@ import { pickDirectory, pickModsConfigFile } from '../utils/folderPicker';
 import { UnusedModsModal } from './UnusedModsModal';
 import { SaveCompareModal } from './SaveCompareModal';
 import { ModpackLinkModal } from './ModpackLinkModal';
+import { ModpackCompareModal } from './ModpackCompareModal';
 
 interface InstancesViewProps {
   instancesFolder: string;
@@ -239,6 +241,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   /** Instance whose list is being uploaded, and the link dialog's mode. */
   const [shareTarget, setShareTarget] = useState<GameInstance | null>(null);
   const [importLinkOpen, setImportLinkOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
   // Backups are listed in the app: picking one from a file dialog meant you
   // could not see what you had or which instance it belonged to.
   const [backupsOpen, setBackupsOpen] = useState(false);
@@ -439,6 +442,18 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             {t('instances.unusedMods', 'Unused mods…')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCompareOpen(true)}
+            title={t(
+              'instances.compareModpacksHint',
+              'Compare two modpack files and save a merged list'
+            )}
+            className="inline-flex items-center gap-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+            {t('instances.compareModpacks', 'Compare modpacks…')}
           </button>
           {onSharedModpackPreview && (
             <button
@@ -1353,6 +1368,11 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
             : undefined
         }
         onClose={() => setShareTarget(null)}
+      />
+
+      <ModpackCompareModal
+        isOpen={compareOpen}
+        onClose={() => setCompareOpen(false)}
       />
 
       <ModpackLinkModal

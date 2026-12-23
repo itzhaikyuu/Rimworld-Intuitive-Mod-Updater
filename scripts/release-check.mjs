@@ -95,7 +95,7 @@ const forbidden = [
   [/^data\/config\.json$/, 'a local config, which may hold a token and paths'],
   [/(^|\/)\.env(\..*)?$/, 'an environment file'],
   [/^NOTES\.txt$/, 'a local notes file'],
-  [/\.(exe|msi|dmg|zip|7z|rar|log|pem|p12|pfx)$/i, 'a build or secret artifact'],
+  [/\.(exe|msi|dmg|AppImage|flatpak|zip|7z|rar|log|pem|p12|pfx)$/i, 'a build or secret artifact'],
   [/\.(db|sqlite|sqlite3)$/i, 'a local database'],
 ];
 for (const file of files) {

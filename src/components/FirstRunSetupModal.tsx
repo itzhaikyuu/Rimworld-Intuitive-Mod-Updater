@@ -18,6 +18,7 @@ import type {
 } from '../types/mods';
 import { LanguageId, SUPPORTED_LANGUAGES, useTranslation } from '../i18n';
 import { desktopApi } from '../utils/desktopApi';
+import { rimWorldExeNames, rimWorldExePlaceholder } from '../utils/platformInfo';
 import {
   readUiPrefs,
   writeUiPrefs,
@@ -692,7 +693,7 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                 type="text"
                 value={rimWorldExePath}
                 onChange={(e) => setRimWorldExePath(e.target.value)}
-                placeholder="C:\Program Files (x86)\Steam\steamapps\common\RimWorld\RimWorldWin64.exe"
+                placeholder={rimWorldExePlaceholder()}
                 spellCheck={false}
                 className="flex-1 px-3 py-1.5 rounded-lg bg-black/30 border border-white/10 font-mono text-[11.5px] text-[var(--text-primary)]"
               />
@@ -711,10 +712,7 @@ export const FirstRunSetupModal: React.FC<FirstRunSetupModalProps> = ({
                     'firstRun.exeDetectedHint',
                     'Found automatically. Change it if RimWorld is installed somewhere else.'
                   )
-                : t(
-                    'firstRun.exeMissingHint',
-                    'RimWorld.exe was not found on this machine. Point RIMU at it now, or set it later in Settings.'
-                  )}
+                :                   t('firstRun.exeMissingHint', { exe: rimWorldExeNames() })}
             </p>
             {exeCheck &&
               !exeCheck.exists &&

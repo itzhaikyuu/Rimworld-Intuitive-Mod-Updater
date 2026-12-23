@@ -2,6 +2,7 @@ import { app } from 'electron';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type {
@@ -13,14 +14,10 @@ import { ensureDir, readConfig, writeConfig } from './config';
 import { resolveEffectivePaths } from './instances';
 import { writeModActiveToModsConfig } from './modsConfigXml';
 import { buildDependencySkipResult } from './dependencySkip';
-import {
-  RIMWORLD_APP_ID,
-  buildWorkshopBatchArgs,
-  buildWorkshopDownloadArgs,
-  parseBatchOutputLine,
-} from './steamcmdBatch';
+import { buildWorkshopDownloadArgs } from './steamcmdBatch';
 import {
   acquireSteamCmdSession,
+  hasSteamCmdSession,
   killProcessTree,
   releaseSteamCmdSession,
 } from './steamCmdSession';
@@ -63,6 +60,21 @@ async function withSteamCmdLock<T>(task: () => Promise<T>): Promise<T> {
 
 const STEAMCMD_ZIP_URL =
   'https://client-update.steamstatic.com/installer/steamcmd.zip';
+const STEAMCMD_LINUX_URL =
+  'https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz';
+
+/** SteamCMD ships a .exe on Windows and a shell script on Linux. */
+export function steamCmdBinaryName(
+  platform: NodeJS.Platform = process.platform
+): string {
+  return platform === 'win32' ? 'steamcmd.exe' : 'steamcmd.sh';
+}
+
+export function steamCmdDownloadUrl(
+  platform: NodeJS.Platform = process.platform
+): string {
+  return platform === 'win32' ? STEAMCMD_ZIP_URL : STEAMCMD_LINUX_URL;
+}
 
 type DownloadProgressFn = (event: SteamCmdDownloadProgressEvent) => void;
 
@@ -85,15 +97,6 @@ const activeSteamCmdDownloads = new Map<string, ChildProcess>();
  */
 const cancelledDownloads = new Set<string>();
 
-/**
- * Queue items taking part in a running batched SteamCMD download.
- *
- * One process downloads a whole batch, so there is no per-item child to kill:
- * cancelling an item records the intent above, the batch skips that item, and
- * the rest of the batch keeps going instead of being killed with it.
- */
-const batchDownloadItemIds = new Set<string>();
-
 export function isWorkshopDownloadCancelled(queueItemId: string): boolean {
   return cancelledDownloads.has(String(queueItemId ?? '').trim());
 }
@@ -102,9 +105,6 @@ export function cancelWorkshopDownload(queueItemId: string): boolean {
   const key = String(queueItemId ?? '').trim();
   if (!key) return false;
   cancelledDownloads.add(key);
-  // A batched run belongs to several queue items at once; killing it would
-  // cancel the ones the user kept. The batch checks this flag per item.
-  if (batchDownloadItemIds.has(key)) return true;
   const child = activeSteamCmdDownloads.get(key);
   if (!child) return true;
   activeSteamCmdDownloads.delete(key);
@@ -123,10 +123,22 @@ export function getSteamCmdCandidatePaths(savedPath: string): string[] {
 
   if (savedPath) pushUnique(savedPath);
 
+  const bin = steamCmdBinaryName();
   // RIMU's own copy first: it needs no administrator rights and is never tied
   // to a drive letter. Everything else is a guess based on this machine's
   // environment, not a fixed path.
-  pushUnique(path.join(app.getPath('userData'), 'steamcmd', 'steamcmd.exe'));
+  pushUnique(path.join(app.getPath('userData'), 'steamcmd', bin));
+
+  if (process.platform !== 'win32') {
+    const home = os.homedir();
+    pushUnique(path.join(home, '.steam', 'steamcmd', 'steamcmd.sh'));
+    pushUnique(path.join(home, '.steam', 'steamcmd', 'steamcmd'));
+    pushUnique(path.join(home, 'steamcmd', 'steamcmd.sh'));
+    pushUnique('/usr/games/steamcmd');
+    pushUnique('/usr/bin/steamcmd');
+    pushUnique('/usr/local/bin/steamcmd');
+    return candidates;
+  }
 
   const systemDrive = process.env.SystemDrive || '';
   if (systemDrive) {
@@ -191,6 +203,59 @@ async function resetStagingItem(
     .catch(() => {});
 }
 
+/**
+ * Staging items waiting for the warm SteamCMD session to end before cleanup.
+ *
+ * Deleting a downloaded item and its manifest while SteamCMD is still open
+ * confuses the next command in that process, so default-mode cleanup waits
+ * until the session is closed or RIMU quits.
+ */
+const deferredStagingResets: Array<{
+  stagingDir: string;
+  contentDir: string;
+}> = [];
+
+function removeStagingItemSync(stagingDir: string, contentDir: string): void {
+  try {
+    fs.rmSync(contentDir, { recursive: true, force: true });
+  } catch {
+    // already gone
+  }
+  for (const parts of [
+    ['steamapps', 'workshop', 'appworkshop_294100.acf'],
+    ['steamapps', 'workshop', 'temp'],
+  ]) {
+    try {
+      fs.rmSync(path.join(stagingDir, ...parts), {
+        recursive: true,
+        force: true,
+      });
+    } catch {
+      // already gone
+    }
+  }
+}
+
+function deferStagingReset(stagingDir: string, contentDir: string): void {
+  if (
+    !deferredStagingResets.some(
+      (entry) =>
+        entry.stagingDir === stagingDir && entry.contentDir === contentDir
+    )
+  ) {
+    deferredStagingResets.push({ stagingDir, contentDir });
+  }
+}
+
+async function flushDeferredStagingResets(stagingDir: string): Promise<void> {
+  for (let i = deferredStagingResets.length - 1; i >= 0; i -= 1) {
+    const entry = deferredStagingResets[i];
+    if (entry.stagingDir !== stagingDir) continue;
+    removeStagingItemSync(entry.stagingDir, entry.contentDir);
+    deferredStagingResets.splice(i, 1);
+  }
+}
+
 async function isDirWritable(dirPath: string): Promise<boolean> {
   try {
     await ensureDir(dirPath);
@@ -214,7 +279,7 @@ async function resolveSteamCmdInstallTarget(): Promise<{
   if (await isDirWritable(managedDir)) {
     return {
       dir: managedDir,
-      exe: path.join(managedDir, 'steamcmd.exe'),
+      exe: path.join(managedDir, steamCmdBinaryName()),
       usedFallback: false,
     };
   }
@@ -223,7 +288,7 @@ async function resolveSteamCmdInstallTarget(): Promise<{
   await ensureDir(fallbackDir);
   return {
     dir: fallbackDir,
-    exe: path.join(fallbackDir, 'steamcmd.exe'),
+    exe: path.join(fallbackDir, steamCmdBinaryName()),
     usedFallback: true,
   };
 }
@@ -243,25 +308,38 @@ async function runSilentSteamCmdVerification(exePath: string): Promise<void> {
 
 async function extractSteamCmdZip(zipPath: string, destDir: string): Promise<void> {
   await ensureDir(destDir);
-  await execFileAsync(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      'Expand-Archive -LiteralPath $env:STEAMCMD_ZIP -DestinationPath $env:STEAMCMD_DIR -Force',
-    ],
-    {
-      windowsHide: true,
-      shell: false,
-      timeout: 60000,
-      env: {
-        ...process.env,
-        STEAMCMD_ZIP: zipPath,
-        STEAMCMD_DIR: destDir,
-      },
-    }
-  );
+  if (process.platform === 'win32') {
+    await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'Expand-Archive -LiteralPath $env:STEAMCMD_ZIP -DestinationPath $env:STEAMCMD_DIR -Force',
+      ],
+      {
+        windowsHide: true,
+        shell: false,
+        timeout: 60000,
+        env: {
+          ...process.env,
+          STEAMCMD_ZIP: zipPath,
+          STEAMCMD_DIR: destDir,
+        },
+      }
+    );
+    return;
+  }
+  // Linux ships a .tar.gz; every Linux system has tar.
+  await execFileAsync('tar', ['-xzf', zipPath, '-C', destDir], {
+    shell: false,
+    timeout: 120000,
+  });
+  // The script and the bundled binaries have to be executable.
+  for (const rel of ['steamcmd.sh', 'linux32/steamcmd', 'linux32/steamerrorreporter']) {
+    const file = path.join(destDir, rel);
+    if (fs.existsSync(file)) await fsp.chmod(file, 0o755).catch(() => {});
+  }
 }
 
 export async function runSteamCmdAutoSetup(
@@ -325,7 +403,11 @@ export async function runSteamCmdAutoSetup(
       });
     }
 
-    const zipPath = path.join(target.dir, 'steamcmd.zip');
+    const zipPath = path.join(
+      target.dir,
+      process.platform === 'win32' ? 'steamcmd.zip' : 'steamcmd_linux.tar.gz'
+    );
+    const downloadUrl = steamCmdDownloadUrl();
     emit({
       type: 'status',
       phase: 'downloading',
@@ -333,10 +415,10 @@ export async function runSteamCmdAutoSetup(
     });
     emit({
       type: 'log',
-      line: `SteamCMD not found. Downloading ${STEAMCMD_ZIP_URL}...`,
+      line: `SteamCMD not found. Downloading ${downloadUrl}...`,
     });
 
-    const dlRes = await fetch(STEAMCMD_ZIP_URL);
+    const dlRes = await fetch(downloadUrl);
     if (!dlRes.ok || !dlRes.body) {
       throw new Error(`Failed to download SteamCMD (${dlRes.status})`);
     }
@@ -370,13 +452,13 @@ export async function runSteamCmdAutoSetup(
     await fsp.writeFile(zipPath, zipBuffer);
     emit({
       type: 'log',
-      line: `Downloaded steamcmd.zip (${(zipBuffer.byteLength / (1024 * 1024)).toFixed(2)} MB)`,
+      line: `Downloaded SteamCMD archive (${(zipBuffer.byteLength / (1024 * 1024)).toFixed(2)} MB)`,
     });
 
     emit({ type: 'status', phase: 'extracting', label: 'Extracting...' });
     emit({
       type: 'log',
-      line: `Extracting steamcmd.zip into ${target.dir}...`,
+      line: `Extracting SteamCMD archive into ${target.dir}...`,
     });
     await extractSteamCmdZip(zipPath, target.dir);
     await fsp.rm(zipPath, { force: true });
@@ -472,7 +554,7 @@ async function ensureSteamCmdExecutable(
   if (!installedPath) {
     return {
       error:
-        'SteamCMD could not be installed automatically. Open Settings, then Auto-Detect or browse to steamcmd.exe.',
+        `SteamCMD could not be installed automatically. Open Settings, then Auto-Detect or browse to ${steamCmdBinaryName()}.`,
     };
   }
   return { exe: installedPath };
@@ -533,7 +615,12 @@ function trackItemLine(params: {
     lower.includes('error! download item') ||
     lower.includes('failed (failure)') ||
     lower.includes('no connection') ||
-    lower.includes('failed to download')
+    lower.includes('failed to download') ||
+    lower.includes('another instance') ||
+    lower.includes('is already running') ||
+    lower.includes('steam is busy') ||
+    lower.includes('currently running') ||
+    lower.includes('failed to load steamui')
   ) {
     state.sawFailure = line;
   }
@@ -655,7 +742,13 @@ async function runDownloadWithSteamCmd(params: {
   // Without the flag every run starts from a clean staging folder, as before.
   // With it the folder and its manifest stay in place, so Steam only fetches
   // what changed; clearing them is then a deliberate repair, not a routine.
-  if (!fastMode) await resetStagingItem(stagingDir, expectedContentDir);
+  // A warm session that is already open keeps the staging folder: the previous
+  // item cleaned up after itself after install, and deleting the manifest under
+  // the live process would confuse the next command.
+  if (!fastMode && !hasSteamCmdSession(steamCmdExe, stagingDir)) {
+    await flushDeferredStagingResets(stagingDir);
+    await resetStagingItem(stagingDir, expectedContentDir);
+  }
 
   const args = buildWorkshopDownloadArgs(stagingDir, cleanId, {
     validate: !fastMode,
@@ -788,11 +881,13 @@ async function runDownloadWithSteamCmd(params: {
     }
   };
 
+  // One SteamCMD process serves the whole queue: every item is queued into the
+  // same warm session, one after the other, instead of starting a new process
+  // (and a fresh anonymous login) for each mod. A plain spawn is only the
+  // fallback when a session cannot stay open.
   const runOnce = async (): Promise<AttemptResult> => {
-    if (fastMode) {
-      const viaSession = await runSessionAttempt();
-      if (viaSession) return viaSession;
-    }
+    const viaSession = await runSessionAttempt();
+    if (viaSession) return viaSession;
     return runAttempt();
   };
 
@@ -828,6 +923,9 @@ async function runDownloadWithSteamCmd(params: {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
       // The pause is a long window for a cancel to arrive.
       if (isWorkshopDownloadCancelled(queueItemId)) break;
+      // Never delete the manifest of a live session: stop it first.
+      if (hasSteamCmdSession(steamCmdExe, stagingDir)) releaseSteamCmdSession();
+      await flushDeferredStagingResets(stagingDir);
       await resetStagingItem(stagingDir, expectedContentDir);
       attempt = await runOnce();
     }
@@ -835,6 +933,8 @@ async function runDownloadWithSteamCmd(params: {
   });
 
   if (execResult.cancelled || isWorkshopDownloadCancelled(queueItemId)) {
+    if (hasSteamCmdSession(steamCmdExe, stagingDir)) releaseSteamCmdSession();
+    await flushDeferredStagingResets(stagingDir);
     await resetStagingItem(stagingDir, expectedContentDir);
     return {
       ok: false,
@@ -891,6 +991,8 @@ async function runDownloadWithSteamCmd(params: {
   // Cancelled after Steam finished but before anything was copied: the mod
   // must not land in the Mods folder after the user asked it to stop.
   if (isWorkshopDownloadCancelled(queueItemId)) {
+    if (hasSteamCmdSession(steamCmdExe, stagingDir)) releaseSteamCmdSession();
+    await flushDeferredStagingResets(stagingDir);
     await resetStagingItem(stagingDir, expectedContentDir);
     return {
       ok: false,
@@ -903,6 +1005,7 @@ async function runDownloadWithSteamCmd(params: {
   return installStagedWorkshopItem({
     queueItemId,
     workshopId: cleanId,
+    steamCmdExe,
     stagingDir,
     expectedContentDir,
     modsFolderPath,
@@ -915,12 +1018,13 @@ async function runDownloadWithSteamCmd(params: {
 /**
  * Turns a SteamCMD staging folder into a mod in the Mods folder.
  *
- * Shared by the single-item download and the batched one, so both name
- * folders, take backups and write the load order the same way.
+ * Used by every download, so folders, backups and the load order are handled
+ * the same way each time.
  */
 async function installStagedWorkshopItem(params: {
   queueItemId: string;
   workshopId: string;
+  steamCmdExe: string;
   stagingDir: string;
   expectedContentDir: string;
   modsFolderPath: string;
@@ -932,6 +1036,7 @@ async function installStagedWorkshopItem(params: {
   const {
     queueItemId,
     workshopId,
+    steamCmdExe,
     stagingDir,
     expectedContentDir,
     modsFolderPath,
@@ -944,6 +1049,8 @@ async function installStagedWorkshopItem(params: {
   // Cancelled after Steam finished but before anything was copied: the mod
   // must not land in the Mods folder after the user asked it to stop.
   if (isWorkshopDownloadCancelled(queueItemId)) {
+    if (hasSteamCmdSession(steamCmdExe, stagingDir)) releaseSteamCmdSession();
+    await flushDeferredStagingResets(stagingDir);
     await resetStagingItem(stagingDir, expectedContentDir);
     return {
       ok: false,
@@ -1097,8 +1204,15 @@ async function installStagedWorkshopItem(params: {
 
     // The mod now lives in the Mods folder. Without the cache flag the staged
     // copy is dead weight; with it, it is what makes the next update small.
+    // A live SteamCMD session keeps its workshop manifest in memory, so the
+    // cleanup waits until the session ends instead of deleting it underneath.
     if (!keepStagedCopy) {
-      await resetStagingItem(stagingDir, expectedContentDir);
+      if (hasSteamCmdSession(steamCmdExe, stagingDir)) {
+        deferStagingReset(stagingDir, expectedContentDir);
+      } else {
+        await flushDeferredStagingResets(stagingDir);
+        await resetStagingItem(stagingDir, expectedContentDir);
+      }
     }
 
     onProgress({
@@ -1146,361 +1260,6 @@ export async function downloadWorkshopModWithSteamCmd(params: {
   } finally {
     cancelledDownloads.delete(String(params.queueItemId ?? '').trim());
   }
-}
-
-/**
- * Runs one SteamCMD process for a whole batch and streams its output to the
- * queue item Steam is currently working on.
- *
- * Steam names the item in its progress lines, so the batch can report per-mod
- * progress even though a single process does the work.
- */
-function runBatchSteamCmdAttempt(params: {
-  steamCmdExe: string;
-  args: string[];
-  firstWorkshopId: string;
-  queueIdByWorkshopId: Map<string, string>;
-  onProgress: DownloadProgressFn;
-}): Promise<void> {
-  return new Promise((resolve) => {
-    let currentWorkshopId = params.firstWorkshopId;
-    let currentProgress = 15;
-    let downloadedBytes = 0;
-    let totalBytes = 0;
-
-    const child = spawn(params.steamCmdExe, params.args, {
-      cwd: path.dirname(params.steamCmdExe),
-      windowsHide: true,
-      shell: false,
-    });
-
-    const handleChunk = (chunk: Buffer) => {
-      for (const rawLine of chunk.toString('utf-8').split(/\r?\n|\r/)) {
-        const line = rawLine.trim();
-        if (!line) continue;
-        const parsed = parseBatchOutputLine(line);
-
-        if (parsed.workshopId && params.queueIdByWorkshopId.has(parsed.workshopId)) {
-          if (parsed.workshopId !== currentWorkshopId) {
-            currentWorkshopId = parsed.workshopId;
-            currentProgress = 15;
-            downloadedBytes = 0;
-            totalBytes = 0;
-          }
-        }
-
-        const queueItemId = params.queueIdByWorkshopId.get(currentWorkshopId);
-        if (!queueItemId) continue;
-
-        if (parsed.sawSuccess) currentProgress = Math.max(currentProgress, 85);
-        if (parsed.percent !== null) {
-          currentProgress = Math.max(
-            currentProgress,
-            Math.min(85, Math.round(35 + parsed.percent * 0.5))
-          );
-        }
-        if (parsed.downloadedBytes !== null) downloadedBytes = parsed.downloadedBytes;
-        if (parsed.totalBytes !== null) totalBytes = parsed.totalBytes;
-
-        params.onProgress({
-          queueItemId,
-          workshopId: currentWorkshopId,
-          progress: currentProgress,
-          statusText: 'Downloading via SteamCMD...',
-          logLine: line,
-          level: parsed.isError && !parsed.sawSuccess ? 'warn' : 'info',
-          downloadedBytes: downloadedBytes || undefined,
-          totalBytes: totalBytes || undefined,
-        });
-      }
-    };
-
-    child.stdout?.on('data', handleChunk);
-    child.stderr?.on('data', handleChunk);
-    child.on('error', () => resolve());
-    child.on('close', () => resolve());
-  });
-}
-
-export interface SteamCmdBatchRequestItem {
-  queueItemId: string;
-  workshopId: string;
-  skipIfInstalled?: boolean;
-}
-
-/**
- * Downloads a batch through the warm SteamCMD process, one item at a time.
- *
- * Returns false when no process can be kept open, so the caller starts a plain
- * process for the batch instead.
- */
-async function runBatchSteamCmdSession(params: {
-  steamCmdExe: string;
-  stagingDir: string;
-  pending: Array<{ queueItemId: string; workshopId: string }>;
-  onProgress: DownloadProgressFn;
-}): Promise<boolean> {
-  const session = await acquireSteamCmdSession(
-    params.steamCmdExe,
-    params.stagingDir
-  );
-  if (!session) return false;
-
-  for (const entry of params.pending) {
-    if (isWorkshopDownloadCancelled(entry.queueItemId)) continue;
-
-    let progress = 15;
-    let downloadedBytes = 0;
-    let totalBytes = 0;
-    const result = await session.download(entry.workshopId, {
-      onLine: (line) => {
-        const parsed = parseBatchOutputLine(line);
-        if (parsed.sawSuccess) progress = Math.max(progress, 85);
-        if (parsed.percent !== null) {
-          progress = Math.max(
-            progress,
-            Math.min(85, Math.round(35 + parsed.percent * 0.5))
-          );
-        }
-        if (parsed.downloadedBytes !== null) {
-          downloadedBytes = parsed.downloadedBytes;
-        }
-        if (parsed.totalBytes !== null) totalBytes = parsed.totalBytes;
-
-        params.onProgress({
-          queueItemId: entry.queueItemId,
-          workshopId: entry.workshopId,
-          progress,
-          statusText: 'Downloading via SteamCMD...',
-          logLine: line,
-          level: parsed.isError && !parsed.sawSuccess ? 'warn' : 'info',
-          downloadedBytes: downloadedBytes || undefined,
-          totalBytes: totalBytes || undefined,
-        });
-      },
-      shouldCancel: () => isWorkshopDownloadCancelled(entry.queueItemId),
-    });
-    if (result.cancelled) continue;
-    // A session that dies, or one that stops answering, is not worth waiting
-    // on: the remaining items go through the per-item path, which retries.
-    if (result.exited || result.timedOut) break;
-  }
-
-  return true;
-}
-
-export async function downloadWorkshopBatchWithSteamCmd(params: {
-  items: SteamCmdBatchRequestItem[];
-  targetFolder?: string;
-  backupUpdatedMods?: boolean;
-  onProgress: DownloadProgressFn;
-}): Promise<SteamCmdDownloadResult[]> {
-  const { items, onProgress } = params;
-  if (items.length === 0) return [];
-
-  const cfg = await readConfig();
-  const fastMode = cfg.steamCmdFastMode === true;
-  const effectivePaths = await resolveEffectivePaths(cfg);
-  const modsFolderPath =
-    params.targetFolder?.trim() || effectivePaths.modsFolderPath;
-  const backupUpdatedMods =
-    typeof params.backupUpdatedMods === 'boolean'
-      ? params.backupUpdatedMods
-      : cfg.backupUpdatedMods;
-
-  const itemResults: Array<SteamCmdDownloadResult | null> = items.map(
-    () => null
-  );
-  const pending: Array<{
-    index: number;
-    queueItemId: string;
-    workshopId: string;
-  }> = [];
-
-  for (const [index, item] of items.entries()) {
-    const cleanId = item.workshopId.trim();
-    if (!/^\d{5,12}$/.test(cleanId)) {
-      itemResults[index] = {
-        ok: false,
-        workshopId: cleanId,
-        error: `Invalid Workshop numeric ID: ${cleanId}`,
-      };
-      continue;
-    }
-
-    // Auto-queued dependencies only need confirming, exactly like the
-    // single-item path: a stale renderer scan must not download Harmony twice.
-    if (item.skipIfInstalled) {
-      const skipped = await buildDependencySkipResult({
-        queueItemId: item.queueItemId,
-        workshopId: cleanId,
-        modsFolderPath,
-        onProgress,
-      });
-      if (skipped) {
-        itemResults[index] = skipped;
-        continue;
-      }
-    }
-
-    if (isWorkshopDownloadCancelled(item.queueItemId)) {
-      itemResults[index] = {
-        ok: false,
-        workshopId: cleanId,
-        cancelled: true,
-        error: 'Download cancelled.',
-      };
-      continue;
-    }
-
-    pending.push({ index, queueItemId: item.queueItemId, workshopId: cleanId });
-  }
-
-  const cleanupCancels = () => {
-    for (const entry of pending) {
-      cancelledDownloads.delete(entry.queueItemId);
-    }
-  };
-  const finish = () =>
-    itemResults.map(
-      (result, index) =>
-        result ?? {
-          ok: false,
-          workshopId: items[index]?.workshopId?.trim() ?? '',
-          error: 'No download result was produced.',
-        }
-    );
-
-  if (pending.length === 0) {
-    cleanupCancels();
-    return finish();
-  }
-
-  const steamCmd = await ensureSteamCmdExecutable(
-    onProgress,
-    pending[0].queueItemId,
-    pending[0].workshopId
-  );
-  if ('error' in steamCmd) {
-    for (const entry of pending) {
-      itemResults[entry.index] = {
-        ok: false,
-        workshopId: entry.workshopId,
-        error: steamCmd.error,
-      };
-    }
-    cleanupCancels();
-    return finish();
-  }
-
-  const stagingDir = path.join(app.getPath('userData'), 'steamcmd-staging');
-  await ensureDir(stagingDir);
-  const contentDirFor = (workshopId: string) =>
-    path.join(
-      stagingDir,
-      'steamapps',
-      'workshop',
-      'content',
-      RIMWORLD_APP_ID,
-      workshopId
-    );
-
-  // Cached content and the manifest that describes it stay together: neither
-  // is cleared on its own, so Steam never sees a manifest without files.
-  if (!fastMode) {
-    for (const entry of pending) {
-      await resetStagingItem(stagingDir, contentDirFor(entry.workshopId));
-    }
-  }
-
-  const queueIdByWorkshopId = new Map(
-    pending.map((entry) => [entry.workshopId, entry.queueItemId])
-  );
-  const batchItemIds = new Set(pending.map((entry) => entry.queueItemId));
-  for (const id of batchItemIds) batchDownloadItemIds.add(id);
-
-  onProgress({
-    queueItemId: pending[0].queueItemId,
-    workshopId: pending[0].workshopId,
-    progress: 10,
-    statusText: `Downloading ${pending.length} mods in one SteamCMD pass...`,
-    logLine: `Running one SteamCMD pass for ${pending.length} Workshop item(s): ${pending
-      .map((entry) => entry.workshopId)
-      .join(', ')}`,
-    level: 'info',
-  });
-
-  try {
-    await withSteamCmdLock(async () => {
-      if (fastMode) {
-        const usedSession = await runBatchSteamCmdSession({
-          steamCmdExe: steamCmd.exe,
-          stagingDir,
-          pending,
-          onProgress,
-        });
-        if (usedSession) return;
-      }
-      await runBatchSteamCmdAttempt({
-        steamCmdExe: steamCmd.exe,
-        args: buildWorkshopBatchArgs(
-          stagingDir,
-          pending.map((entry) => entry.workshopId),
-          { validate: !fastMode }
-        ),
-        firstWorkshopId: pending[0].workshopId,
-        queueIdByWorkshopId,
-        onProgress,
-      });
-    });
-  } finally {
-    for (const id of batchItemIds) batchDownloadItemIds.delete(id);
-  }
-
-  for (const entry of pending) {
-    const stagedDir = contentDirFor(entry.workshopId);
-
-    if (isWorkshopDownloadCancelled(entry.queueItemId)) {
-      await resetStagingItem(stagingDir, stagedDir);
-      itemResults[entry.index] = {
-        ok: false,
-        workshopId: entry.workshopId,
-        cancelled: true,
-        error: 'Download cancelled.',
-      };
-      continue;
-    }
-
-    const stagedAbout = fs.existsSync(
-      path.join(stagedDir, 'About', 'About.xml')
-    );
-    if (!stagedAbout) {
-      // Steam was told about the item but nothing usable landed. The single
-      // item path retries with back-off and reports a precise reason.
-      itemResults[entry.index] = await runDownloadWithSteamCmd({
-        queueItemId: entry.queueItemId,
-        workshopId: entry.workshopId,
-        targetFolder: modsFolderPath,
-        backupUpdatedMods,
-        onProgress,
-      });
-      continue;
-    }
-
-    itemResults[entry.index] = await installStagedWorkshopItem({
-      queueItemId: entry.queueItemId,
-      workshopId: entry.workshopId,
-      stagingDir,
-      expectedContentDir: stagedDir,
-      modsFolderPath,
-      backupUpdatedMods,
-      keepStagedCopy: fastMode,
-      onProgress,
-    });
-  }
-
-  cleanupCancels();
-  return finish();
 }
 
 /**
@@ -1553,4 +1312,8 @@ export async function prewarmSteamCmd(): Promise<boolean> {
 /** Closes the warm SteamCMD process, e.g. when RIMU quits. */
 export function releaseSteamCmdProcess(): void {
   releaseSteamCmdSession();
+  // RIMU is quitting: finish any cleanup that waited for the live session.
+  for (const entry of deferredStagingResets.splice(0)) {
+    removeStagingItemSync(entry.stagingDir, entry.contentDir);
+  }
 }

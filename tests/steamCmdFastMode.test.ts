@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  buildWorkshopBatchArgs,
-  buildWorkshopDownloadArgs,
-} from '../electron/steamcmdBatch';
+import { buildWorkshopDownloadArgs } from '../electron/steamcmdBatch';
 import {
   buildSessionDownloadCommand,
   isDownloadFailureLine,
@@ -23,16 +20,6 @@ test('a cached download keeps the login and skips the hash pass', () => {
   // The default path is unchanged.
   const plain = buildWorkshopDownloadArgs('C:\\staging', '123456');
   assert.ok(plain.includes('validate'));
-});
-
-test('a cached batch drops a validate per item but keeps one login', () => {
-  const args = buildWorkshopBatchArgs('C:\\staging', ['111111', '222222'], {
-    validate: false,
-  });
-  const joined = args.join(' ');
-  assert.ok(!joined.includes('validate'));
-  assert.equal(args.filter((arg) => arg === '+login').length, 1);
-  assert.equal(joined.split('+workshop_download_item').length - 1, 2);
 });
 
 test('reads the prompt and the per-item end of a SteamCMD session', () => {

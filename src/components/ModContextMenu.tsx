@@ -1,8 +1,10 @@
 import React, { useEffect } from 'react';
 import {
+  Bookmark,
   Compass,
   Download,
   FolderOpen,
+  ListChecks,
   ListPlus,
   RotateCcw,
   TriangleAlert,
@@ -40,6 +42,12 @@ interface ModContextMenuProps {
   onDownloadNow?: (workshopId: string) => void;
   /** Opens the backups RIMU kept for this mod, so an update can be undone. */
   onRestoreBackup?: (folder: string) => void;
+  /** Explains why this mod sits at its current load-order position. */
+  onWhyHere?: (folder: string) => void;
+  /** Whether the mod is bookmarked as saved. */
+  saved?: boolean;
+  /** Bookmarks or unbookmarks the mod. */
+  onToggleSaved?: (folder: string) => void;
   /**
    * Names of the active mods that declare this mod as a dependency, so
    * switching it off is not a blind action. Empty or omitted when nothing
@@ -61,6 +69,9 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
   onQueueDownload,
   onDownloadNow,
   onRestoreBackup,
+  onWhyHere,
+  saved = false,
+  onToggleSaved,
   requiredBy = [],
   onClose,
 }) => {
@@ -92,7 +103,9 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
     (showDownload ? 1 : 0) +
     (showQueue ? 1 : 0) +
     (showWorkshop ? 1 : 0) +
-    (onRestoreBackup ? 1 : 0);
+    (onRestoreBackup ? 1 : 0) +
+    (onWhyHere ? 1 : 0) +
+    (onToggleSaved ? 1 : 0);
   const height =
     HEADING_HEIGHT +
     rows * ITEM_HEIGHT +
@@ -205,6 +218,36 @@ export const ModContextMenu: React.FC<ModContextMenuProps> = ({
           >
             <RotateCcw className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
             {t('contextMenu.restoreBackup', 'Restore previous version…')}
+          </button>
+        )}
+        {onWhyHere && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onWhyHere(target.folder);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-left text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+          >
+            <ListChecks className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+            {t('contextMenu.whyHere', 'Why is it here?')}
+          </button>
+        )}
+        {onToggleSaved && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onToggleSaved(target.folder);
+              onClose();
+            }}
+            className="flex w-full items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-left text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+          >
+            <Bookmark className={`h-3.5 w-3.5 text-[var(--accent)] ${saved ? 'fill-current' : ''}`} aria-hidden="true" />
+            {saved
+              ? t('contextMenu.unsaveMod', 'Remove from saved')
+              : t('contextMenu.saveMod', 'Save this mod')}
           </button>
         )}
         <button

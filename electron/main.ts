@@ -11,6 +11,7 @@ import {
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import type { ConfigUpdatePatch } from '../src/types/mods';
 import {
@@ -56,6 +57,21 @@ import { clearStorageArea, measureStorageAreas } from './storageUsage';
 import type { WorkshopItemStatus } from './steamPageScripts';
 import { compareSaveToActive, normalizePackageId, parseSaveModsFromFile } from './saveMods';
 import { checkLoadOrderFromDisk } from './loadOrderCheck';
+import {
+  bundledReplacementRules,
+  findReplacementSuggestions,
+} from './useThisInstead';
+import {
+  buildTranslationCoverage,
+  scanModLanguageFolders,
+} from './translationFinder';
+import { isRimWorldRunning } from './gameProcess';
+import {
+  buildLinuxLaunchSpec,
+  nativeRuntimeExeError,
+  normalizeLinuxRuntime,
+} from './linuxRuntime';
+import { getSteamLibraryFolders } from './steamPaths';
 import { quarantineConfigFiles } from './orphanConfigs';
 import { replaceActiveModsInXml } from './loadOrder';
 import {
@@ -162,7 +178,6 @@ import {
 } from './mods';
 import {
   detectExistingSteamCmd,
-  downloadWorkshopBatchWithSteamCmd,
   downloadWorkshopModWithSteamCmd,
   runSteamCmdAutoSetup,
 } from './steamcmd';
@@ -196,6 +211,7 @@ import {
   recordPromptAttempt,
 } from './migrationPromptState';
 import { migrateLegacyNameFolders } from './legacyNames';
+import { repairWindowsImportedPaths } from './windowsImport';
 import { listUnusedGameMods, removeUnusedGameMods } from './unusedMods';
 import {
   deleteSorterInstances,
@@ -207,6 +223,7 @@ import {
   copyHeldBackMods,
   installModpack,
   pickModpackFile,
+  saveMergedModpack,
 } from './modpackFiles';
 import { fetchModpackLink, fetchPackInfo, shareModpackLink } from './modpackShare';
 import { readPackExtra, savePackExtra } from './packExtras';
@@ -244,7 +261,13 @@ let legacyMigrationInfo: {
   migratedFolders: number;
   repairedPaths: number;
   repairedInstanceConfigs: number;
-} = { migratedFolders: 0, repairedPaths: 0, repairedInstanceConfigs: 0 };
+  importedWindowsPaths: number;
+} = {
+  migratedFolders: 0,
+  repairedPaths: 0,
+  repairedInstanceConfigs: 0,
+  importedWindowsPaths: 0,
+};
 
 // RIMU's user-data folder moved from "rimworld-mod-updater" to "RIMU".
 // Electron derives the folder from package.json, which differs between dev and
@@ -934,6 +957,10 @@ function registerIpcHandlers(): void {
         typeof patch.hideOlderVersionWarnings === 'boolean'
           ? patch.hideOlderVersionWarnings
           : (current.hideOlderVersionWarnings ?? false),
+      hideLogErrorBanner:
+        typeof patch.hideLogErrorBanner === 'boolean'
+          ? patch.hideLogErrorBanner
+          : (current.hideLogErrorBanner ?? false),
       backupRetention:
         typeof patch.backupRetention === 'number' &&
         [0, 2, 3, 5].includes(patch.backupRetention)
@@ -942,6 +969,25 @@ function registerIpcHandlers(): void {
       // A settings save has to keep the download flag: it is not in the form,
       // so leaving it out here would switch it off on every save.
       steamCmdFastMode: current.steamCmdFastMode === true,
+      // Linux runtime (Proton/Wine): kept when a save does not touch it.
+      linuxRuntime:
+        patch.linuxRuntime === 'native' ||
+        patch.linuxRuntime === 'proton' ||
+        patch.linuxRuntime === 'wine'
+          ? patch.linuxRuntime
+          : normalizeLinuxRuntime(current.linuxRuntime),
+      linuxProtonPrefix:
+        typeof patch.linuxProtonPrefix === 'string'
+          ? patch.linuxProtonPrefix.trim()
+          : (current.linuxProtonPrefix ?? ''),
+      linuxWinePrefix:
+        typeof patch.linuxWinePrefix === 'string'
+          ? patch.linuxWinePrefix.trim()
+          : (current.linuxWinePrefix ?? ''),
+      linuxRuntimeCommand:
+        typeof patch.linuxRuntimeCommand === 'string'
+          ? patch.linuxRuntimeCommand.trim()
+          : (current.linuxRuntimeCommand ?? ''),
     };
 
     await writeConfig(updated);
@@ -985,10 +1031,17 @@ function registerIpcHandlers(): void {
         ? path.dirname(cfg.steamCmdPath)
         : undefined;
     const result = await dialog.showOpenDialog(mainWindow!, {
-      title: 'Select steamcmd.exe',
+      title:
+        process.platform === 'win32'
+          ? 'Select steamcmd.exe'
+          : 'Select steamcmd.sh',
       defaultPath: defaultDir,
       filters: [
-        { name: 'SteamCMD Executable', extensions: ['exe'] },
+        {
+          name: 'SteamCMD',
+          extensions:
+            process.platform === 'win32' ? ['exe'] : ['sh', 'bin', '*'],
+        },
         { name: 'All Files', extensions: ['*'] },
       ],
       properties: ['openFile'],
@@ -1202,11 +1255,64 @@ function registerIpcHandlers(): void {
       }
     }
 
-    const child = spawn(exePath, launchArgs, {
-      cwd: path.dirname(exePath),
-      detached: true,
-      stdio: 'ignore',
+    // A Windows .exe cannot start directly on Linux; say so instead of failing
+    // with a bare EACCES.
+    const exeRuntimeError = nativeRuntimeExeError(cfg, exePath);
+    if (exeRuntimeError) throw new Error(exeRuntimeError);
+
+    // On Linux the Windows game runs through Proton or Wine when selected.
+    // The native runtime starts the executable directly, as before.
+    const linuxSpec = buildLinuxLaunchSpec({
+      cfg,
+      exePath,
+      launchArgs,
+      libraries: getSteamLibraryFolders(process.platform, process.env, os.homedir()),
+      home: os.homedir(),
     });
+    // A spawn failure arrives as an 'error' event; without a listener it is an
+    // uncaught exception and Electron shows its crash dialog. Wait for the
+    // start (or the error) and report a readable message instead.
+    const spawnGame = (
+      command: string,
+      spawnArgs: string[],
+      env?: NodeJS.ProcessEnv
+    ): Promise<ReturnType<typeof spawn>> =>
+      new Promise((resolve, reject) => {
+        const child = spawn(command, spawnArgs, {
+          cwd: path.dirname(exePath),
+          detached: true,
+          stdio: 'ignore',
+          ...(env ? { env } : {}),
+        });
+        const onError = (err: NodeJS.ErrnoException) => {
+          child.removeListener('spawn', onSpawn);
+          reject(err);
+        };
+        const onSpawn = () => {
+          child.removeListener('error', onError);
+          // Errors after a successful start must never crash the app.
+          child.on('error', () => {});
+          resolve(child);
+        };
+        child.once('error', onError);
+        child.once('spawn', onSpawn);
+      });
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = linuxSpec
+        ? await spawnGame(linuxSpec.command, linuxSpec.args, {
+            ...process.env,
+            ...linuxSpec.env,
+          })
+        : await spawnGame(exePath, launchArgs);
+    } catch (err) {
+      const nodeErr = err as NodeJS.ErrnoException;
+      const reason =
+        nodeErr.code === 'EACCES'
+          ? `Permission denied for ${path.basename(exePath)}. Check the file permissions or the Linux game runtime in Settings.`
+          : nodeErr.message;
+      throw new Error(reason);
+    }
     child.unref();
     return {
       ok: true,
@@ -1930,34 +2036,6 @@ function registerIpcHandlers(): void {
     }
   );
 
-  // Batched download: one SteamCMD process (and one anonymous login) for a
-  // whole group of queue items, so a full update queue is not rate-limited on
-  // repeated logins.
-  ipcHandle(
-    'steamcmd:downloadBatch',
-    async (
-      event,
-      params: {
-        items: Array<{
-          queueItemId: string;
-          workshopId: string;
-          skipIfInstalled?: boolean;
-        }>;
-        targetFolder?: string;
-        backupUpdatedMods?: boolean;
-      }
-    ) => {
-      return downloadWorkshopBatchWithSteamCmd({
-        ...params,
-        onProgress: (progressEvent) => {
-          if (!event.sender.isDestroyed()) {
-            event.sender.send('steamcmd:download-progress', progressEvent);
-          }
-        },
-      });
-    }
-  );
-
   ipcHandle('workshop:fetchDetails', async (_event, workshopId: string) => {
     return fetchWorkshopItemDetails(workshopId);
   });
@@ -2411,6 +2489,69 @@ function registerIpcHandlers(): void {
     });
   });
 
+  // "Use This Instead": installed mods that the community replacement list
+  // names as replaced. Read-only; the window only shows suggestions and lets
+  // the user download a replacement if they choose to.
+  ipcHandle('mods:useThisInstead', async () => {
+    const effective = await resolveEffectivePaths();
+    const cfg = await readConfig();
+    const exePath = resolveRimWorldExePath(cfg.rimWorldExePath);
+    const mods = await scanModsFolder(
+      effective.modsFolderPath,
+      effective.modsConfigPath,
+      {
+        exePath: cfg.rimWorldExePath,
+        fallbackModsFolderPath: cfg.modsFolderPath,
+      }
+    );
+    return findReplacementSuggestions({
+      mods: mods.map((mod) => ({
+        folder: mod.folder,
+        name: mod.name,
+        packageId: mod.packageId,
+        workshopId: mod.workshopId,
+        enabled: mod.enabled,
+      })),
+      rules: bundledReplacementRules(),
+      gameLine: readInstalledGameVersion({
+        modsFolderPath: effective.modsFolderPath,
+        rimWorldExePath: exePath,
+      }),
+    });
+  });
+
+  // Translation finder: which installed mods ship text in the chosen
+  // language, read from each mod's own Languages/ folder. Read-only.
+  ipcHandle('mods:translations', async (_event, language?: unknown) => {
+    const effective = await resolveEffectivePaths();
+    const cfg = await readConfig();
+    const mods = await scanModsFolder(
+      effective.modsFolderPath,
+      effective.modsConfigPath,
+      {
+        exePath: cfg.rimWorldExePath,
+        fallbackModsFolderPath: cfg.modsFolderPath,
+      }
+    );
+    const withLanguages = await Promise.all(
+      mods
+        .filter((mod) => !mod.isDlc && !mod.isCore)
+        .map(async (mod) => ({
+          folder: mod.folder,
+          name: mod.name,
+          packageId: mod.packageId,
+          enabled: mod.enabled,
+          languages: await scanModLanguageFolders(
+            path.join(effective.modsFolderPath, mod.folder)
+          ),
+        }))
+    );
+    return buildTranslationCoverage(
+      withLanguages,
+      typeof language === 'string' && language.trim() ? language : 'English'
+    );
+  });
+
   // Settings files for mods that are no longer installed. Only the active
   // instance's Config folder is accepted, and files are moved, never deleted.
   ipcHandle(
@@ -2442,6 +2583,11 @@ function registerIpcHandlers(): void {
   ipcHandle('instances:scenariosRestored', async () => {
     return scenariosRestoredInfo;
   });
+
+  // Whether the game is open, so auto-update can wait until it closes.
+  ipcHandle('app:isGameRunning', async () => ({
+    running: await isRimWorldRunning(),
+  }));
 
   ipcHandle('app:legacyMigration', async () => {
     return legacyMigrationInfo;
@@ -2488,6 +2634,11 @@ function registerIpcHandlers(): void {
     const picked = await pickModpackFile();
     if (picked?.path) rememberPick(picked.path);
     return picked;
+  });
+  ipcHandle('modpacks:saveMerged', async (_event, pack: unknown) => {
+    const saved = await saveMergedModpack(pack);
+    if (saved?.path) rememberPick(saved.path);
+    return saved;
   });
 
   // Sharing a list is an upload of text to a paste host; importing reads it
@@ -2905,6 +3056,11 @@ app.whenReady().then(async () => {
         },
       ]).catch(() => ({ renamed: [], merged: [], skipped: [], failed: [] }))
     : { renamed: [], merged: [], skipped: [], failed: [] };
+  // Settings copied from a Windows PC hold `C:\...` paths. Rewrite them to the
+  // matching Linux folders before anything reads them.
+  const windowsImport = await repairWindowsImportedPaths().catch(() => ({
+    importedPaths: 0,
+  }));
   const legacyNamePaths = await repairLegacyNamePaths().catch(() => ({
     repairedPaths: 0,
   }));
@@ -2919,6 +3075,7 @@ app.whenReady().then(async () => {
     migratedFolders: legacyFolders.renamed.length + legacyFolders.merged.length,
     repairedPaths: legacyNamePaths.repairedPaths,
     repairedInstanceConfigs: instanceConfigRepair.repaired,
+    importedWindowsPaths: windowsImport.importedPaths,
   };
 
   await importAndSyncFromRimSort().catch(() => {});

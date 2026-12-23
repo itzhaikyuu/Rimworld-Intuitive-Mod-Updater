@@ -76,6 +76,12 @@ let zipSupportPromise: Promise<boolean> | null = null;
 async function tarSupportsZip(): Promise<boolean> {
   if (zipSupportPromise) return zipSupportPromise;
   zipSupportPromise = (async () => {
+    if (process.platform !== 'win32') {
+      // Linux and macOS have no bsdtar zip writer; the `zip` tool is what
+      // makes real .zip archives there.
+      const probe = await runCommand('zip', ['-v']);
+      return probe.code === 0;
+    }
     const probeDir = await fsp
       .mkdtemp(path.join(os.tmpdir(), 'rimu-tar-probe-'))
       .catch(() => null);
@@ -171,6 +177,41 @@ function psQuote(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
+/** Writes a real .zip on Linux and macOS with `zip`, falling back to 7-Zip. */
+async function compressWithZip(
+  entries: string[][],
+  destination: string
+): Promise<string | null> {
+  await fsp.mkdir(path.dirname(destination), { recursive: true });
+  await fsp.rm(destination, { force: true }).catch(() => {});
+  let lastError = '';
+  for (const [dir, name] of entries) {
+    const zipRes = await runCommand(
+      'zip',
+      ['-r', '-q', destination, name],
+      undefined,
+      dir
+    );
+    if (zipRes.code === 0) continue;
+    const sevenRes = await runCommand(
+      '7z',
+      ['a', '-tzip', '-y', destination, name],
+      undefined,
+      dir
+    );
+    if (sevenRes.code === 0) continue;
+    lastError = zipRes.stderr.trim() || sevenRes.stderr.trim();
+    break;
+  }
+  if (lastError || !(await isFile(destination))) {
+    return (
+      lastError ||
+      'Could not create the backup archive. Install the zip package and try again.'
+    );
+  }
+  return null;
+}
+
 async function compressWithPowerShell(
   entries: string[],
   destination: string
@@ -193,6 +234,30 @@ async function extractZip(archivePath: string, targetDir: string): Promise<strin
   // before it is unpacked rather than trusted because RIMU writes most of them.
   const unsafe = await unsafeArchiveReason(archivePath);
   if (unsafe) return unsafe;
+
+  if (process.platform !== 'win32') {
+    const unzipRes = await runCommand('unzip', [
+      '-o',
+      '-q',
+      archivePath,
+      '-d',
+      targetDir,
+    ]);
+    if (unzipRes.code === 0) return null;
+    const sevenRes = await runCommand('7z', [
+      'x',
+      '-y',
+      `-o${targetDir}`,
+      archivePath,
+    ]);
+    if (sevenRes.code === 0) return null;
+    return (
+      unzipRes.stderr.trim() ||
+      sevenRes.stderr.trim() ||
+      'Could not read the backup archive. Install zip or unzip and try again.'
+    );
+  }
+
   // A bare file name plus `cwd`: bsdtar reads a drive letter in an argument as
   // a remote host (`tar: Cannot connect to C: resolve failed`).
   const tarRes = (await tarSupportsZip())
@@ -339,24 +404,35 @@ export async function backupInstance(
         detail: `${Math.min(seenLines, measured.entries)} / ${measured.entries} items`,
       });
     };
-    const res = (await tarSupportsZip())
-      ? await runCommand(ZIP, args, reportProgress, backupsDir)
-      : { code: -1, stderr: '' };
-    if (res.code !== 0) {
-      // tar may lack zip support on unusual installs; fall back to PowerShell.
-      destination = path.join(backupsDir, `${baseName}-backup.zip`);
+    if (process.platform !== 'win32') {
       onProgress?.({
         key: progressKey,
         phase: 'writing',
         percent: -1,
-        detail: 'Compressing with PowerShell…',
+        detail: 'Compressing…',
       });
-      const psError = await compressWithPowerShell(
-        entries.map(([dir, name]) => path.join(dir, name)),
-        destination
-      );
-      if (psError) {
-        return { ok: false, error: psError };
+      const zipError = await compressWithZip(entries, destination);
+      if (zipError) return { ok: false, error: zipError };
+    } else {
+      const res = (await tarSupportsZip())
+        ? await runCommand(ZIP, args, reportProgress, backupsDir)
+        : { code: -1, stderr: '' };
+      if (res.code !== 0) {
+        // tar may lack zip support on unusual installs; fall back to PowerShell.
+        destination = path.join(backupsDir, `${baseName}-backup.zip`);
+        onProgress?.({
+          key: progressKey,
+          phase: 'writing',
+          percent: -1,
+          detail: 'Compressing with PowerShell…',
+        });
+        const psError = await compressWithPowerShell(
+          entries.map(([dir, name]) => path.join(dir, name)),
+          destination
+        );
+        if (psError) {
+          return { ok: false, error: psError };
+        }
       }
     }
 

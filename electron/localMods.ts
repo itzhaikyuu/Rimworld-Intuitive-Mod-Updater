@@ -186,6 +186,14 @@ async function extractArchive(
       ],
     });
   }
+  if (format === 'zip' && process.platform !== 'win32') {
+    // GNU tar cannot read zip, so the standard unzip tool goes first.
+    attempts.unshift({
+      label: 'unzip',
+      command: 'unzip',
+      args: ['-o', '-q', archivePath, '-d', targetDir],
+    });
+  }
 
   for (const attempt of attempts) {
     const code = await runCommand(attempt.command, attempt.args, log);

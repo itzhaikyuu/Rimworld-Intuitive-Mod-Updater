@@ -162,6 +162,13 @@ export const ModpackModal: React.FC<ModpackModalProps> = ({
                       : ''}
                     {t('modpack.summaryPeriod', '.')}
                   </p>
+                  {(result.settings ?? 0) > 0 && (
+                    <p>
+                      {t('modpack.settingsSaved', {
+                        count: result.settings ?? 0,
+                      })}
+                    </p>
+                  )}
                   {result.importedSetupName && (
                     <p>
                       {t('modpack.keptAs', {

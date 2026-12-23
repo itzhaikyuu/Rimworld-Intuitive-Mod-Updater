@@ -2,11 +2,23 @@ import { app } from 'electron';
 import { findRimWorldExe } from './rimWorldExe';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import {
+  rimWorldDataDirForPlatform,
+  sanitizeWindowsPathFields,
+  type LinuxPathContext,
+} from './windowsPaths';
 import { mergeStoredConfig } from './configMerge';
 import { DEFAULT_REGISTRY_REPO, normalizeRepoSlug } from './registryUrls';
 import { getRimWorldGameCandidates } from './steamPaths';
 import { getNonSteamRimWorldCandidates, isRimWorldInstall } from './gameInstallPaths';
+import {
+  gameDataDirForConfig,
+  normalizeLinuxRuntime,
+  setActiveLinuxRuntimeConfig,
+  type LinuxGameRuntime,
+} from './linuxRuntime';
 import type { GameInstallDetection } from '../src/types/mods';
 
 // The theme list lives in one place; this re-export keeps the main-process
@@ -59,8 +71,18 @@ export interface StoredAppConfig {
   modVersionLocks?: Record<string, string>;
   /** User accepted that one-line-behind mods may misbehave. */
   hideOlderVersionWarnings?: boolean;
+  /** Hide the Installed Mods bar that reports errors from the last log. */
+  hideLogErrorBanner?: boolean;
   /** GitHub `owner/repo` of the shared modpack list, empty when unset. */
   sharedPacksRepo?: string;
+  /** Linux only: run the native game, or the Windows game via Proton/Wine. */
+  linuxRuntime?: LinuxGameRuntime;
+  /** Proton prefix folder; blank = auto-detect from the Steam libraries. */
+  linuxProtonPrefix?: string;
+  /** Wine prefix folder; blank = `~/.wine`. */
+  linuxWinePrefix?: string;
+  /** Proton/Wine program; blank = find Proton in Steam, or `wine`. */
+  linuxRuntimeCommand?: string;
 }
 
 export interface PublicAppConfig {
@@ -89,8 +111,13 @@ export interface PublicAppConfig {
   language?: 'en' | 'zh' | 'ru' | 'es' | 'de' | 'ja';
   modVersionLocks: Record<string, string>;
   hideOlderVersionWarnings: boolean;
+  hideLogErrorBanner: boolean;
   /** GitHub `owner/repo` of the shared modpack list, empty when unset. */
   sharedPacksRepo: string;
+  linuxRuntime: LinuxGameRuntime;
+  linuxProtonPrefix: string;
+  linuxWinePrefix: string;
+  linuxRuntimeCommand: string;
 }
 
 export function getUserDataDir(): string {
@@ -147,7 +174,9 @@ function rimWorldExeIn(gameFolder: string): string {
     // 1.6: RimWorldWin64.exe, 1.7: RimWorld.exe
     return findRimWorldExe(gameFolder);
   }
-  return path.join(gameFolder, 'RimWorldLinux');
+  // Linux: a Proton/Wine install holds the Windows .exe, a native install
+  // holds RimWorldLinux. Take whichever exists first.
+  return findRimWorldExe(gameFolder) || path.join(gameFolder, 'RimWorldLinux');
 }
 
 export function detectDefaultModsFolder(): string {
@@ -212,7 +241,12 @@ export function getDefaultConfig(): StoredAppConfig {
     sorterImportPromptSeen: false,
     modVersionLocks: {},
     hideOlderVersionWarnings: false,
+    hideLogErrorBanner: false,
     sharedPacksRepo: DEFAULT_REGISTRY_REPO,
+    linuxRuntime: 'native',
+    linuxProtonPrefix: '',
+    linuxWinePrefix: '',
+    linuxRuntimeCommand: '',
   };
 }
 
@@ -229,6 +263,7 @@ export async function writeConfig(cfg: StoredAppConfig): Promise<void> {
   // half-written config.json behind.
   await fsp.writeFile(tempFile, JSON.stringify(cfg, null, 2), 'utf-8');
   await fsp.rename(tempFile, configFile);
+  setActiveLinuxRuntimeConfig(cfg);
 }
 
 function isErrnoException(err: unknown): err is NodeJS.ErrnoException {
@@ -254,7 +289,49 @@ async function ensureModsFolderQuietly(folderPath: string): Promise<void> {
   }
 }
 
-export async function readConfig(): Promise<StoredAppConfig> {
+/**
+ * The folders a saved Windows path can map to on this machine. Shared by the
+ * config read and the startup import so both use the same targets.
+ */
+export function getRimWorldPathContext(
+  cfg?: Pick<
+    StoredAppConfig,
+    'linuxRuntime' | 'linuxProtonPrefix' | 'linuxWinePrefix' | 'linuxRuntimeCommand'
+  >
+): LinuxPathContext {
+  let documentsDir = '';
+  try {
+    documentsDir = app.getPath('documents');
+  } catch {
+    documentsDir = '';
+  }
+  const home = os.homedir();
+  return {
+    home,
+    documentsDir: documentsDir || undefined,
+    userDataDir: getUserDataDir(),
+    gameFolder: detectDefaultRimWorldGameFolder(),
+    // A Proton/Wine game keeps its file in the prefix, not in ~/.config.
+    saveDataDir: cfg
+      ? gameDataDirForConfig(cfg, { platform: process.platform, home })
+      : rimWorldDataDirForPlatform(home, process.platform),
+  };
+}
+
+/**
+ * A saved config must never show Windows paths on Linux or macOS. Paths copied
+ * from a Windows PC are mapped to this platform (or reset to the platform
+ * default) on every read, even before the startup import writes them back.
+ */
+export function platformSafeConfig(cfg: StoredAppConfig): StoredAppConfig {
+  if (process.platform === 'win32') return cfg;
+  const defaults = getDefaultConfig();
+  return sanitizeWindowsPathFields(cfg, getRimWorldPathContext(cfg), defaults).fields;
+}
+
+export async function readConfig(
+  options: { sanitizePlatformPaths?: boolean } = {}
+): Promise<StoredAppConfig> {
   const defaults = getDefaultConfig();
   const configFile = getConfigFilePath();
 
@@ -303,8 +380,14 @@ export async function readConfig(): Promise<StoredAppConfig> {
   }
 
   const merged = mergeStoredConfig(parsed, defaults);
-  await ensureModsFolderQuietly(merged.modsFolderPath);
-  return merged;
+  // The Windows import reads the raw values so it can count and back them up.
+  const safe =
+    options.sanitizePlatformPaths === false
+      ? merged
+      : platformSafeConfig(merged);
+  await ensureModsFolderQuietly(safe.modsFolderPath);
+  setActiveLinuxRuntimeConfig(safe);
+  return safe;
 }
 
 export function sanitizePublicConfig(cfg: StoredAppConfig): PublicAppConfig {
@@ -340,8 +423,13 @@ export function sanitizePublicConfig(cfg: StoredAppConfig): PublicAppConfig {
     language: cfg.language ?? 'en',
     modVersionLocks: cfg.modVersionLocks ?? {},
     hideOlderVersionWarnings: cfg.hideOlderVersionWarnings ?? false,
+    hideLogErrorBanner: cfg.hideLogErrorBanner ?? false,
     sharedPacksRepo:
       normalizeRepoSlug(cfg.sharedPacksRepo) ?? DEFAULT_REGISTRY_REPO,
+    linuxRuntime: normalizeLinuxRuntime(cfg.linuxRuntime),
+    linuxProtonPrefix: cfg.linuxProtonPrefix ?? '',
+    linuxWinePrefix: cfg.linuxWinePrefix ?? '',
+    linuxRuntimeCommand: cfg.linuxRuntimeCommand ?? '',
   };
 }
 

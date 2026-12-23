@@ -33,6 +33,7 @@ interface LoadOrderViolation {
   packageId: string;
   name: string;
   detail: string;
+  relatedPackageId?: string;
 }
 
 const KIND_LABELS: Record<ViolationKind, string> = {
@@ -46,17 +47,27 @@ const KIND_LABELS: Record<ViolationKind, string> = {
 interface LoadOrderCheckModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Switches an installed mod on; used for one-click missing dependencies. */
+  onEnablePackage?: (packageId: string) => void | Promise<void>;
+  /** Opens a Workshop search for a dependency that is not installed. */
+  onOpenWorkshopSearch?: (url: string) => void;
+  /** Opens the "why is this here" explanation for a mod. */
+  onWhyHere?: (packageId: string, name: string) => void;
 }
 
 export const LoadOrderCheckModal: React.FC<LoadOrderCheckModalProps> = ({
   isOpen,
   onClose,
+  onEnablePackage,
+  onOpenWorkshopSearch,
+  onWhyHere,
 }) => {
   const { t } = useTranslation();
   const [violations, setViolations] = useState<LoadOrderViolation[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [fixing, setFixing] = useState<string | null>(null);
 
   const runCheck = useCallback(async () => {
     const api = window.electronAPI as unknown as
@@ -106,6 +117,43 @@ export const LoadOrderCheckModal: React.FC<LoadOrderCheckModalProps> = ({
 
   const errors = (violations ?? []).filter((v) => v.severity === 'error');
   const warnings = (violations ?? []).filter((v) => v.severity === 'warning');
+  const inactiveDeps = Array.from(
+    new Set(
+      (violations ?? [])
+        .filter((v) => v.kind === 'inactive-dependency' && v.relatedPackageId)
+        .map((v) => v.relatedPackageId as string)
+    )
+  );
+
+  const enablePackage = async (packageId: string) => {
+    if (!onEnablePackage) return;
+    setFixing(packageId);
+    setError(null);
+    try {
+      await onEnablePackage(packageId);
+      await runCheck();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setFixing(null);
+    }
+  };
+
+  const enableAllDependencies = async () => {
+    if (!onEnablePackage || inactiveDeps.length === 0) return;
+    setFixing('all');
+    setError(null);
+    try {
+      for (const packageId of inactiveDeps) {
+        await onEnablePackage(packageId);
+      }
+      await runCheck();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setFixing(null);
+    }
+  };
 
   const copy = async () => {
     const text = (violations ?? [])
@@ -147,6 +195,51 @@ export const LoadOrderCheckModal: React.FC<LoadOrderCheckModalProps> = ({
           <p className="mt-1 text-[11.5px] leading-snug text-[var(--text-secondary)]">
             {violation.detail}
           </p>
+          {(onEnablePackage || onOpenWorkshopSearch || onWhyHere) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              {violation.kind === 'inactive-dependency' &&
+                violation.relatedPackageId &&
+                onEnablePackage && (
+                  <button
+                    type="button"
+                    disabled={fixing !== null}
+                    onClick={() =>
+                      void enablePackage(violation.relatedPackageId as string)
+                    }
+                    className="rounded border border-[var(--accent)] bg-[var(--accent)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 disabled:opacity-50"
+                  >
+                    {fixing === violation.relatedPackageId
+                      ? t('loadOrderCheck.enabling', 'Enabling…')
+                      : t('loadOrderCheck.enableDependency', 'Enable it')}
+                  </button>
+                )}
+              {violation.kind === 'missing-dependency' &&
+                onOpenWorkshopSearch && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenWorkshopSearch(
+                        `https://steamcommunity.com/workshop/browse/?appid=294100&searchtext=${encodeURIComponent(
+                          violation.relatedPackageId || violation.name
+                        )}`
+                      )
+                    }
+                    className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    {t('loadOrderCheck.findDependency', 'Find on Workshop')}
+                  </button>
+                )}
+              {onWhyHere && (
+                <button
+                  type="button"
+                  onClick={() => onWhyHere(violation.packageId, violation.name)}
+                  className="rounded px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  {t('loadOrderCheck.whyHere', 'Why here?')}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </li>
     );
@@ -248,6 +341,20 @@ export const LoadOrderCheckModal: React.FC<LoadOrderCheckModalProps> = ({
         </div>
 
         <div className="flex items-center gap-2 border-t border-[var(--border-subtle)] px-5 py-2.5">
+          {inactiveDeps.length > 0 && onEnablePackage && (
+            <button
+              type="button"
+              onClick={() => void enableAllDependencies()}
+              disabled={fixing !== null || loading}
+              className="inline-flex items-center gap-1.5 rounded border border-[var(--accent)] bg-[var(--accent)]/10 px-2.5 py-1.5 text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/20 disabled:opacity-50"
+            >
+              {fixing === 'all'
+                ? t('loadOrderCheck.enabling', 'Enabling…')
+                : t('loadOrderCheck.enableAll', {
+                    count: inactiveDeps.length,
+                  })}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void runCheck()}

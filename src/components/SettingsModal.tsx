@@ -37,6 +37,13 @@ import { formatBytes } from '../utils/downloadBytes';
 import { LanguageId, SUPPORTED_LANGUAGES, useTranslation } from '../i18n';
 import pkg from '../../package.json';
 import { desktopApi } from '../utils/desktopApi';
+import {
+  currentDesktopPlatform,
+  modsConfigDefaultPath,
+  rimWorldExeNames,
+  rimWorldExePlaceholder,
+  steamCmdProgramName,
+} from '../utils/platformInfo';
 import { GITHUB_TOKEN_URL, normalizeRepoSlug } from '../utils/registryLinks';
 import {
   EMPTY_COLORS,
@@ -345,6 +352,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [sharedPacksRepoInput, setSharedPacksRepoInput] = useState(
     config.sharedPacksRepo ?? ''
   );
+  // Linux runtime (Proton/Wine) inputs.
+  const [protonPrefixInput, setProtonPrefixInput] = useState(
+    config.linuxProtonPrefix ?? ''
+  );
+  const [winePrefixInput, setWinePrefixInput] = useState(
+    config.linuxWinePrefix ?? ''
+  );
+  const [runtimeCommandInput, setRuntimeCommandInput] = useState(
+    config.linuxRuntimeCommand ?? ''
+  );
   const [tokenInput, setTokenInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [migrateName, setMigrateName] = useState('RimWorld');
@@ -527,6 +544,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setModsConfigInput(config.modsConfigPath);
       setInstancesFolderInput(config.instancesFolder);
       setSharedPacksRepoInput(config.sharedPacksRepo ?? '');
+      setProtonPrefixInput(config.linuxProtonPrefix ?? '');
+      setWinePrefixInput(config.linuxWinePrefix ?? '');
+      setRuntimeCommandInput(config.linuxRuntimeCommand ?? '');
       setTokenInput('');
       setFeedback(null);
     }
@@ -536,6 +556,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     config.rimWorldExePath,
     config.modsConfigPath,
     config.instancesFolder,
+    config.linuxProtonPrefix,
+    config.linuxWinePrefix,
+    config.linuxRuntimeCommand,
   ]);
 
   // Show the version Electron actually loaded (package.json at build time),
@@ -630,6 +653,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       patch.modsConfigPath = modsConfigPath;
     }
     if (tokenInput.trim()) patch.githubToken = tokenInput.trim();
+    if (protonPrefixInput.trim() !== (config.linuxProtonPrefix ?? '')) {
+      patch.linuxProtonPrefix = protonPrefixInput.trim();
+    }
+    if (winePrefixInput.trim() !== (config.linuxWinePrefix ?? '')) {
+      patch.linuxWinePrefix = winePrefixInput.trim();
+    }
+    if (runtimeCommandInput.trim() !== (config.linuxRuntimeCommand ?? '')) {
+      patch.linuxRuntimeCommand = runtimeCommandInput.trim();
+    }
     if (Object.keys(patch).length === 0) {
       setFeedback(t('settings.noChanges', 'Nothing to save — no paths changed.'));
       return;
@@ -782,6 +814,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   await onSaveConfig({ showCollabProjects: e.target.checked });
                 }}
                 className="accent-[var(--accent)] w-4 h-4"
+              />
+            </label>
+
+            <label
+              className="flex items-start justify-between gap-3 cursor-pointer"
+              title={t(
+                'settings.hideLogErrorBannerHint',
+                'Turns off the red bar in Installed Mods that reports errors from the last RimWorld log.'
+              )}
+            >
+              <span className="space-y-0.5">
+                <span className="block text-[12px] text-[var(--text-secondary)]">
+                  {t(
+                    'settings.hideLogErrorBanner',
+                    'Hide the RimWorld log error banner'
+                  )}
+                </span>
+                <span className="block text-[11px] leading-relaxed text-[var(--text-muted)]">
+                  {t(
+                    'settings.hideLogErrorBannerHint',
+                    'Turns off the red bar in Installed Mods that reports errors from the last RimWorld log.'
+                  )}
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={Boolean(config.hideLogErrorBanner)}
+                onChange={async (e) => {
+                  await onSaveConfig({ hideLogErrorBanner: e.target.checked });
+                }}
+                className="mt-0.5 accent-[var(--accent)] w-4 h-4 shrink-0"
               />
             </label>
           </section>
@@ -996,10 +1059,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="text"
                 value={rimWorldExeInput}
                 onChange={(e) => setRimWorldExeInput(e.target.value)}
-                placeholder={t(
-                  'settings.rimWorldExePlaceholder',
-                  '...\\common\\RimWorld\\RimWorld.exe (1.7) or RimWorldWin64.exe (1.6)'
-                )}
+                placeholder={t('settings.rimWorldExePlaceholder', {
+                  path: rimWorldExePlaceholder(
+                    currentDesktopPlatform(),
+                    config.linuxRuntime ?? 'native'
+                  ),
+                })}
                 className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
               />
               <button
@@ -1036,10 +1101,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   setRimWorldExeInput('');
                   await onSaveConfig({ rimWorldExePath: '' });
                   setFeedback(
-                    t(
-                      'settings.noGameFound',
-                      'No RimWorld install found — browse to RimWorld.exe.'
-                    )
+                    t('settings.noGameFound', {
+                      exe: rimWorldExeNames(
+                        currentDesktopPlatform(),
+                        config.linuxRuntime ?? 'native'
+                      ),
+                    })
                   );
                 }}
                 className="px-2.5 py-1.5 rounded bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-secondary)]"
@@ -1048,10 +1115,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
             <p className="text-[11.5px] text-[var(--text-muted)]">
-              {t(
-                'settings.rimWorldExeHint',
-                'Used by the Launch tab. Leave blank to auto-detect RimWorld.exe (1.7) or RimWorldWin64.exe (1.6) next to the current Mods folder.'
-              )}
+              {t('settings.rimWorldExeHint', {
+                exe: rimWorldExeNames(
+                  currentDesktopPlatform(),
+                  config.linuxRuntime ?? 'native'
+                ),
+              })}
             </p>
           </section>
           {/* 1. RimWorld Mods Folder */}
@@ -1147,10 +1216,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="text"
                 value={modsConfigInput}
                 onChange={(e) => setModsConfigInput(e.target.value)}
-                placeholder={t(
-                  'settings.modsConfigPlaceholder',
-                  'Auto-detect (%USERPROFILE%\\AppData\\LocalLow\\Ludeon Studios\\RimWorld by Ludeon Studios\\Config\\ModsConfig.xml)'
-                )}
+                placeholder={t('settings.modsConfigPlaceholder', {
+                  path: modsConfigDefaultPath(
+                    currentDesktopPlatform(),
+                    config.linuxRuntime ?? 'native',
+                    config.linuxRuntime === 'proton'
+                      ? protonPrefixInput.trim() || undefined
+                      : config.linuxRuntime === 'wine'
+                        ? winePrefixInput.trim() || undefined
+                        : undefined
+                  ),
+                })}
                 className="flex-1 min-w-[220px] px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
               />
               <button
@@ -1192,7 +1268,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <p className="text-[11.5px] text-[var(--text-muted)]">
               {t(
                 'settings.modsConfigHint',
-                'Used to detect enabled vs. disabled mods in <activeMods>. Leave blank to auto-detect from the current Windows user\'s LocalLow RimWorld Config folder.'
+                'Used to detect enabled vs. disabled mods in <activeMods>. Leave blank to auto-detect from the RimWorld Config folder.'
               )}
             </p>
           </section>
@@ -1206,7 +1282,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]"
               >
                 <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                {t('settings.steamCmdExe', 'SteamCMD.exe Path')}
+                {t('settings.steamCmdExe', { name: steamCmdProgramName() })}
               </label>
               <span
                 className={`text-[11.5px] font-mono ${
@@ -1298,6 +1374,141 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
           </section>
+
+          {/* Linux only: run the native game, or the Windows game via Proton/Wine */}
+          {currentDesktopPlatform() === 'linux' && (
+            <>
+              <section className="space-y-2">
+                <label
+                  htmlFor="linux-runtime-select"
+                  className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-heading)]"
+                >
+                  <Layers
+                    className="w-3.5 h-3.5 text-[var(--accent)]"
+                    aria-hidden="true"
+                  />
+                  {t('settings.linuxRuntime', 'Linux game runtime')}
+                </label>
+                <select
+                  id="linux-runtime-select"
+                  value={config.linuxRuntime ?? 'native'}
+                  onChange={async (e) => {
+                    await onSaveConfig({
+                      linuxRuntime: e.target.value as 'native' | 'proton' | 'wine',
+                    });
+                  }}
+                  className="w-full px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none text-[12px] text-[var(--text-primary)]"
+                >
+                  <option value="native">
+                    {t('settings.linuxRuntimeNative', 'Native Linux (default)')}
+                  </option>
+                  <option value="proton">
+                    {t('settings.linuxRuntimeProton', 'Proton (Windows version)')}
+                  </option>
+                  <option value="wine">
+                    {t('settings.linuxRuntimeWine', 'Wine (Windows version)')}
+                  </option>
+                </select>
+                <p className="text-[11.5px] text-[var(--text-muted)]">
+                  {t(
+                    'settings.linuxRuntimeHint',
+                    'Pick Proton or Wine when you play the Windows version of RimWorld on Linux. RIMU then finds the Windows .exe, reads ModsConfig.xml and saves from the prefix, and starts the game through Proton or Wine.'
+                  )}
+                </p>
+              </section>
+              {(config.linuxRuntime === 'proton' ||
+                config.linuxRuntime === 'wine') && (
+                <>
+                  <section className="space-y-2">
+                    <label
+                      htmlFor="linux-prefix-input"
+                      className="block text-[13px] font-semibold text-[var(--text-heading)]"
+                    >
+                      {config.linuxRuntime === 'proton'
+                        ? t('settings.linuxProtonPrefix', 'Proton prefix folder')
+                        : t('settings.linuxWinePrefix', 'Wine prefix folder')}
+                    </label>
+                    <input
+                      id="linux-prefix-input"
+                      type="text"
+                      value={
+                        config.linuxRuntime === 'proton'
+                          ? protonPrefixInput
+                          : winePrefixInput
+                      }
+                      onChange={(e) => {
+                        if (config.linuxRuntime === 'proton') {
+                          setProtonPrefixInput(e.target.value);
+                        } else {
+                          setWinePrefixInput(e.target.value);
+                        }
+                      }}
+                      placeholder={
+                        config.linuxRuntime === 'proton'
+                          ? t(
+                              'settings.linuxProtonPrefixPlaceholder',
+                              'Auto-detect (steamapps/compatdata/294100/pfx in your Steam library)'
+                            )
+                          : t(
+                              'settings.linuxWinePrefixPlaceholder',
+                              'Default (~/.wine)'
+                            )
+                      }
+                      className="w-full px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
+                    />
+                    <p className="text-[11.5px] text-[var(--text-muted)]">
+                      {config.linuxRuntime === 'proton'
+                        ? t(
+                            'settings.linuxProtonPrefixHint',
+                            'Leave blank to find the RimWorld Proton prefix (compatdata/294100) in your Steam libraries.'
+                          )
+                        : t(
+                            'settings.linuxWinePrefixHint',
+                            'Leave blank to use ~/.wine. The game saves and ModsConfig.xml are read inside this prefix.'
+                          )}
+                    </p>
+                  </section>
+                  <section className="space-y-2">
+                    <label
+                      htmlFor="linux-runtime-command-input"
+                      className="block text-[13px] font-semibold text-[var(--text-heading)]"
+                    >
+                      {t('settings.linuxRuntimeCommand', 'Launcher command (optional)')}
+                    </label>
+                    <input
+                      id="linux-runtime-command-input"
+                      type="text"
+                      value={runtimeCommandInput}
+                      onChange={(e) => setRuntimeCommandInput(e.target.value)}
+                      placeholder={
+                        config.linuxRuntime === 'proton'
+                          ? t(
+                              'settings.linuxRuntimeCommandPlaceholderProton',
+                              'Auto-detect (Proton in your Steam library)'
+                            )
+                          : t(
+                              'settings.linuxRuntimeCommandPlaceholderWine',
+                              'Default (wine)'
+                            )
+                      }
+                      className="w-full px-3 py-1.5 rounded bg-[var(--bg-inset)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none font-mono text-[12px] text-[var(--text-primary)]"
+                    />
+                    <p className="text-[11.5px] text-[var(--text-muted)]">
+                      {config.linuxRuntime === 'proton'
+                        ? t(
+                            'settings.linuxRuntimeCommandHintProton',
+                            'Leave blank to find Proton in your Steam library. Set the full path to a Proton script to use another version.'
+                          )
+                        : t(
+                            'settings.linuxRuntimeCommandHintWine',
+                            'Leave blank to use wine from PATH. Set another Wine program to use a specific build.'
+                          )}
+                    </p>
+                  </section>
+                </>
+              )}
+            </>
+          )}
               </>
             )}
             {activeSection === 'storage' && (

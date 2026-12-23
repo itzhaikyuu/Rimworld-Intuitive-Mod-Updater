@@ -2,15 +2,19 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { getActiveGameDataDir } from './linuxRuntime';
 import { isConfinedChild, readPublishedFileId } from './aboutXml';
 import { installModFolder } from './installMod';
 import { brokenModReason } from './modHealth';
 import { isSafeModFolderName } from './modFolderName';
 import { detectDefaultModsFolder, ensureDir, getUserDataDir } from './config';
-import { isRimWorldExeName } from './rimWorldExe';
+import {
+  isRimWorldExeName,
+  isRimWorldLinuxExeName,
+} from './rimWorldExe';
 import { parseAboutXml, type ParsedAboutXml } from './aboutParse';
 import { detectGamePackages, findRimWorldGameFolder } from './dlc';
-import { writeModActiveToModsConfig } from './modsConfigXml';
+import { ensureModsConfigVersion, writeModActiveToModsConfig } from './modsConfigXml';
 import {
   computeLoadOrder,
   parseAboutOrderRules,
@@ -56,16 +60,30 @@ export interface DiskScannedMod {
 }
 
 export function getDefaultRimWorldModsConfigPath(): string {
-  const userProfile = process.env.USERPROFILE || os.homedir();
-  return path.join(
-    userProfile,
-    'AppData',
-    'LocalLow',
-    'Ludeon Studios',
-    'RimWorld by Ludeon Studios',
-    'Config',
-    'ModsConfig.xml'
-  );
+  const home = process.env.USERPROFILE || os.homedir();
+  if (process.platform === 'win32') {
+    return path.join(
+      home,
+      'AppData',
+      'LocalLow',
+      'Ludeon Studios',
+      'RimWorld by Ludeon Studios',
+      'Config',
+      'ModsConfig.xml'
+    );
+  }
+  if (process.platform === 'darwin') {
+    return path.join(
+      os.homedir(),
+      'Library',
+      'Application Support',
+      'RimWorld',
+      'Config',
+      'ModsConfig.xml'
+    );
+  }
+  // Follows Proton/Wine: the Windows game keeps ModsConfig.xml in its prefix.
+  return path.join(getActiveGameDataDir('linux', os.homedir()), 'Config', 'ModsConfig.xml');
 }
 
 export function resolveModsConfigPath(configuredPath?: string): string {
@@ -268,7 +286,7 @@ export async function sortModsLoadOrder(params: {
     mods,
     params.options
   );
-  const nextXml = replaceActiveModsInXml(xml, result.order);
+  const nextXml = ensureModsConfigVersion(replaceActiveModsInXml(xml, result.order));
   if (nextXml !== xml) {
     const tempPath = `${modsConfigPath}.rimu-sort.tmp`;
     await fsp.writeFile(tempPath, nextXml, 'utf-8');
@@ -467,7 +485,10 @@ export async function browseDirectory(
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const hasRimWorldExe = entries.some(
-    (e) => e.isFile() && isRimWorldExeName(e.name)
+    (e) =>
+      e.isFile() &&
+      (isRimWorldExeName(e.name) ||
+        (process.platform !== 'win32' && isRimWorldLinuxExeName(e.name)))
   );
 
   const parent = path.dirname(requested);

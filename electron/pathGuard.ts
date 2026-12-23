@@ -17,11 +17,22 @@ import path from 'node:path';
  * plain string prefix check would both miss real matches and let a differently
  * cased escape through.
  */
+/** True for `C:\...` or `\\server\share` paths, whatever OS this runs on. */
+function looksLikeWindowsPath(value: string): boolean {
+  const trimmed = value.trim();
+  return /^[A-Za-z]:([\\/]|$)/.test(trimmed) || trimmed.startsWith('\\\\');
+}
+
 export function normalizePathForCompare(
   target: string,
   caseInsensitive: boolean = process.platform === 'win32'
 ): string {
-  const resolved = path.resolve(target.trim());
+  const trimmed = target.trim();
+  // A Windows path keeps Windows rules even when checked on Linux (for example
+  // a saved `C:\...` path from a copied install): its separator is `\`.
+  const resolved = looksLikeWindowsPath(trimmed)
+    ? path.win32.resolve(trimmed)
+    : path.resolve(trimmed);
   return caseInsensitive ? resolved.toLowerCase() : resolved;
 }
 
@@ -38,12 +49,13 @@ export function isInsideAnyRoot(
 ): boolean {
   if (!target || !target.trim()) return false;
   const normalized = normalizePathForCompare(target, caseInsensitive);
+  const sep = looksLikeWindowsPath(target) ? '\\' : path.sep;
   return roots.some((root) => {
     if (!root || !root.trim()) return false;
     const rootNormalized = normalizePathForCompare(root, caseInsensitive);
     return (
       normalized === rootNormalized ||
-      normalized.startsWith(`${rootNormalized}${path.sep}`)
+      normalized.startsWith(`${rootNormalized}${sep}`)
     );
   });
 }

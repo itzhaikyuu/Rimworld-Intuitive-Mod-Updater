@@ -475,6 +475,18 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           (q.status === 'Downloading' || q.status === 'Queued')
       )
     : undefined;
+  // The bar names the mod, not its id. The queue already knows the title once
+  // a download started; before that the page title carries it as the last
+  // "::" segment. The id stays as the fallback when there is no title yet.
+  const quickDownloadName = (() => {
+    const fromQueue = activeQueueEntry?.name?.trim();
+    if (fromQueue) return fromQueue;
+    const title = (activeTab.title ?? '').trim();
+    if (!title) return '';
+    const parts = title.split('::');
+    return parts[parts.length - 1].trim();
+  })();
+  const quickDownloadLabel = quickDownloadName || quickDownloadId || '';
 
   const navigateActiveWebview = (targetUrl: string) => {
     onUpdateTab(activeTab.id, (prev) => ({
@@ -568,17 +580,20 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           <button
             type="button"
             onClick={() => onDownloadWorkshopId(quickDownloadId)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12.5px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
+            title={quickDownloadLabel}
+            className="inline-flex max-w-[260px] items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12.5px] font-semibold text-[var(--accent-fg)] whitespace-nowrap transition-colors"
           >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            {activeQueueEntry
-              ? activeQueueEntry.status === 'Downloading'
-                ? t('downloader.downloadingMod', {
-                    id: quickDownloadId,
-                    progress: activeQueueEntry.progress,
-                  })
-                : t('downloader.queuedMod', { id: quickDownloadId })
-              : t('downloader.downloadMod', { id: quickDownloadId })}
+            <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 truncate">
+              {activeQueueEntry
+                ? activeQueueEntry.status === 'Downloading'
+                  ? t('downloader.downloadingMod', {
+                      id: quickDownloadLabel,
+                      progress: activeQueueEntry.progress,
+                    })
+                  : t('downloader.queuedMod', { id: quickDownloadLabel })
+                : t('downloader.downloadMod', { id: quickDownloadLabel })}
+            </span>
           </button>
         </div>
       )}

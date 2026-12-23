@@ -11,8 +11,24 @@ https://github.com/itzhaikyuu/Rimworld-Intuitive-Mod-Updater/releases
 
 - **Portable .exe** — run it anywhere, no install needed.
 - **Setup .exe** — traditional Windows installer with optional install directory.
+- **AppImage (Linux)** — `RIMU-<version>-x86_64.AppImage`. Mark it executable and run it; it can update itself from a new release.
+- **Flatpak (Linux)** — `RIMU-<version>-x86_64.flatpak`. Install it with `flatpak install --user RIMU-<version>-x86_64.flatpak`.
 
-Windows only for now. SteamCMD is fetched automatically on first run if it isn't on the PC yet.
+SteamCMD is fetched automatically on first run if it isn't on the PC yet. On Linux the AppImage and Flatpak look for Steam in `~/.local/share/Steam`, Flatpak Steam (`~/.var/app/com.valvesoftware.Steam`), Snap Steam and GOG installs.
+
+### Moving from a Windows PC (Linux)
+
+Copy these folders from Windows to the same kind of place on Linux, then start RIMU once:
+
+| Windows | Linux |
+| --- | --- |
+| `%APPDATA%\RIMU` | `~/.config/RIMU` (Flatpak: `~/.var/app/com.rimworld.modupdater/config/RIMU`) |
+| `Documents\RIMU` | `~/Documents/RIMU` |
+| `%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios` | `~/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios` |
+
+The last row is RimWorld's own data: saves, `ModsConfig.xml` and `Prefs.xml`. The game reads it directly on Linux.
+
+`config.json` and `instances.json` still hold `C:\...` paths after the copy. On first start RIMU rewrites them to the Linux folders: `~/Documents/RIMU`, `~/.config/RIMU`, the RimWorld install it finds, and the Linux game executable. Your mods folders, instances and load orders keep working. The old config is kept as `config.json.bak`.
 
 ## Screenshots
 
@@ -79,6 +95,8 @@ npm test             # the test suite
 npm run lint         # type check and lint
 npm run build        # production Vite + Electron build
 npm run dist:win     # build + package Windows .exe (portable + installer)
+npm run dist:linux   # build + package the Linux AppImage
+npm run flatpak      # build the Linux Flatpak bundle
 ```
 
 No Steam account is required, and RIMU supports any version of RimWorld.
@@ -127,15 +145,18 @@ npm run e2e          # scripted end-to-end run
 
 ## Publishing a release
 
-`npm run release:win` bumps the patch version, runs the checks, builds, and packages. Use `release:minor` / `release:major` to bump further, `-- --version 1.4.0` for a specific version, or `-- --no-bump` to package what's already there.
+`npm run release:win` bumps the patch version, runs the checks, builds, and packages the Windows builds. Use `release:minor` / `release:major` to bump further, `-- --version 1.4.0` for a specific version, or `-- --no-bump` to package what's already there. `npm run dist:linux` builds the AppImage and `npm run flatpak` builds the Flatpak bundle.
 
-The artifacts land in `release/`, and all three belong on the GitHub release:
+These files belong on the GitHub release for the same tag:
 
-- `RIMU Setup.exe`
-- `RIMU Portable.exe`
+- `RIMU-Setup.exe` (copy of `release/RIMU Setup.exe`)
+- `RIMU-Portable.exe` (copy of `release/RIMU Portable.exe`)
 - `latest.yml`
+- `RIMU-<version>-x86_64.AppImage`
+- `latest-linux.yml`
+- `RIMU-<version>-x86_64.flatpak`
 
-`latest.yml` is what lets the in-app updater check the installer hasn't been tampered with before running it. Releases without it still work, but the updater can then only confirm that the download URL matches the latest release asset. The release script never commits, tags or publishes — push the version bump yourself.
+`latest.yml` is what lets the Windows in-app updater check the installer hasn't been tampered with before running it, so the uploaded asset names must match the names inside it (`RIMU-Setup.exe`). The Linux AppImage reads the latest GitHub release and replaces itself with the matching AppImage asset. Releases without `latest.yml` still work, but the Windows updater can then only confirm that the download URL matches the latest release asset. The release script never commits, tags or publishes — push the version bump yourself.
 
 ## Where settings are stored
 

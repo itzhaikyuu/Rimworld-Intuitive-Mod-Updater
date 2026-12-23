@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickReleaseAsset, type ReleaseAsset } from '../electron/releaseAssets';
+import {
+  pickLinuxReleaseAsset,
+  pickReleaseAsset,
+  type ReleaseAsset,
+} from '../electron/releaseAssets';
 
 const assets: ReleaseAsset[] = [
   { name: 'RIMU Setup.exe', browser_download_url: 'https://example.test/setup' },
@@ -38,4 +42,28 @@ test('legacy single-executable releases still work for setup', () => {
     { name: 'RIMU 1.0.0.exe', browser_download_url: 'https://example.test/old' },
   ];
   assert.equal(pickReleaseAsset(legacy, 'setup')?.name, 'RIMU 1.0.0.exe');
+});
+
+test('Linux updates use the RIMU AppImage and skip zsync side files', () => {
+  const linuxAssets: ReleaseAsset[] = [
+    {
+      name: 'RIMU-2.5.0-x86_64.AppImage.zsync',
+      browser_download_url: 'https://example.test/zsync',
+    },
+    {
+      name: 'RIMU-2.5.0-x86_64.AppImage',
+      browser_download_url: 'https://example.test/appimage',
+    },
+  ];
+  assert.equal(
+    pickLinuxReleaseAsset(linuxAssets)?.name,
+    'RIMU-2.5.0-x86_64.AppImage'
+  );
+});
+
+test('Linux updates ignore Windows installers', () => {
+  const windowsOnly: ReleaseAsset[] = [
+    { name: 'RIMU Setup.exe', browser_download_url: 'https://example.test/setup' },
+  ];
+  assert.equal(pickLinuxReleaseAsset(windowsOnly), null);
 });

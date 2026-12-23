@@ -26,6 +26,8 @@ const READ_ONLY_CHANNELS = new Set<string>([
   'app:getVersion',
   'app:checkUpdate',
   'app:legacyMigration',
+  // Reads the process list to see whether RimWorld is open. Writes nothing.
+  'app:isGameRunning',
   'app:sorterImportDetect',
   'app:countModsInFolder',
   'app:checkRimWorldExePath',
@@ -57,6 +59,10 @@ const READ_ONLY_CHANNELS = new Set<string>([
   'loadOrders:delete',
   // Reads About.xml and ModsConfig.xml; the check changes nothing.
   'mods:checkLoadOrder',
+  // Reads the bundled replacement list and the installed mods. Writes nothing.
+  'mods:useThisInstead',
+  // Reads each mod's Languages folder; writes nothing.
+  'mods:translations',
   'mods:sortState',
   'instances:list',
   'instances:listMods',

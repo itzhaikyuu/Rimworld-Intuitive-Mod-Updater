@@ -97,6 +97,21 @@ export function isSteamCmdPrompt(line: string): boolean {
   return trimmed.endsWith('steam>');
 }
 
+/**
+ * SteamCMD says another copy is still shutting down, or Steam itself is busy.
+ * These clear up on their own, so the caller retries instead of failing.
+ */
+export function isSteamCmdBusyLine(line: string): boolean {
+  const lower = line.toLowerCase();
+  return (
+    lower.includes('another instance') ||
+    lower.includes('is already running') ||
+    lower.includes('steam is busy') ||
+    lower.includes('currently running') ||
+    lower.includes('failed to load steamui')
+  );
+}
+
 /** True when Steam says the item finished downloading. */
 export function isDownloadSuccessLine(line: string, workshopId: string): boolean {
   const lower = line.toLowerCase();
@@ -113,7 +128,8 @@ export function isDownloadFailureLine(line: string, workshopId: string): boolean
     lower.includes('error! download item') ||
     lower.includes('failed (failure)') ||
     lower.includes('no connection') ||
-    lower.includes('failed to download');
+    lower.includes('failed to download') ||
+    isSteamCmdBusyLine(line);
   if (!failure) return false;
   return line.includes(workshopId) || !/item\s+294100\s+\d+/i.test(line);
 }
@@ -424,6 +440,12 @@ export class SteamCmdSession {
     }, QUIT_GRACE_MS);
     timer.unref?.();
   }
+}
+
+/** True when a live session is already open for this binary and staging folder. */
+export function hasSteamCmdSession(exe: string, stagingDir: string): boolean {
+  const key = `${exe}|${stagingDir}`;
+  return Boolean(shared && shared.key === key && shared.session.isAlive);
 }
 
 /**

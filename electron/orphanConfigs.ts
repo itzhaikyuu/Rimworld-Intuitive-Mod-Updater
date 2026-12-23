@@ -54,11 +54,7 @@ function overlaps(a: string, b: string): boolean {
  * leftover while a false negative only leaves a file the user can delete
  * themselves.
  */
-export function findOrphanConfigs(
-  files: string[],
-  knownPackageIds: string[],
-  knownModNames: string[]
-): string[] {
+function collectKeys(knownPackageIds: string[], knownModNames: string[]) {
   const packageKeys = new Set<string>();
   const nameKeys = new Set<string>();
   for (const id of knownPackageIds) {
@@ -71,8 +67,23 @@ export function findOrphanConfigs(
     const key = normalizeConfigKey(name);
     if (key) nameKeys.add(key);
   }
-  const packageList = [...packageKeys];
-  const nameList = [...nameKeys];
+  return {
+    packageKeys,
+    nameKeys,
+    packageList: [...packageKeys],
+    nameList: [...nameKeys],
+  };
+}
+
+export function findOrphanConfigs(
+  files: string[],
+  knownPackageIds: string[],
+  knownModNames: string[]
+): string[] {
+  const { packageKeys, nameKeys, packageList, nameList } = collectKeys(
+    knownPackageIds,
+    knownModNames
+  );
 
   const orphans: string[] = [];
   for (const file of files) {
@@ -85,6 +96,35 @@ export function findOrphanConfigs(
     orphans.push(file);
   }
   return orphans.sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Config files that look like settings for one of the given mods, using the
+ * same forgiving match as `findOrphanConfigs`. RimWorld itself owns the system
+ * files (ModsConfig, Prefs, …); they are never included.
+ */
+export function selectModSettingsFiles(
+  files: string[],
+  knownPackageIds: string[],
+  knownModNames: string[]
+): string[] {
+  const { packageKeys, nameKeys, packageList, nameList } = collectKeys(
+    knownPackageIds,
+    knownModNames
+  );
+  const matched: string[] = [];
+  for (const file of files) {
+    if (!/\.xml$/i.test(file)) continue;
+    const stem = normalizeConfigKey(file);
+    if (!stem || SYSTEM_CONFIG_KEYS.has(stem)) continue;
+    if (packageKeys.has(stem) || nameKeys.has(stem)) {
+      matched.push(file);
+      continue;
+    }
+    if (packageList.some((key) => overlaps(stem, key))) matched.push(file);
+    else if (nameList.some((key) => overlaps(stem, key))) matched.push(file);
+  }
+  return matched.sort((a, b) => a.localeCompare(b));
 }
 
 export async function readConfigFileNames(configDir: string): Promise<string[]> {
