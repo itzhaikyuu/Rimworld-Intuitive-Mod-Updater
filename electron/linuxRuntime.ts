@@ -28,6 +28,13 @@ export const RIMWORLD_STEAM_APP_ID = '294100';
 /** RimWorld's data folder name under LocalLow on Windows (and in prefixes). */
 const RIMWORLD_LOCALLOW = ['Ludeon Studios', 'RimWorld by Ludeon Studios'];
 
+/** Path rules for the platform a path belongs to, not the host running the code. */
+function pathFor(target: string): typeof path.posix {
+  return /^[A-Za-z]:([\\/]|$)/.test(target) || target.startsWith('\\\\')
+    ? path.win32
+    : path.posix;
+}
+
 export function normalizeLinuxRuntime(value: unknown): LinuxGameRuntime {
   return value === 'proton' || value === 'wine' ? value : 'native';
 }
@@ -54,13 +61,13 @@ export function nativeRuntimeExeError(
 
 /** The native Linux game data folder (`~/.config/unity3d/...`). */
 export function nativeLinuxGameDataDir(home: string = os.homedir()): string {
-  return path.join(home, '.config', 'unity3d', ...RIMWORLD_LOCALLOW);
+  return path.posix.join(home, '.config', 'unity3d', ...RIMWORLD_LOCALLOW);
 }
 
 /** Candidate Proton prefix paths in Steam libraries, in library order. */
 export function protonPrefixCandidates(libraries: string[]): string[] {
   return libraries.map((library) =>
-    path.join(library, 'steamapps', 'compatdata', RIMWORLD_STEAM_APP_ID, 'pfx')
+    pathFor(library).join(library, 'steamapps', 'compatdata', RIMWORLD_STEAM_APP_ID, 'pfx')
   );
 }
 
@@ -68,7 +75,7 @@ export function protonPrefixCandidates(libraries: string[]): string[] {
 export function detectProtonPrefix(libraries: string[]): string {
   for (const candidate of protonPrefixCandidates(libraries)) {
     try {
-      if (fs.statSync(path.join(candidate, 'drive_c')).isDirectory()) {
+      if (fs.statSync(pathFor(candidate).join(candidate, 'drive_c')).isDirectory()) {
         return candidate;
       }
     } catch {
@@ -88,8 +95,14 @@ export function resolveProtonPrefix(
   if (trimmed) return trimmed;
   const detected = detectProtonPrefix(libraries);
   if (detected) return detected;
-  const firstLibrary = libraries[0] || path.join(home, '.local', 'share', 'Steam');
-  return path.join(firstLibrary, 'steamapps', 'compatdata', RIMWORLD_STEAM_APP_ID, 'pfx');
+  const firstLibrary = libraries[0] || pathFor(home).join(home, '.local', 'share', 'Steam');
+  return pathFor(firstLibrary).join(
+    firstLibrary,
+    'steamapps',
+    'compatdata',
+    RIMWORLD_STEAM_APP_ID,
+    'pfx'
+  );
 }
 
 export function resolveWinePrefix(
@@ -97,7 +110,7 @@ export function resolveWinePrefix(
   home: string = os.homedir()
 ): string {
   const trimmed = (configured ?? '').trim();
-  return trimmed || path.join(home, '.wine');
+  return trimmed || pathFor(home).join(home, '.wine');
 }
 
 /**
@@ -111,7 +124,8 @@ export function windowsRimWorldDataDirInPrefix(
   prefix: string,
   fallbackUser: string
 ): string {
-  const usersDir = path.join(prefix, 'drive_c', 'users');
+  const api = pathFor(prefix);
+  const usersDir = api.join(prefix, 'drive_c', 'users');
   const candidates: string[] = [];
   try {
     for (const entry of fs.readdirSync(usersDir, { withFileTypes: true })) {
@@ -122,7 +136,7 @@ export function windowsRimWorldDataDirInPrefix(
     // Prefix does not exist yet.
   }
   const dataDirFor = (user: string) =>
-    path.join(usersDir, user, 'AppData', 'LocalLow', ...RIMWORLD_LOCALLOW);
+    api.join(usersDir, user, 'AppData', 'LocalLow', ...RIMWORLD_LOCALLOW);
   // Prefer the existing folder, with Proton's usual user first.
   candidates.sort((a, b) => {
     const rank = (name: string) => (name === 'steamuser' ? 0 : name === fallbackUser ? 1 : 2);
@@ -153,10 +167,10 @@ export function gameDataDirForConfig(
   const platform = options.platform ?? process.platform;
   const home = options.home ?? os.homedir();
   if (platform === 'win32') {
-    return path.join(home, 'AppData', 'LocalLow', ...RIMWORLD_LOCALLOW);
+    return path.win32.join(home, 'AppData', 'LocalLow', ...RIMWORLD_LOCALLOW);
   }
   if (platform === 'darwin') {
-    return path.join(home, 'Library', 'Application Support', 'RimWorld');
+    return path.posix.join(home, 'Library', 'Application Support', 'RimWorld');
   }
   const runtime = normalizeLinuxRuntime(cfg.linuxRuntime);
   if (runtime === 'native') return nativeLinuxGameDataDir(home);
@@ -167,7 +181,7 @@ export function gameDataDirForConfig(
     return windowsRimWorldDataDirInPrefix(prefix, 'steamuser');
   }
   const prefix = resolveWinePrefix(cfg.linuxWinePrefix, home);
-  return windowsRimWorldDataDirInPrefix(prefix, path.basename(home) || 'steamuser');
+  return windowsRimWorldDataDirInPrefix(prefix, pathFor(home).basename(home) || 'steamuser');
 }
 
 /** Turns a Linux path into the Windows path Wine/Proton sees through Z:. */
@@ -179,12 +193,13 @@ export function toWindowsPath(linuxPath: string): string {
 
 /** The Steam root that holds a Proton prefix (`<root>/steamapps/compatdata/...`). */
 export function steamRootFromPrefix(prefix: string): string {
-  let current = path.resolve(prefix);
+  const api = pathFor(prefix);
+  let current = api.resolve(prefix);
   while (true) {
-    if (path.basename(current).toLowerCase() === 'steamapps') {
-      return path.dirname(current);
+    if (api.basename(current).toLowerCase() === 'steamapps') {
+      return api.dirname(current);
     }
-    const parent = path.dirname(current);
+    const parent = api.dirname(current);
     if (parent === current) return '';
     current = parent;
   }
@@ -194,7 +209,8 @@ export function steamRootFromPrefix(prefix: string): string {
 export function findProtonCommand(libraries: string[]): string {
   const found: string[] = [];
   for (const library of libraries) {
-    const commonDir = path.join(library, 'steamapps', 'common');
+    const api = pathFor(library);
+    const commonDir = api.join(library, 'steamapps', 'common');
     let entries: fs.Dirent[] = [];
     try {
       entries = fs.readdirSync(commonDir, { withFileTypes: true });
@@ -204,7 +220,7 @@ export function findProtonCommand(libraries: string[]): string {
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       if (!entry.name.toLowerCase().startsWith('proton')) continue;
-      const proton = path.join(commonDir, entry.name, 'proton');
+      const proton = api.join(commonDir, entry.name, 'proton');
       try {
         if (fs.statSync(proton).isFile()) found.push(proton);
       } catch {
@@ -214,8 +230,10 @@ export function findProtonCommand(libraries: string[]): string {
   }
   // Stable Proton builds first; Experimental is a last choice.
   found.sort((a, b) => {
-    const experimental = (p: string) =>
-      path.basename(path.dirname(p)).toLowerCase().includes('experimental') ? 1 : 0;
+    const experimental = (p: string) => {
+      const api = pathFor(p);
+      return api.basename(api.dirname(p)).toLowerCase().includes('experimental') ? 1 : 0;
+    };
     return experimental(a) - experimental(b);
   });
   return found[0] ?? '';
@@ -279,12 +297,14 @@ export function buildLinuxLaunchSpec(params: LinuxLaunchParams): LinuxLaunchSpec
     );
   }
   const steamRoot =
-    steamRootFromPrefix(prefix) || params.libraries[0] || path.join(home, '.local', 'share', 'Steam');
+    steamRootFromPrefix(prefix) ||
+    params.libraries[0] ||
+    pathFor(home).join(home, '.local', 'share', 'Steam');
   return {
     command: proton,
     args: ['run', exePath, ...args],
     env: {
-      STEAM_COMPAT_DATA_PATH: path.dirname(prefix),
+      STEAM_COMPAT_DATA_PATH: pathFor(prefix).dirname(prefix),
       STEAM_COMPAT_CLIENT_INSTALL_PATH: steamRoot,
     },
   };

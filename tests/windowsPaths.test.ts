@@ -144,7 +144,7 @@ test('RimWorld data folders match the platform', () => {
   );
   assert.equal(
     rimWorldDataDirForPlatform('C:\\Users\\Alex', 'win32'),
-    path.join(
+    path.win32.join(
       'C:\\Users\\Alex',
       'AppData',
       'LocalLow',
@@ -214,7 +214,7 @@ test('game cache folders follow the platform RimWorld uses', () => {
   );
   assert.equal(
     gameCachePaths('C:\\Users\\Alex', 'win32').texture,
-    path.join(
+    path.win32.join(
       'C:\\Users\\Alex',
       'AppData',
       'LocalLow',

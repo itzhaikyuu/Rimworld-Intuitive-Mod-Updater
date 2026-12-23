@@ -44,11 +44,11 @@ test('accepts the macOS app bundle layout', async () => {
 test('offers Linux non-Steam candidates and none on macOS', async () => {
   const linux = await getNonSteamRimWorldCandidates('linux', {}, '/home/player');
   assert.equal(
-    linux.some((entry) => entry.endsWith(path.join('GOG Games', 'RimWorld'))),
+    linux.some((entry) => entry.endsWith(path.posix.join('GOG Games', 'RimWorld'))),
     true
   );
   assert.equal(
-    linux.some((entry) => entry.endsWith(path.join('opt', 'RimWorld'))),
+    linux.some((entry) => entry.endsWith(path.posix.join('opt', 'RimWorld'))),
     true
   );
   assert.deepEqual(

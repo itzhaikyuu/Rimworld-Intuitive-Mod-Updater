@@ -436,9 +436,10 @@ export function gameCachePaths(
   platform: NodeJS.Platform = process.platform
 ): { texture: string; shader: string } {
   // Same folder per platform as RimWorld itself uses for Config and Saves.
+  const api = platform === 'win32' ? path.win32 : path.posix;
   let rimworld: string;
   if (platform === 'win32') {
-    rimworld = path.join(
+    rimworld = api.join(
       homeDir,
       'AppData',
       'LocalLow',
@@ -446,13 +447,13 @@ export function gameCachePaths(
       'RimWorld by Ludeon Studios'
     );
   } else if (platform === 'darwin') {
-    rimworld = path.join(homeDir, 'Library', 'Application Support', 'RimWorld');
+    rimworld = api.join(homeDir, 'Library', 'Application Support', 'RimWorld');
   } else {
     // Follows Proton/Wine: the Windows game keeps its caches in the prefix.
     rimworld = getActiveGameDataDir('linux', homeDir);
   }
   return {
-    texture: path.join(rimworld, 'TextureCache'),
-    shader: path.join(rimworld, 'ShaderCache'),
+    texture: api.join(rimworld, 'TextureCache'),
+    shader: api.join(rimworld, 'ShaderCache'),
   };
 }

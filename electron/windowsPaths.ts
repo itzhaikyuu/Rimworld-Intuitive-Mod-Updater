@@ -39,7 +39,8 @@ export function isWindowsStylePath(value: string | undefined | null): boolean {
 }
 
 function joinFrom(base: string, segments: string[]): string {
-  return segments.length > 0 ? path.join(base, ...segments) : base;
+  // These results are Linux paths, whatever machine runs the code.
+  return segments.length > 0 ? path.posix.join(base, ...segments) : base;
 }
 
 function lowerSegments(segments: string[]): string[] {
@@ -67,7 +68,7 @@ export function remapWindowsPathToLinux(
   const parts = body.split(/[\\/]+/).filter(Boolean);
   if (parts.length === 0) return null;
   const lower = lowerSegments(parts);
-  const documentsDir = ctx.documentsDir ?? path.join(ctx.home, 'Documents');
+  const documentsDir = ctx.documentsDir ?? path.posix.join(ctx.home, 'Documents');
 
   // C:\Users\<name>\...
   if (lower[0] === 'users' && parts.length >= 3) {
@@ -146,7 +147,7 @@ export function rimWorldDataDirForPlatform(
   platform: NodeJS.Platform
 ): string {
   if (platform === 'win32') {
-    return path.join(
+    return path.win32.join(
       home,
       'AppData',
       'LocalLow',
@@ -155,9 +156,9 @@ export function rimWorldDataDirForPlatform(
     );
   }
   if (platform === 'darwin') {
-    return path.join(home, 'Library', 'Application Support', 'RimWorld');
+    return path.posix.join(home, 'Library', 'Application Support', 'RimWorld');
   }
-  return path.join(
+  return path.posix.join(
     home,
     '.config',
     'unity3d',
@@ -232,7 +233,7 @@ export function mapWindowsGameExeToLinux(
   if (!ctx.gameFolder) return null;
   const mapped = remapWindowsPathToLinux(raw, ctx);
   if (!mapped) return null;
-  if (path.dirname(mapped).toLowerCase() === ctx.gameFolder.toLowerCase()) {
+  if (path.posix.dirname(mapped).toLowerCase() === ctx.gameFolder.toLowerCase()) {
     // A native Linux install has RimWorldLinux; a Proton/Wine install has the
     // Windows .exe. Pick the one that exists in the game folder.
     const candidates = [
@@ -242,14 +243,14 @@ export function mapWindowsGameExeToLinux(
       'RimWorldWin.exe',
     ];
     for (const name of candidates) {
-      const candidate = path.join(ctx.gameFolder, name);
+      const candidate = path.posix.join(ctx.gameFolder, name);
       try {
         if (fs.statSync(candidate).isFile()) return candidate;
       } catch {
         // try the next name
       }
     }
-    return path.join(ctx.gameFolder, 'RimWorldLinux');
+    return path.posix.join(ctx.gameFolder, 'RimWorldLinux');
   }
   return mapped;
 }

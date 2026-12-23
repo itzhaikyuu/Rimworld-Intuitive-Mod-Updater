@@ -101,10 +101,15 @@ export async function getNonSteamRimWorldCandidates(
   }
   if (platform !== 'win32') {
     // Linux: GOG's default install folder, plus the usual /opt locations.
-    push(path.join(home, 'GOG Games', 'RimWorld'));
-    push('/opt/RimWorld');
-    push('/opt/gog-games/RimWorld');
-    push('/usr/local/games/RimWorld');
+    // These are Linux paths, whatever machine runs the code.
+    const pushPosix = (candidate: string) => {
+      const normalized = path.posix.normalize(candidate);
+      if (!candidates.includes(normalized)) candidates.push(normalized);
+    };
+    pushPosix(path.posix.join(home, 'GOG Games', 'RimWorld'));
+    pushPosix('/opt/RimWorld');
+    pushPosix('/opt/gog-games/RimWorld');
+    pushPosix('/usr/local/games/RimWorld');
     cachedByPlatform.set(platform, candidates);
     return candidates;
   }

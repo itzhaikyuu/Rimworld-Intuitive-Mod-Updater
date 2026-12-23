@@ -48,7 +48,7 @@ test('the Linux runtime defaults to the native game', () => {
   assert.equal(normalizeLinuxRuntime('something-else'), 'native');
   assert.equal(
     nativeLinuxGameDataDir('/home/player'),
-    path.join('/home/player', '.config', 'unity3d', 'Ludeon Studios', 'RimWorld by Ludeon Studios')
+    path.posix.join('/home/player', '.config', 'unity3d', 'Ludeon Studios', 'RimWorld by Ludeon Studios')
   );
 });
 
@@ -70,7 +70,7 @@ test('the Proton prefix is auto-detected in a Steam library', () => {
   );
   assert.equal(
     resolveWinePrefix(undefined, '/home/player'),
-    '/home/player/.wine'
+    path.posix.join('/home/player', '.wine')
   );
   assert.equal(resolveWinePrefix('/tmp/my-wine', '/home/player'), '/tmp/my-wine');
 });
@@ -157,7 +157,7 @@ test('Wine launch uses the prefix and converts the save folder argument', () => 
     '-logfile',
     'x.log',
   ]);
-  assert.equal(spec.env.WINEPREFIX, '/home/player/.wine');
+  assert.equal(spec.env.WINEPREFIX, path.posix.join('/home/player', '.wine'));
 
   const custom = buildLinuxLaunchSpec({
     cfg: { linuxRuntime: 'wine', linuxWinePrefix: '/tmp/prefix', linuxRuntimeCommand: 'wine-staging' },
