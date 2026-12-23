@@ -154,8 +154,7 @@ function main(): void {
       console.log(`\nUpdated package.json and package-lock.json to ${nextVersion}.`);
     }
 
-    run('npm run build');
-    run('npx --no-install electron-builder --win --publish never');
+    run('npm run dist:win');
 
     const latestYml = path.join(root, 'release', 'latest.yml');
     if (existsSync(latestYml)) {
@@ -180,8 +179,9 @@ function main(): void {
       [
         '',
         `Release v${nextVersion} built locally.`,
-        'Artifacts in release/: RIMU Setup.exe, RIMU Portable.exe, latest.yml',
-        'Upload all three to the GitHub release so the in-app updater can verify the installer.',
+        'Artifacts in release/: RIMU-Setup.exe, RIMU-Portable.exe, latest.yml',
+        'Run `npm run dist:linux` and `npm run flatpak` for the Linux packages.',
+        'Then upload every file that scripts/finalize-release.mjs lists to the GitHub release.',
         'No git commit, tag, push, or publish was performed.',
       ].join('\n')
     );

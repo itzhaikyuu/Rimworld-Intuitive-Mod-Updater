@@ -153,6 +153,12 @@ main,
   padding-top: 44px;
 }
 
+/* Full-height panels such as the queue drawer open below the strip too, so
+   their header and close button stay visible. */
+[data-titlebar="overlay"] .rimu-shell:not(.rimu-shell-top) .rimu-queue-drawer {
+  top: 44px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rimu-attention {
     animation: none;

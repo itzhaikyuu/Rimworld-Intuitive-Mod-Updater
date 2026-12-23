@@ -63,10 +63,11 @@ npm run flatpak
 ```
 
 The Windows command bumps the two version fields, runs the checks, builds, and
-writes the Windows installers into `release/`. The Linux commands build the
-AppImage (also in `release/`) and `RIMU-X.Y.Z-x86_64.flatpak` in the project
-root. None of them commit, tag, push or publish. `release/` and the Linux
-packages stay out of git.
+writes the Windows installers into `release/`. The Linux commands write the
+AppImage and `RIMU-X.Y.Z-x86_64.flatpak` into `release/` too. Each build
+removes older-version packages, renames the Windows installers to
+`RIMU-Setup.exe` and `RIMU-Portable.exe`, and lists the files to upload. None
+of them commit, tag, push or publish. `release/` stays out of git.
 
 ## 5. Commit and push the source
 

@@ -147,10 +147,10 @@ npm run e2e          # scripted end-to-end run
 
 `npm run release:win` bumps the patch version, runs the checks, builds, and packages the Windows builds. Use `release:minor` / `release:major` to bump further, `-- --version 1.4.0` for a specific version, or `-- --no-bump` to package what's already there. `npm run dist:linux` builds the AppImage and `npm run flatpak` builds the Flatpak bundle.
 
-These files belong on the GitHub release for the same tag:
+All release files are written to `release/` under the exact names to upload. Each build removes older-version packages first, so `release/` never holds two versions. These files belong on the GitHub release for the same tag:
 
-- `RIMU-Setup.exe` (copy of `release/RIMU Setup.exe`)
-- `RIMU-Portable.exe` (copy of `release/RIMU Portable.exe`)
+- `RIMU-Setup.exe`
+- `RIMU-Portable.exe`
 - `latest.yml`
 - `RIMU-<version>-x86_64.AppImage`
 - `latest-linux.yml`
